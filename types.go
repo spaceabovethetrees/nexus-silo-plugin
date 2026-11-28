@@ -1,5 +1,7 @@
 package main
 
+import "time"
+
 // WatchlistListID is the reserved sentinel ID used for the user's personal MDBList Watchlist.
 const WatchlistListID = -1
 
@@ -34,12 +36,26 @@ type MDBListMeta struct {
 	Movies         int      `json:"movies,omitempty"`
 	Shows          int      `json:"shows,omitempty"`
 	Likes          int      `json:"likes"`
-	Source         string   `json:"source,omitempty"`
 	Type           string   `json:"type"`     // "dynamic", "static", "ai", "feed", "watchlist", "official"
 	Category       string   `json:"category"` // "own", "liked", "external", "watchlist", "official"
 	Private        bool     `json:"private"`
 	LastUpdatedAt  *string  `json:"last_updated_at"`
 	PreviewPosters []string `json:"preview_posters,omitempty"`
+}
+
+// CatalogEntry represents a deduplicated MDBList entry indexed in DiscoverIndex.
+type CatalogEntry struct {
+	MDBListMeta
+	Tags       map[string]bool `json:"-"` // "official", "top", "curated", "franchise", "popular"
+	MediaScope string          `json:"-"` // "movie", "show", or ""
+}
+
+// DiscoverIndex stores the unified 30-minute discover catalog across all browse and search modes.
+type DiscoverIndex struct {
+	BuiltAt        time.Time
+	Entries        []CatalogEntry
+	ByID           map[int]*CatalogEntry
+	ByOfficialSlug map[string]*CatalogEntry
 }
 
 // MDBListUserLimits stores account quota ceilings and query counters from GET /user.
@@ -62,17 +78,27 @@ type MDBListProfile struct {
 	IsSupporter       bool              `json:"is_supporter"`
 	PatronStatus      string            `json:"patron_status"`
 	Plan              string            `json:"plan"`
+	RewardTier        int               `json:"reward_tier,omitempty"`
+	AvatarFrame       string            `json:"avatar_frame,omitempty"`
+	NameStyle         string            `json:"name_style,omitempty"`
 	Limits            MDBListUserLimits `json:"limits"`
 	ListsUsed         int               `json:"lists_used"`
 	ExternalListsUsed int               `json:"external_lists_used"`
 	AIListsUsed       int               `json:"ai_lists_used"`
 }
 
-// MDBListTopGenre describes the user's top watched genre from GET /user/stats.
+// MDBListTopGenre describes a watched genre bucket from GET /user/stats.
 type MDBListTopGenre struct {
 	Name  string  `json:"name"`
 	Count int     `json:"count"`
 	Pct   float64 `json:"pct"`
+}
+
+// MDBListPace tracks projected annual pace relative to the prior year.
+type MDBListPace struct {
+	Projection float64 `json:"projection"`
+	Direction  string  `json:"direction"`
+	Label      string  `json:"label"`
 }
 
 // MDBListStatsSummary captures yearly headline counts and top genre.
@@ -86,71 +112,113 @@ type MDBListStatsSummary struct {
 
 // MDBListMovieStats captures movie watch statistics.
 type MDBListMovieStats struct {
-	Year         int     `json:"year"`
-	LastYear     int     `json:"last_year"`
-	AllTime      int     `json:"all_time"`
-	RuntimeHours float64 `json:"runtime_hours"`
-	AvgRating    float64 `json:"avg_rating"`
-	Rated        int     `json:"rated"`
+	Year             int          `json:"year"`
+	LastYear         int          `json:"last_year"`
+	AllTime          int          `json:"all_time"`
+	RuntimeHours     float64      `json:"runtime_hours"`
+	YearRuntimeHours float64      `json:"year_runtime_hours"`
+	AvgRating        float64      `json:"avg_rating"`
+	RatingPct        float64      `json:"rating_pct"`
+	Rated            int          `json:"rated"`
+	Pace             *MDBListPace `json:"pace,omitempty"`
 }
 
 // MDBListShowStats captures TV show watch statistics.
 type MDBListShowStats struct {
-	Year       int     `json:"year"`
-	LastYear   int     `json:"last_year"`
-	AllTime    int     `json:"all_time"`
-	Completed  int     `json:"completed"`
-	InProgress int     `json:"in_progress"`
-	AvgRating  float64 `json:"avg_rating"`
-	Rated      int     `json:"rated"`
+	Year       int          `json:"year"`
+	LastYear   int          `json:"last_year"`
+	AllTime    int          `json:"all_time"`
+	Watched    int          `json:"watched"`
+	Completed  int          `json:"completed"`
+	InProgress int          `json:"in_progress"`
+	Dropped    int          `json:"dropped"`
+	AvgRating  float64      `json:"avg_rating"`
+	RatingPct  float64      `json:"rating_pct"`
+	Rated      int          `json:"rated"`
+	Pace       *MDBListPace `json:"pace,omitempty"`
 }
 
 // MDBListEpisodeStats captures episode watch statistics.
 type MDBListEpisodeStats struct {
-	Year         int     `json:"year"`
-	LastYear     int     `json:"last_year"`
-	AllTime      int     `json:"all_time"`
-	RuntimeHours float64 `json:"runtime_hours"`
+	Year             int          `json:"year"`
+	LastYear         int          `json:"last_year"`
+	AllTime          int          `json:"all_time"`
+	RuntimeHours     float64      `json:"runtime_hours"`
+	YearRuntimeHours float64      `json:"year_runtime_hours"`
+	AvgRating        float64      `json:"avg_rating"`
+	RatingPct        float64      `json:"rating_pct"`
+	Rated            int          `json:"rated"`
+	Pace             *MDBListPace `json:"pace,omitempty"`
 }
 
 // MDBListRuntimeStats captures total watch time across current year and all-time.
 type MDBListRuntimeStats struct {
-	YearHours    float64 `json:"year_hours"`
-	YearDays     float64 `json:"year_days"`
-	AllTimeHours float64 `json:"all_time_hours"`
-	AllTimeDays  float64 `json:"all_time_days"`
+	YearHours     float64      `json:"year_hours"`
+	YearDays      float64      `json:"year_days"`
+	LastYearHours float64      `json:"last_year_hours"`
+	AllTimeHours  float64      `json:"all_time_hours"`
+	AllTimeDays   float64      `json:"all_time_days"`
+	MovieHours    float64      `json:"movie_hours"`
+	EpisodeHours  float64      `json:"episode_hours"`
+	Pace          *MDBListPace `json:"pace,omitempty"`
+}
+
+// MDBListStatsGenres captures the top genre distribution list from GET /user/stats.
+type MDBListStatsGenres struct {
+	Total int               `json:"total"`
+	Items []MDBListTopGenre `json:"items"`
+}
+
+// MDBListWatchActivityTotals summarizes active/streak day metrics from GET /user/stats.
+type MDBListWatchActivityTotals struct {
+	ActiveDays    int     `json:"active_days"`
+	DarkDays      int     `json:"dark_days"`
+	AvgMinutes    float64 `json:"avg_minutes"`
+	CurrentStreak int     `json:"current_streak"`
+	LongestStreak int     `json:"longest_streak"`
+}
+
+// MDBListWatchActivity captures nested watch activity totals.
+type MDBListWatchActivity struct {
+	Summary struct {
+		Total MDBListWatchActivityTotals `json:"total"`
+	} `json:"summary"`
 }
 
 // MDBListStats captures the user's watch history statistics from GET /user/stats.
 type MDBListStats struct {
-	CurrentYear    int                 `json:"current_year"`
-	LastYear       int                 `json:"last_year"`
-	FirstWatchedAt string              `json:"first_watched_at"`
-	LastWatchedAt  string              `json:"last_watched_at"`
-	Summary        MDBListStatsSummary `json:"summary"`
-	Movies         MDBListMovieStats   `json:"movies"`
-	Shows          MDBListShowStats    `json:"shows"`
-	Episodes       MDBListEpisodeStats `json:"episodes"`
-	Runtime        MDBListRuntimeStats `json:"runtime"`
+	CurrentYear    int                  `json:"current_year"`
+	LastYear       int                  `json:"last_year"`
+	FirstWatchedAt string               `json:"first_watched_at"`
+	LastWatchedAt  string               `json:"last_watched_at"`
+	Summary        MDBListStatsSummary  `json:"summary"`
+	Movies         MDBListMovieStats    `json:"movies"`
+	Shows          MDBListShowStats     `json:"shows"`
+	Episodes       MDBListEpisodeStats  `json:"episodes"`
+	Runtime        MDBListRuntimeStats  `json:"runtime"`
+	Genres         MDBListStatsGenres   `json:"genres"`
+	WatchActivity  MDBListWatchActivity `json:"watch_activity"`
 }
 
 // MDBListAchievement represents a single badge or in-progress milestone from GET /user/achievements.
 type MDBListAchievement struct {
-	Code        string  `json:"code"`
-	Period      string  `json:"period"`
-	Family      string  `json:"family"`
-	Category    string  `json:"category"`
-	Tier        string  `json:"tier"`
-	TierName    string  `json:"tier_name"`
-	Title       string  `json:"title"`
-	Description string  `json:"description"`
-	Icon        string  `json:"icon"`
-	Threshold   float64 `json:"threshold"`
-	RarityPct   float64 `json:"rarity_pct"`
-	Unlocked    bool    `json:"unlocked"`
-	UnlockedAt  string  `json:"unlocked_at"`
-	PinnedOrder *int    `json:"pinned_order"`
-	Progress    float64 `json:"progress"`
+	Code           string  `json:"code"`
+	Period         string  `json:"period"`
+	Family         string  `json:"family"`
+	Category       string  `json:"category"`
+	Tier           int     `json:"tier"`
+	TierName       string  `json:"tier_name"`
+	Title          string  `json:"title"`
+	Description    string  `json:"description"`
+	Icon           string  `json:"icon"`
+	Threshold      float64 `json:"threshold"`
+	RarityPct      float64 `json:"rarity_pct"`
+	Unlocked       bool    `json:"unlocked"`
+	UnlockedAt     string  `json:"unlocked_at"`
+	PinnedOrder    *int    `json:"pinned_order"`
+	Progress       float64 `json:"progress"`
+	TimesEarned    int     `json:"times_earned,omitempty"`
+	EarnedThisYear int     `json:"earned_this_year,omitempty"`
 }
 
 // MDBListAchievementsSummary holds unlocked totals, top earned badges, and closest in-progress achievements.
@@ -233,6 +301,41 @@ type JobRequest struct {
 	Kind         string // "refresh", "sync", "event_sync"
 	SingleListID int
 	Trigger      string
+}
+
+// HeroBackdrop represents a widescreen backdrop artwork candidate tailored to the user's library taste.
+type HeroBackdrop struct {
+	Title       string `json:"title"`
+	Year        int    `json:"year,omitempty"`
+	MediaType   string `json:"media_type"`
+	BackdropURL string `json:"backdrop_url"`
+}
+
+// StateResponse models the full JSON payload returned by GET /api/state.
+type StateResponse struct {
+	PluginVersion         string                      `json:"plugin_version"`
+	HasMDBListKey         bool                        `json:"has_mdblist_key"`
+	HasSiloKey            bool                        `json:"has_silo_key"`
+	IsSupporter           bool                        `json:"is_supporter"`
+	CacheEpoch            uint64                      `json:"cache_epoch"`
+	AutoSyncOnEvent       bool                        `json:"auto_sync_on_event"`
+	RateLimit             RateLimitInfo               `json:"rate_limit"`
+	Profile               *MDBListProfile             `json:"profile"`
+	Stats                 *MDBListStats               `json:"stats"`
+	Achievements          *MDBListAchievementsSummary `json:"achievements"`
+	HeroBackdrops         []HeroBackdrop              `json:"hero_backdrops,omitempty"`
+	WatchlistID           int                         `json:"watchlist_id"`
+	PosterBackfillRunning bool                        `json:"poster_backfill_running"`
+	Lists                 []MDBListMeta               `json:"lists"`
+	Rules                 map[int]*ListSyncRule       `json:"rules"`
+	Libraries             []SiloLibrary               `json:"libraries"`
+	Scheduler             SchedulerInfo               `json:"scheduler"`
+	Job                   JobStatus                   `json:"job"`
+	LastFullSync          string                      `json:"last_full_sync"`
+	LastSyncTrigger       string                      `json:"last_sync_trigger"`
+	LastRefreshAt         string                      `json:"last_refresh_at"`
+	SiloPublicURL         string                      `json:"silo_public_url"`
+	HostLanguage          string                      `json:"host_language"`
 }
 
 // JobStatus exposes current background job progress to the Admin UI.

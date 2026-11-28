@@ -43,17 +43,16 @@ type App struct {
 	cachedSched           SchedulerInfo
 	metaSyncing           bool
 	posterBackfillRunning bool
-	discoverTopPool       []MDBListMeta
-	discoverCuratedPool   []MDBListMeta
-	discoverOfficialPool  []MDBListMeta
-	discoverOfficialAt    time.Time
-	discoverFranchisePool []MDBListMeta
-	discoverFranchiseAt   time.Time
-	discoverPool          []MDBListMeta
-	discoverPoolAt        time.Time
+	discoverIndex         *DiscoverIndex
 	discoverPosterCache   map[int][]string
+	discoverPosterOrder   []int
 	discoverPosterEmptyAt map[int]time.Time
+	heroBackdrops         []HeroBackdrop
+	heroBackdropsAt       time.Time
+	heroWarming           bool
 	probedEmptyCount      map[string]int
+	rateLimitedUntil      time.Time
+	cacheEpoch            uint64
 }
 
 // NewApp initializes plugin state, background job worker, and startup log entry.
@@ -70,6 +69,7 @@ func NewApp(logger hclog.Logger) *App {
 		discoverPosterCache:   make(map[int][]string),
 		discoverPosterEmptyAt: make(map[int]time.Time),
 		probedEmptyCount:      make(map[string]int),
+		cacheEpoch:            1,
 		state: PluginState{
 			SiloBaseURL:     "http://127.0.0.1:8091",
 			AutoSyncOnEvent: boolPtr(true),
@@ -86,7 +86,7 @@ func NewApp(logger hclog.Logger) *App {
 		go app.StartBackgroundPosterBackfill()
 	}
 
-	app.writeLog("INFO", "SYSTEM", "MDBList Sync plugin initialized", "version="+pluginVersion)
+	app.writeLog("INFO", "SYSTEM", "MDBList Nexus plugin initialized", "version="+pluginVersion)
 	return app
 }
 
@@ -231,7 +231,7 @@ func buildDefaultCollectionDescription(meta MDBListMeta, hasMeta bool, listID in
 		listTitle = fmt.Sprintf("List #%d", listID)
 	}
 	return fmt.Sprintf(
-		"Default description from MDBList Sync — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList (\"%s\" · ID %d). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.",
+		"Default description from MDBList Nexus — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList (\"%s\" · ID %d). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.",
 		listTitle, listID,
 	)
 }

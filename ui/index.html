@@ -3,17 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MDBList Sync · Silo</title>
+  <title>MDBList Nexus · Silo</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body onclick="closeAllDropdowns(event)">
+  <div id="heroBackdrop" class="hero-backdrop" aria-hidden="true">
+    <div id="heroBackdropImg" class="hero-backdrop-img"></div>
+    <div class="hero-backdrop-fade"></div>
+  </div>
   <div class="container">
     <div class="top-nav">
       <a id="backLink" class="back-link" href="/admin/plugins">← Back to Silo</a>
       <div class="top-controls">
+        <button type="button" id="heroCycleBtn" class="sm hero-ctl-btn" onclick="cycleHeroBackdrop()" style="display:none;" aria-label="Cycle background artwork">↻</button>
+        <button type="button" id="heroToggleBtn" class="sm hero-ctl-btn" onclick="toggleHeroBackdrop()" aria-pressed="true" aria-label="Toggle background artwork">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2.5-2.5L3 19"/></svg>
+        </button>
         <div class="event-toggle">
           <span id="lblAutoEvent"></span>
           <button type="button" id="swAutoEvent" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleAutoEvent()"></button>
@@ -29,9 +37,9 @@
       <div>
         <div class="title-group">
           <div class="plugin-badge">MD</div>
-          <h1>MDBList Sync</h1>
+          <h1>MDBList Nexus</h1>
         </div>
-        <p class="subtitle" id="subtitleText"></p>
+        <p class="subtitle" id="subtitleText">Keep your private and unlisted lists in sync with Silo Collections. Static, Dynamic, AI, Feed, Liked, and many public lists are supported.</p>
       </div>
       <div class="actions-col">
         <div class="actions">
@@ -56,10 +64,13 @@
         <div class="kpi-val" id="valKpiActive">0 / 0</div>
         <div class="kpi-sub" id="subKpiActive"></div>
       </div>
-      <div class="kpi-cell">
-        <div class="kpi-label" id="lblKpiMatched"></div>
-        <div class="kpi-val" id="valKpiMatched">0</div>
-        <div class="kpi-sub" id="subKpiMatched"></div>
+      <div class="kpi-cell kpi-cell-ring">
+        <div class="kpi-cell-info">
+          <div class="kpi-label" id="lblKpiMatched"></div>
+          <div class="kpi-val" id="valKpiMatched">0</div>
+          <div class="kpi-sub" id="subKpiMatched"></div>
+        </div>
+        <div class="kpi-ring-slot" id="kpiMatchedRing"></div>
       </div>
       <div class="kpi-cell">
         <div class="kpi-label" id="lblKpiLastSync"></div>
@@ -71,13 +82,16 @@
         <div class="kpi-val" id="valKpiScheduler">—</div>
         <div class="kpi-sub" id="subKpiScheduler"></div>
       </div>
-      <div class="kpi-cell">
-        <div class="kpi-label" id="lblPlan"></div>
-        <div class="kpi-val" id="qUsage">—</div>
-        <div>
-          <div class="kpi-sub" id="qSub"></div>
-          <div class="bar"><div class="bar-fill" id="qBar"></div></div>
+      <div class="kpi-cell kpi-cell-ring">
+        <div class="kpi-cell-info">
+          <div class="kpi-label" id="lblPlan"></div>
+          <div class="kpi-val" id="qUsage">—</div>
+          <div>
+            <div class="kpi-sub" id="qSub"></div>
+            <div class="bar"><div class="bar-fill" id="qBar"></div></div>
+          </div>
         </div>
+        <div class="kpi-ring-slot" id="kpiQuotaRing"></div>
       </div>
     </div>
 
@@ -87,11 +101,15 @@
         <div class="discover-head">
           <div>
             <h2 id="discoverTitle" class="discover-title">Search &amp; Explore</h2>
-            <p id="discoverSubtitle" class="discover-subtitle">Search or browse by list title, creator, Top Lists, Curated, Official Lists, or Franchises across Movies and Shows to like or add to sync.</p>
+            <p id="discoverSubtitle" class="discover-subtitle">Search or browse by list title, creator, Top Lists, Curated, Official Lists, or Franchises across Movies and TV Shows to add to your Liked lists.</p>
           </div>
           <div class="discover-controls-bar">
             <div class="tabs" id="discoverModeTabs"></div>
-            <div class="tabs discover-media-tabs" id="discoverMediaTabs"></div>
+            <div class="tabs discover-media-tabs" id="discoverMediaTabs">
+              <div class="tab active">All</div>
+              <div class="tab">Movies</div>
+              <div class="tab">TV Shows</div>
+            </div>
           </div>
         </div>
         <div class="discover-input-row">
@@ -256,7 +274,7 @@
             <h2 id="releaseNotesTitle">Release Notes</h2>
             <span id="releaseNotesVersionBadge" class="badge"></span>
           </div>
-          <p>MDBList Sync changelog (embedded offline)</p>
+          <p>MDBList Nexus changelog (embedded offline)</p>
         </div>
         <div class="modal-head-actions">
           <button type="button" class="sm primary" id="btnReleaseNotesClose" onclick="closeReleaseNotesModal()">Close</button>
@@ -266,8 +284,9 @@
     </div>
   </div>
 
-  <!-- Floating Full-Description Tooltip for Discover Cards -->
+  <!-- Floating Full-Description & Ribbon Medal Tooltips -->
   <div id="descTooltip" class="desc-tooltip" role="tooltip" aria-hidden="true"></div>
+  <div id="achTooltip" class="ach-tooltip" role="tooltip" aria-hidden="true"></div>
 
   <script src="./app.js"></script>
 </body>

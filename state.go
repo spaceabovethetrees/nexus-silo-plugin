@@ -115,6 +115,7 @@ func (a *App) refreshHostCache() {
 // ApplyConfigEntries updates stored API credentials from Silo plugin configuration.
 func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 	a.mu.Lock()
+	oldKey := a.state.MDBListAPIKey
 	for _, entry := range entries {
 		if entry.GetKey() != "settings" || entry.GetValue() == nil {
 			continue
@@ -127,10 +128,36 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 			a.state.SiloAPIKey = strings.TrimSpace(k)
 		}
 	}
+	keyChanged := a.state.MDBListAPIKey != oldKey
+	if keyChanged {
+		a.state.Profile = nil
+		a.state.RateLimit = RateLimitInfo{}
+		a.state.Stats = nil
+		a.state.Achievements = nil
+		a.state.CachedLists = nil
+		a.probedEmptyCount = make(map[string]int)
+		a.rateLimitedUntil = time.Time{}
+		a.cacheEpoch++
+	}
 	_ = a.saveStateLocked()
-	shouldFetch := a.state.MDBListAPIKey != "" && len(a.state.CachedLists) == 0
-	shouldBackfill := a.state.MDBListAPIKey != "" && len(a.state.CachedLists) > 0 && a.hasMissingPostersLocked()
+	shouldFetch := a.state.MDBListAPIKey != "" && (len(a.state.CachedLists) == 0 || keyChanged)
+	shouldBackfill := !keyChanged && a.state.MDBListAPIKey != "" && len(a.state.CachedLists) > 0 && a.hasMissingPostersLocked()
 	a.mu.Unlock()
+
+	if keyChanged {
+		a.discoverMu.Lock()
+		a.discoverIndex = nil
+		a.discoverPosterEmptyAt = make(map[int]time.Time)
+		a.heroBackdrops = nil
+		a.heroBackdropsAt = time.Time{}
+		a.heroWarming = false
+		a.discoverMu.Unlock()
+
+		a.discoverPosterMu.Lock()
+		a.discoverPosterCache = make(map[int][]string)
+		a.discoverPosterOrder = nil
+		a.discoverPosterMu.Unlock()
+	}
 
 	go a.refreshHostCache()
 	a.writeLog("INFO", "CONFIG", "Plugin credentials updated via Silo settings", "")

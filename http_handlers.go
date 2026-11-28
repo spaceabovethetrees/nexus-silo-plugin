@@ -107,29 +107,37 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		}
 
 		pubURL := a.resolveSiloPublicURL(r)
+		heroBackdrops := a.GetOrWarmHeroBackdrops()
 
 		a.mu.RLock()
-		resp := map[string]any{
-			"plugin_version":          pluginVersion,
-			"has_mdblist_key":         a.state.MDBListAPIKey != "",
-			"has_silo_key":            a.state.SiloAPIKey != "",
-			"auto_sync_on_event":      a.isAutoSyncOnEventEnabled(),
-			"rate_limit":              a.state.RateLimit,
-			"profile":                 a.state.Profile,
-			"stats":                   a.state.Stats,
-			"achievements":            a.state.Achievements,
-			"watchlist_id":            WatchlistListID,
-			"poster_backfill_running": a.isPosterBackfillRunning(),
-			"lists":                   a.state.CachedLists,
-			"rules":                   a.state.Rules,
-			"libraries":               a.cachedLibs,
-			"scheduler":               a.cachedSched,
-			"job":                     a.getJobStatus(),
-			"last_full_sync":          a.state.LastFullSync,
-			"last_sync_trigger":       a.state.LastSyncTrigger,
-			"last_refresh_at":         a.state.LastRefreshAt,
-			"silo_public_url":         pubURL,
-			"host_language":           a.cachedLang,
+		epoch := a.cacheEpoch
+		if epoch == 0 {
+			epoch = 1
+		}
+		resp := StateResponse{
+			PluginVersion:         pluginVersion,
+			HasMDBListKey:         a.state.MDBListAPIKey != "",
+			HasSiloKey:            a.state.SiloAPIKey != "",
+			IsSupporter:           a.isSupporterTierLocked(),
+			CacheEpoch:            epoch,
+			AutoSyncOnEvent:       a.isAutoSyncOnEventEnabled(),
+			RateLimit:             a.state.RateLimit,
+			Profile:               a.state.Profile,
+			Stats:                 a.state.Stats,
+			Achievements:          a.state.Achievements,
+			HeroBackdrops:         heroBackdrops,
+			WatchlistID:           WatchlistListID,
+			PosterBackfillRunning: a.isPosterBackfillRunning(),
+			Lists:                 a.state.CachedLists,
+			Rules:                 a.state.Rules,
+			Libraries:             a.cachedLibs,
+			Scheduler:             a.cachedSched,
+			Job:                   a.getJobStatus(),
+			LastFullSync:          a.state.LastFullSync,
+			LastSyncTrigger:       a.state.LastSyncTrigger,
+			LastRefreshAt:         a.state.LastRefreshAt,
+			SiloPublicURL:         pubURL,
+			HostLanguage:          a.cachedLang,
 		}
 		a.mu.RUnlock()
 
@@ -299,7 +307,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
-		var addedID int
+		var reqMeta MDBListMeta
 		if strings.EqualFold(strings.TrimSpace(body.Category), "official") {
 			slug := strings.TrimSpace(body.Slug)
 			if slug == "" {
@@ -307,34 +315,28 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 				return
 			}
 			desc := body.Description
-			reqMeta := MDBListMeta{
+			reqMeta = MDBListMeta{
 				ID:          body.ListID,
 				Name:        strings.TrimSpace(body.Name),
 				Slug:        slug,
 				UserName:    "official",
-				Source:      "official",
 				Category:    "official",
 				Description: &desc,
 				Items:       body.Items,
 				Movies:      body.Movies,
 				Shows:       body.Shows,
 			}
-			var err error
-			addedID, err = a.AddOfficialList(r.Context(), reqMeta, body.MediaType)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadGateway)
-				return
-			}
 		} else {
 			if body.ListID <= 0 {
 				http.Error(w, "invalid list_id", http.StatusBadRequest)
 				return
 			}
-			if err := a.LikeMDBList(r.Context(), body.ListID); err != nil {
-				http.Error(w, err.Error(), http.StatusBadGateway)
-				return
-			}
-			addedID = body.ListID
+			reqMeta = MDBListMeta{ID: body.ListID}
+		}
+		addedID, err := a.SaveDiscoverList(r.Context(), reqMeta, body.MediaType)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
 		}
 		a.mu.RLock()
 		resp := map[string]any{
@@ -356,7 +358,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, "invalid list_id", http.StatusBadRequest)
 			return
 		}
-		if err := a.UnlikeMDBList(r.Context(), body.ListID); err != nil {
+		if err := a.RemoveDiscoverList(r.Context(), body.ListID); err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}

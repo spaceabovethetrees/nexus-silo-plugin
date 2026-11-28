@@ -1,10 +1,14 @@
 const STORAGE_KEY = "mdblist_sync_lang";
+const HERO_STORAGE_KEY = "mdblist_nexus_hero_bg";
 const WATCHLIST_LIST_ID = -1;
 let availableLocales = [{ tag: "en", name: "English", dir: "ltr" }];
 let baseStrings = {};
 let activeStrings = {};
 let currentLang = "en";
-let state = { lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, silo_public_url: "", profile: null, stats: null, achievements: null, watchlist_id: WATCHLIST_LIST_ID };
+let state = { lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let heroEnabled = localStorage.getItem(HERO_STORAGE_KEY) !== "off";
+let heroIndex = -1;
+let heroRetryScheduled = false;
 let activeTab = "all";
 let initialActiveOrder = new Set();
 let syncingListIds = new Set();
@@ -24,6 +28,7 @@ let discoverDebounceTimer = null;
 let discoverReqSeq = 0;
 let discoverPopoverOpen = false;
 let posterBackfillPollTimer = null;
+let lastCacheEpoch = null;
 
 function spinnerHTML() {
   const offset = -((performance.now() % 750) / 1000).toFixed(3);
@@ -189,6 +194,7 @@ function applyStaticTranslations() {
   renderDiscoverControls();
   renderFreeTierWarning();
   renderPersonalOverview();
+  renderHeroBackdrop();
   renderFooter();
 
   renderStatusFilter();
@@ -349,7 +355,7 @@ async function updateSchedule(intervalMinutes) {
     setActionStatus(`✓ ${t("schedSaved")}`, "ok", false);
     setTimeout(() => applyJobUI(), 2500);
   } catch (e) {
-    setActionStatus(e.message || "Failed to update schedule", "err", false);
+    setActionStatus(e.message || t("requestFailed"), "err", false);
   }
 }
 
@@ -530,9 +536,28 @@ async function loadState(captureInitialOrder = false) {
   const res = await apiFetch("api/state?_t=" + Date.now());
   if (!res.ok) return;
   state = await res.json();
+  if (typeof state.cache_epoch === "number") {
+    if (lastCacheEpoch !== null && state.cache_epoch !== lastCacheEpoch) {
+      discoverTabCache.clear();
+      discoverPosterRequestedIds.clear();
+      discoverPendingIds.clear();
+      discoverLoadedKey = "";
+      heroIndex = -1;
+      heroRetryScheduled = false;
+      if (discoverPopoverOpen) {
+        runDiscoverSearch();
+      }
+    }
+    lastCacheEpoch = state.cache_epoch;
+  }
   updateBackLink();
   renderAutoEventSwitch();
   renderStatusFilter();
+  renderHeroBackdrop();
+  if (state.has_mdblist_key && (!Array.isArray(state.hero_backdrops) || state.hero_backdrops.length === 0) && !heroRetryScheduled) {
+    heroRetryScheduled = true;
+    setTimeout(() => { loadState(false).catch(() => {}); }, 2500);
+  }
   document.getElementById("setupNotice").style.display = (!state.has_mdblist_key || !state.has_silo_key) ? "block" : "none";
 
   if (captureInitialOrder) {
@@ -570,6 +595,61 @@ function isSupporterAccount(profile, rateLimit) {
   return false;
 }
 
+function renderHeroBackdrop() {
+  const backdropEl = document.getElementById("heroBackdrop");
+  const imgEl = document.getElementById("heroBackdropImg");
+  const toggleBtn = document.getElementById("heroToggleBtn");
+  const cycleBtn = document.getElementById("heroCycleBtn");
+  if (!backdropEl || !imgEl) return;
+
+  const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
+  if (list.length > 0 && (heroIndex < 0 || heroIndex >= list.length)) {
+    heroIndex = Math.floor(Math.random() * list.length);
+  }
+  const activeItem = list.length > 0 ? list[heroIndex] : null;
+
+  if (heroEnabled && activeItem && activeItem.backdrop_url) {
+    const safeUrl = encodeURI(activeItem.backdrop_url).replace(/"/g, "%22");
+    imgEl.style.backgroundImage = `url("${safeUrl}")`;
+    backdropEl.classList.add("active");
+  } else {
+    backdropEl.classList.remove("active");
+  }
+
+  if (toggleBtn) {
+    const toggleTitle = t("heroToggleTitle");
+    toggleBtn.title = toggleTitle;
+    toggleBtn.setAttribute("aria-label", toggleTitle);
+    toggleBtn.setAttribute("aria-pressed", String(heroEnabled));
+    toggleBtn.classList.toggle("off", !heroEnabled);
+  }
+
+  if (cycleBtn) {
+    if (heroEnabled && list.length > 1 && activeItem) {
+      const label = activeItem.year ? `${activeItem.title} (${activeItem.year})` : activeItem.title;
+      const cycleTitle = t("heroCycleTitle", { title: label });
+      cycleBtn.title = cycleTitle;
+      cycleBtn.setAttribute("aria-label", cycleTitle);
+      cycleBtn.style.display = "inline-flex";
+    } else {
+      cycleBtn.style.display = "none";
+    }
+  }
+}
+
+function toggleHeroBackdrop() {
+  heroEnabled = !heroEnabled;
+  localStorage.setItem(HERO_STORAGE_KEY, heroEnabled ? "on" : "off");
+  renderHeroBackdrop();
+}
+
+function cycleHeroBackdrop() {
+  const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
+  if (list.length <= 1) return;
+  heroIndex = (heroIndex + 1) % list.length;
+  renderHeroBackdrop();
+}
+
 function renderFreeTierWarning() {
   const el = document.getElementById("freeTierWarning");
   if (!el) return;
@@ -582,28 +662,124 @@ function renderFreeTierWarning() {
   }
   const usedStr = Number(q.used || 0).toLocaleString(currentLang);
   const limitStr = Number(q.limit > 0 ? q.limit : 1000).toLocaleString(currentLang);
-  const supporterUrl = "https://docs.mdblist.com/docs/supporter";
+  const supporterUrl = "https://mdblist.com/supporter/";
   el.style.display = "flex";
   el.innerHTML = `
-    <div class="free-tier-warning-title">⚠ ${escapeHtml(t("freeTierWarningTitle"))}</div>
-    <div>${escapeHtml(t("freeTierWarningBody", { used: usedStr, limit: limitStr }))}</div>
-    <div class="free-tier-warning-meta">
-      <a href="${supporterUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("freeTierWarningLink"))}</a>
-      <span>·</span>
-      <span>${escapeHtml(t("notAffiliatedNotice"))}</span>
-    </div>
+    <div class="free-tier-warning-title">${escapeHtml(t("freeTierWarningTitle"))}</div>
+    <div class="free-tier-warning-line">${escapeHtml(t("freeTierWarningBody", { used: usedStr, limit: limitStr }))} <a href="${supporterUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("freeTierWarningLink"))}</a></div>
   `;
 }
 
 function renderFooter() {
   const footer = document.getElementById("pluginFooter");
   if (!footer) return;
-  const supporterUrl = "https://docs.mdblist.com/docs/supporter";
+  const supporterUrl = "https://mdblist.com/supporter/";
   footer.innerHTML = `
     <span>${escapeHtml(t("notAffiliatedNotice"))}</span>
     <span>·</span>
     <a href="${supporterUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("freeTierWarningLink"))}</a>
   `;
+}
+
+function renderDonutSVG(segments, centerTop, centerSub = "", size = 56) {
+  const r = 16;
+  const C = 2 * Math.PI * r;
+  const total = segments.reduce((acc, s) => acc + Math.max(0, Number(s.value || 0)), 0);
+  let offset = 0;
+  const arcs = total > 0
+    ? segments.map(s => {
+        const val = Math.max(0, Number(s.value || 0));
+        if (val <= 0) return "";
+        const dash = (val / total) * C;
+        const el = `<circle cx="22" cy="22" r="${r}" fill="none" stroke="${s.color}" stroke-width="4.5" stroke-linecap="butt" stroke-dasharray="${dash.toFixed(2)} ${(C - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 22 22)" />`;
+        offset += dash;
+        return el;
+      }).join("")
+    : "";
+  const topY = centerSub ? "20.5" : "25";
+  return `
+    <svg class="donut-svg" width="${size}" height="${size}" viewBox="0 0 44 44" aria-hidden="true">
+      <circle cx="22" cy="22" r="${r}" fill="none" stroke="var(--border)" stroke-opacity="0.7" stroke-width="4.5" />
+      ${arcs}
+      <text x="22" y="${topY}" text-anchor="middle" class="donut-center-top">${escapeHtml(centerTop)}</text>
+      ${centerSub ? `<text x="22" y="28.5" text-anchor="middle" class="donut-center-sub">${escapeHtml(centerSub)}</text>` : ""}
+    </svg>
+  `;
+}
+
+const ACH_ICON_PATHS = {
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 8h4M3 16h4M17 8h4M17 16h4M3 12h18"/>',
+  tv: '<rect x="2" y="7" width="20" height="13" rx="2"/><path d="m17 3-5 4-5-4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  "check-circle": '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
+  "check-square": '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  play: '<polygon points="7 5 19 12 7 19 7 5"/>',
+  flame: '<path d="M12 3c2 3 5 5.5 5 9.5a5 5 0 1 1-10 0c0-2.5 1.3-4.6 3-6.5.2 1.8 1.2 3 2.5 3.5-.3-2.2-.5-4.3-.5-6.5z"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5 15.5 8.5"/>',
+  star: '<polygon points="12 3 14.9 8.9 21.4 9.8 16.7 14.4 17.8 20.8 12 17.8 6.2 20.8 7.3 14.4 2.6 9.8 9.1 8.9 12 3"/>',
+  message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  heart: '<path d="M12 20.5 4.9 13.4a4.8 4.8 0 0 1 6.8-6.8L12 7l.3-.4a4.8 4.8 0 0 1 6.8 6.8L12 20.5z"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.5a5 5 0 0 1 5 5.5"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  "thumbs-up": '<path d="M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3zm3 9h7.3a2 2 0 0 0 2-1.6l1-6A2 2 0 0 0 18.3 10H14V6a2 2 0 0 0-2-2l-3 6v10z"/>',
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4"/>',
+  database: '<ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v6c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-6M4 11.5v6c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-6"/>',
+  layers: '<polygon points="12 3 21 8 12 13 3 8 12 3"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+  language: '<path d="M4 6h10M9 4v2m0 0c0 4.5-2 7.5-5 9.5M6.5 10c1.3 2 2.8 3.5 4.8 4.8M13.5 20l3.5-9 3.5 9M14.7 17.5h4.6"/>',
+  gem: '<polygon points="6 4 18 4 22 9 12 20 2 9 6 4"/><path d="M2 9h20M12 4l-2 5 2 11 2-11-2-5"/>'
+};
+
+function achIconSVG(iconName) {
+  const inner = ACH_ICON_PATHS[String(iconName || "").toLowerCase()] || ACH_ICON_PATHS.star;
+  return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+}
+
+let currentAchMap = new Map();
+
+function showAchTooltip(el) {
+  const tip = document.getElementById("achTooltip");
+  if (!tip || !el) return;
+  const code = el.getAttribute("data-ach-code") || "";
+  const b = currentAchMap.get(code);
+  if (!b) return;
+
+  const tierTxt = String(b.tier_name || "").trim();
+  const capTier = tierTxt ? tierTxt.charAt(0).toUpperCase() + tierTxt.slice(1) : "";
+  const unlockedDate = b.unlocked_at ? formatDateTime(b.unlocked_at) : "";
+
+  tip.innerHTML = `
+    <div class="ach-tooltip-head">${escapeHtml(b.title)}${capTier ? ` · ${escapeHtml(capTier)}` : ""}</div>
+    ${b.description ? `<div class="ach-tooltip-desc">${escapeHtml(b.description)}</div>` : ""}
+    <div class="ach-tooltip-meta">
+      <span>${b.rarity_pct > 0 ? escapeHtml(t("achRarityUsers", { pct: Number(b.rarity_pct).toFixed(1) })) : ""}</span>
+      <span>${unlockedDate ? escapeHtml(t("achUnlockedOn", { date: unlockedDate })) : (b.threshold > 0 ? `${Number(b.progress || 0).toLocaleString(currentLang)} / ${Number(b.threshold || 0).toLocaleString(currentLang)}` : "")}</span>
+    </div>
+  `;
+  tip.style.display = "block";
+  tip.setAttribute("aria-hidden", "false");
+
+  const rect = el.getBoundingClientRect();
+  const tipRect = tip.getBoundingClientRect();
+  const pad = 12;
+  let top = rect.bottom + 8;
+  if (top + tipRect.height > window.innerHeight - pad && rect.top - 8 - tipRect.height >= pad) {
+    top = rect.top - 8 - tipRect.height;
+  }
+  top = Math.max(pad, Math.min(top, window.innerHeight - tipRect.height - pad));
+  let left = rect.left;
+  left = Math.max(pad, Math.min(left, window.innerWidth - tipRect.width - pad));
+
+  tip.style.top = `${Math.round(top)}px`;
+  tip.style.left = `${Math.round(left)}px`;
+}
+
+function hideAchTooltip() {
+  const tip = document.getElementById("achTooltip");
+  if (!tip) return;
+  tip.style.display = "none";
+  tip.setAttribute("aria-hidden", "true");
 }
 
 function renderPersonalOverview() {
@@ -642,9 +818,11 @@ function renderPersonalOverview() {
 
   const displayName = (profile.name || profile.username || "MDBList").trim();
   const initialChar = displayName.slice(0, 2).toUpperCase();
-  const avatarHtml = profile.avatar_url
+  const isSupporter = Boolean(profile.is_supporter) || Number(profile.reward_tier || 0) > 0;
+  const avatarInner = profile.avatar_url
     ? `<img class="profile-avatar" src="${escapeHtml(profile.avatar_url)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" /><div class="profile-avatar-fallback" style="display:none">${escapeHtml(initialChar)}</div>`
     : `<div class="profile-avatar-fallback">${escapeHtml(initialChar)}</div>`;
+  const avatarHtml = `<div class="profile-avatar-wrap${isSupporter ? " supporter-glow" : ""}">${avatarInner}</div>`;
 
   const joinedYear = profile.date_joined && String(profile.date_joined).length >= 4 ? String(profile.date_joined).slice(0, 4) : "";
   const limits = profile.limits || {};
@@ -658,6 +836,9 @@ function renderPersonalOverview() {
   if (limits.ai_lists > 0 || profile.ai_lists_used > 0) {
     quotaItems.push(`<span class="quota-pill">${escapeHtml(t("quotaAi"))}: ${Number(profile.ai_lists_used || 0).toLocaleString(currentLang)}${limits.ai_lists > 0 ? " / " + Number(limits.ai_lists).toLocaleString(currentLang) : ""}</span>`);
   }
+  const achPill = (ach && ach.total > 0)
+    ? `<span class="badge matched">${escapeHtml(t("achUnlockedRatio", { unlocked: Number(ach.unlocked || 0).toLocaleString(currentLang), total: Number(ach.total || 0).toLocaleString(currentLang) }))}</span>`
+    : "";
 
   const blockA = `
     <div class="card personal-profile-card">
@@ -667,8 +848,9 @@ function renderPersonalOverview() {
           <div class="profile-name-row">
             <span class="profile-name">${escapeHtml(displayName)}</span>
             ${profile.username ? `<span class="profile-handle">@${escapeHtml(profile.username)}</span>` : ""}
-            ${profile.is_supporter ? `<span class="supporter-pill">♥ ${escapeHtml(t("supporterBadge"))}</span>` : ""}
+            ${isSupporter ? `<span class="supporter-pill">♥ ${escapeHtml(t("supporterBadge"))}</span>` : ""}
             ${profile.plan ? `<span class="badge">${escapeHtml(profile.plan)}</span>` : ""}
+            ${achPill}
           </div>
           <div class="profile-sub-row">
             ${joinedYear ? `<span>${escapeHtml(t("memberSince", { year: joinedYear }))}</span>` : ""}
@@ -681,66 +863,170 @@ function renderPersonalOverview() {
   `;
 
   let blockB = "";
-  if (stats) {
-    const rt = stats.runtime || {};
-    const mv = stats.movies || {};
-    const sh = stats.shows || {};
-    const ep = stats.episodes || {};
-    const tg = (stats.summary && stats.summary.top_genre) || {};
-    const curYear = stats.current_year || new Date().getFullYear();
+  const rt = (stats && stats.runtime) || {};
+  const mv = (stats && stats.movies) || {};
+  const sh = (stats && stats.shows) || {};
+  const ep = (stats && stats.episodes) || {};
+  const hasStatsData = Boolean(stats) && (
+    Number(rt.all_time_hours || 0) > 0 ||
+    Number(mv.all_time || 0) > 0 ||
+    Number(sh.all_time || 0) > 0 ||
+    Number(ep.all_time || 0) > 0
+  );
 
+  if (hasStatsData) {
+    const sm = stats.summary || {};
+    const tg = sm.top_genre || {};
+    const curYear = stats.current_year || new Date().getFullYear();
+    const lastYear = stats.last_year || (curYear - 1);
     const fmtNum = v => Math.round(Number(v || 0)).toLocaleString(currentLang);
     const fmtDec = v => Number(v || 0).toFixed(1);
+
+    // 1. Watch Time + Pace + Streak card
+    const yearHrs = Number(rt.year_hours || sm.year_runtime_hours || 0);
+    const prevHrs = Number(rt.last_year_hours || 0);
+    let paceHtml = "";
+    if (rt.pace && rt.pace.label) {
+      const cls = rt.pace.direction === "down" ? "down" : "up";
+      paceHtml = `<span class="stat-pill ${cls}">${escapeHtml(rt.pace.label)}</span>`;
+    } else if (prevHrs > 0) {
+      const diffPct = Math.round(((yearHrs - prevHrs) / prevHrs) * 100);
+      const sign = diffPct >= 0 ? `+${diffPct}%` : `${diffPct}%`;
+      paceHtml = `<span class="stat-pill ${diffPct >= 0 ? "up" : "down"}">${escapeHtml(t("statPaceVsLastYear", { delta: sign, year: lastYear }))}</span>`;
+    }
+    const actTot = (stats.watch_activity && stats.watch_activity.summary && stats.watch_activity.summary.total) || {};
+    const streakHtml = (Number(actTot.current_streak || 0) > 0 || Number(actTot.active_days || 0) > 0)
+      ? `<span class="stat-pill">${escapeHtml(t("statStreakActive", { streak: Number(actTot.current_streak || 0).toLocaleString(currentLang), active: Number(actTot.active_days || 0).toLocaleString(currentLang) }))}</span>`
+      : "";
+
+    // 2. Viewing Mix SVG Donut (Movies vs TV Shows)
+    const movieHrs = Number(rt.movie_hours || mv.runtime_hours || 0);
+    const showHrs = Number(rt.episode_hours || ep.runtime_hours || 0);
+    const mixUseHours = (movieHrs + showHrs) > 0;
+    const mixMovieVal = mixUseHours ? movieHrs : Number(mv.all_time || 0);
+    const mixShowVal = mixUseHours ? showHrs : Number(sh.all_time || 0);
+    const totalMixHours = Math.round(Number(rt.all_time_hours || (movieHrs + showHrs) || 0));
+    const mixRing = renderDonutSVG(
+      [
+        { value: mixMovieVal, color: "var(--tier-diamond)" },
+        { value: mixShowVal, color: "var(--supporter-accent)" }
+      ],
+      totalMixHours > 0 ? t("kpiHoursShort", { hours: totalMixHours.toLocaleString(currentLang) }) : fmtNum(Number(mv.all_time || 0) + Number(sh.all_time || 0)),
+      "",
+      58
+    );
+
+    // 3. Signature Genre + Stacked Distribution Bar
+    const genrePalette = ["var(--tier-diamond)", "var(--supporter-accent)", "var(--tier-gold)", "var(--success)"];
+    const genreList = (stats.genres && Array.isArray(stats.genres.items) && stats.genres.items.length > 0)
+      ? stats.genres.items.slice(0, 4)
+      : (tg.name ? [tg] : []);
+    const genreBarSegs = genreList.map((g, idx) => {
+      const w = Math.max(4, Number(g.pct || 0));
+      return `<div class="genre-stack-seg" style="width:${w}%;background:${genrePalette[idx % genrePalette.length]};"></div>`;
+    }).join("");
+    const genreLegend = genreList.map((g, idx) => `
+      <span class="stat-legend-item">
+        <span class="legend-dot" style="background:${genrePalette[idx % genrePalette.length]};"></span>
+        <span>${escapeHtml(g.name)} ${Math.round(Number(g.pct || 0))}%</span>
+      </span>
+    `).join("");
+
+    // 4. TV Shows Progress SVG Donut
+    const shComp = Number(sh.completed || 0);
+    const shProg = Number(sh.in_progress || 0);
+    const shAll = Number(sh.all_time || (shComp + shProg) || 0);
+    const shDonePct = (shComp + shProg) > 0 ? Math.round((shComp / (shComp + shProg)) * 100) : 0;
+    const showRing = renderDonutSVG(
+      [
+        { value: shComp, color: "var(--success)" },
+        { value: shProg, color: "var(--warning)" }
+      ],
+      `${shDonePct}%`,
+      "",
+      58
+    );
 
     blockB = `
       <div class="personal-stats-grid">
         <div class="card stat-card">
           <div class="stat-label">${escapeHtml(t("statWatchTime"))}</div>
           <div class="stat-val">${escapeHtml(t("statHoursDays", { hours: fmtNum(rt.all_time_hours), days: fmtNum(rt.all_time_days) }))}</div>
-          <div class="stat-sub">${escapeHtml(t("statWatchTimeSub", { year: curYear, hours: fmtNum(rt.year_hours), days: fmtNum(rt.year_days) }))}</div>
+          <div class="stat-sub">${escapeHtml(t("statWatchTimeSub", { year: curYear, hours: fmtNum(yearHrs), days: fmtNum(rt.year_days) }))}</div>
+          ${(paceHtml || streakHtml) ? `<div class="stat-pill-row">${paceHtml}${streakHtml}</div>` : ""}
         </div>
-        <div class="card stat-card">
-          <div class="stat-label">${escapeHtml(t("statMovies"))}</div>
-          <div class="stat-val">${Number(mv.all_time || 0).toLocaleString(currentLang)}</div>
-          <div class="stat-sub">${escapeHtml(t("statMoviesSub", { year: curYear, count: Number(mv.year || 0).toLocaleString(currentLang), rating: fmtDec(mv.avg_rating) }))}</div>
-        </div>
-        <div class="card stat-card">
-          <div class="stat-label">${escapeHtml(t("statShows"))}</div>
-          <div class="stat-val">${escapeHtml(t("statShowsVal", { shows: Number(sh.all_time || 0).toLocaleString(currentLang), episodes: Number(ep.all_time || 0).toLocaleString(currentLang) }))}</div>
-          <div class="stat-sub">${escapeHtml(t("statShowsSub", { completed: Number(sh.completed || 0).toLocaleString(currentLang), progress: Number(sh.in_progress || 0).toLocaleString(currentLang), rating: fmtDec(sh.avg_rating) }))}</div>
+        <div class="card stat-card stat-card-ring">
+          <div class="stat-card-body">
+            <div class="stat-label">${escapeHtml(t("statViewingMix"))}</div>
+            <div class="stat-val">${Number(mv.all_time || 0).toLocaleString(currentLang)} · ${Number(sh.all_time || 0).toLocaleString(currentLang)}</div>
+            <div class="stat-legend">
+              <div class="stat-legend-item"><span class="legend-dot" style="background:var(--tier-diamond);"></span><span>${escapeHtml(t("mediaMovie"))}: ${Number(mv.all_time || 0).toLocaleString(currentLang)} (★ ${fmtDec(mv.avg_rating)})</span></div>
+              <div class="stat-legend-item"><span class="legend-dot" style="background:var(--supporter-accent);"></span><span>${escapeHtml(t("mediaShow"))}: ${Number(ep.all_time || 0).toLocaleString(currentLang)} ep (★ ${fmtDec(sh.avg_rating)})</span></div>
+            </div>
+          </div>
+          ${mixRing}
         </div>
         <div class="card stat-card">
           <div class="stat-label">${escapeHtml(t("statTopGenre"))}</div>
           <div class="stat-val">${escapeHtml(tg.name || "—")}</div>
           <div class="stat-sub">${tg.name ? escapeHtml(t("statTopGenreSub", { pct: fmtDec(tg.pct), count: Number(tg.count || 0).toLocaleString(currentLang) })) : "—"}</div>
+          ${genreBarSegs ? `<div class="genre-stack-bar">${genreBarSegs}</div><div class="genre-stack-legend">${genreLegend}</div>` : ""}
+        </div>
+        <div class="card stat-card stat-card-ring">
+          <div class="stat-card-body">
+            <div class="stat-label">${escapeHtml(t("statShowProgress"))}</div>
+            <div class="stat-val">${shAll.toLocaleString(currentLang)} ${escapeHtml(t("mediaShow"))}</div>
+            <div class="stat-legend">
+              <div class="stat-legend-item"><span class="legend-dot" style="background:var(--success);"></span><span>${escapeHtml(t("statCompletedShows", { count: shComp.toLocaleString(currentLang) }))}</span></div>
+              <div class="stat-legend-item"><span class="legend-dot" style="background:var(--warning);"></span><span>${escapeHtml(t("statInProgressShows", { count: shProg.toLocaleString(currentLang) }))}</span></div>
+            </div>
+          </div>
+          ${showRing}
         </div>
       </div>
     `;
+  } else {
+    blockB = `<div class="card personal-empty-stats">${escapeHtml(t("statsEmptyHint"))}</div>`;
   }
 
   let blockC = "";
+  currentAchMap = new Map();
   if (ach && (ach.total > 0 || (ach.badges && ach.badges.length > 0))) {
     const achPct = ach.total > 0 ? Math.min(100, Math.round((ach.unlocked / ach.total) * 100)) : 0;
     const badgesHtml = (ach.badges || []).map(b => {
-      const tier = String(b.tier || "").toLowerCase();
-      const tierClass = ["diamond", "platinum", "gold", "silver", "bronze"].includes(tier) ? `tier-${tier}` : "";
-      const tierTxt = b.tier_name || b.tier || "";
+      const code = String(b.code || b.title || "");
+      currentAchMap.set(code, b);
+      const tierStr = String(b.tier_name || "").toLowerCase() || ({ 5: "diamond", 4: "platinum", 3: "gold", 2: "silver", 1: "bronze" }[Number(b.tier)] || "");
+      const tierClass = ["diamond", "platinum", "gold", "silver", "bronze"].includes(tierStr) ? `tier-${tierStr}` : "";
+      const tierTxt = tierStr ? tierStr.charAt(0).toUpperCase() + tierStr.slice(1) : "";
+      const pinStar = b.pinned_order !== null && b.pinned_order !== undefined ? "★ " : "";
       return `
-        <div class="ach-badge ${tierClass}">
-          <span class="ach-badge-medal">◆</span>
-          <span class="ach-badge-title">${escapeHtml(b.title)}</span>
+        <button type="button"
+          class="ach-ribbon ${tierClass}"
+          data-ach-code="${escapeHtml(code)}"
+          onmouseenter="showAchTooltip(this)"
+          onmouseleave="hideAchTooltip()"
+          onfocus="showAchTooltip(this)"
+          onblur="hideAchTooltip()">
+          <span class="ach-ribbon-shield">${achIconSVG(b.icon)}</span>
+          <span class="ach-badge-title">${pinStar}${escapeHtml(b.title)}</span>
           ${tierTxt ? `<span class="ach-badge-meta">${escapeHtml(tierTxt)}</span>` : ""}
           ${b.rarity_pct > 0 ? `<span class="ach-badge-meta">· ${escapeHtml(t("achRarity", { pct: Number(b.rarity_pct).toFixed(1) }))}</span>` : ""}
-        </div>
+        </button>
       `;
     }).join("");
 
     const upNextHtml = (ach.up_next || []).map(u => {
+      const code = String(u.code || u.title || "");
+      currentAchMap.set(code, u);
       const pct = u.threshold > 0 ? Math.min(100, Math.round((u.progress / u.threshold) * 100)) : 0;
       return `
-        <div class="ach-progress-item">
+        <div class="ach-progress-item"
+          data-ach-code="${escapeHtml(code)}"
+          onmouseenter="showAchTooltip(this)"
+          onmouseleave="hideAchTooltip()">
           <div class="ach-progress-top">
-            <span>${escapeHtml(u.title)}</span>
+            <span>${achIconSVG(u.icon)} ${escapeHtml(u.title)}</span>
             <span class="ach-progress-pct">${pct}%</span>
           </div>
           ${u.description ? `<div class="ach-progress-desc">${escapeHtml(u.description)}</div>` : ""}
@@ -797,6 +1083,15 @@ function renderKPIs() {
     total: totalPossible.toLocaleString(currentLang),
     pct: matchPct
   });
+  const matchedRingEl = document.getElementById("kpiMatchedRing");
+  if (matchedRingEl) {
+    matchedRingEl.innerHTML = renderDonutSVG(
+      [{ value: matchPct, color: "var(--success)" }, { value: Math.max(0, 100 - matchPct), color: "var(--secondary)" }],
+      `${matchPct}%`,
+      "",
+      48
+    );
+  }
 
   if (state.last_full_sync) {
     document.getElementById("valKpiLastSync").textContent = formatDateTime(state.last_full_sync);
@@ -843,16 +1138,29 @@ function renderKPIs() {
   }
 
   const q = state.rate_limit || {};
+  const quotaRingEl = document.getElementById("kpiQuotaRing");
   if (q.limit > 0) {
     document.getElementById("qUsage").textContent = `${q.used.toLocaleString(currentLang)} / ${q.limit.toLocaleString(currentLang)}`;
     const pct = Math.min(100, Math.round((q.used / q.limit) * 100));
     const resetStr = q.reset_unix > 0 ? ` · ${t("reset")} ${formatDateTime(new Date(q.reset_unix * 1000).toISOString())}` : "";
     document.getElementById("qSub").textContent = `${q.plan || "MDBList"} · ${pct}% (${q.remaining.toLocaleString(currentLang)} ${t("remaining")})${resetStr}`;
     document.getElementById("qBar").style.width = pct + "%";
+    if (quotaRingEl) {
+      const qColor = pct >= 85 ? "var(--danger)" : (pct >= 65 ? "var(--warning)" : "var(--info)");
+      quotaRingEl.innerHTML = renderDonutSVG(
+        [{ value: pct, color: qColor }, { value: Math.max(0, 100 - pct), color: "var(--secondary)" }],
+        `${pct}%`,
+        "",
+        48
+      );
+    }
   } else {
     document.getElementById("qUsage").textContent = q.plan || t("notFetched");
     document.getElementById("qSub").textContent = "";
     document.getElementById("qBar").style.width = "0%";
+    if (quotaRingEl) {
+      quotaRingEl.innerHTML = renderDonutSVG([{ value: 0, color: "var(--border)" }], "—", "", 48);
+    }
   }
 }
 
@@ -932,7 +1240,7 @@ function normalizeDesc(s) {
 
 function getDefaultCollectionDescription(l) {
   const name = (l && l.name ? String(l.name).trim() : "") || `List #${l.id}`;
-  return `Default description from MDBList Sync — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList ("${name}" · ID ${l.id}). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.`;
+  return `Default description from MDBList Nexus — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList ("${name}" · ID ${l.id}). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.`;
 }
 
 function renderCard(l) {
@@ -1049,7 +1357,7 @@ function renderCard(l) {
             <div class="lib-dropdown" onclick="event.stopPropagation()">
               <button type="button" class="lib-trigger" onclick="toggleLibMenu(${Number(l.id)})">
                 <span>${escapeHtml(getLibSummary(rule))}</span>
-                <span style="opacity:0.65;">▾</span>
+                <span class="dropdown-caret">▾</span>
               </button>
               <div id="libMenu-${Number(l.id)}" class="lib-menu">
                 <div class="lib-opt" onclick="selectAllLibs(event, ${Number(l.id)})">
@@ -1124,7 +1432,7 @@ function render() {
   if (sorted.length > 0) {
     cardsHtml.push(sorted.map(l => renderCard(l)).join(""));
   } else {
-    cardsHtml.push(`<div class="card list-card" style="color:var(--muted-foreground);">${t("emptyFilter")}</div>`);
+    cardsHtml.push(`<div class="card list-card muted-empty-row">${t("emptyFilter")}</div>`);
   }
 
   container.innerHTML = cardsHtml.join("");
@@ -1253,11 +1561,13 @@ document.addEventListener("keydown", ev => {
     closeReleaseNotesModal();
     closeDiscoverPopover();
     hideDescTooltip();
+    hideAchTooltip();
   }
 });
 
 window.addEventListener("scroll", () => {
   hideDescTooltip();
+  hideAchTooltip();
   if (activeOrderPopBtn && document.body.contains(activeOrderPopBtn)) {
     positionOrderPopover(activeOrderPopBtn, document.getElementById("orderInfoPopover"));
   } else if (activeOrderPopBtn) {
@@ -1657,7 +1967,17 @@ function normalizeDiscoverMediaScope(mt) {
 
 function isOfficialDiscoverItem(item) {
   if (!item) return false;
-  return item.category === "official" || item.source === "official" || item.user_name === "official";
+  return item.category === "official" || item.user_name === "official";
+}
+
+function formatOfficialDisplayName(name, mediaScope) {
+  const raw = String(name || "").trim();
+  const scope = normalizeDiscoverMediaScope(mediaScope);
+  if (!raw || (scope !== "movie" && scope !== "show")) return raw;
+  const cleaned = raw.replace(/\s+movies\s*(?:&|and)\s*shows\b/i, "").replace(/\s{2,}/g, " ").trim();
+  const base = cleaned || raw;
+  const tag = scope === "movie" ? "Movies" : "TV Shows";
+  return `${base} (${tag})`;
 }
 
 function isLocalFilterDiscoverMode(mode) {
@@ -1872,12 +2192,30 @@ function syncDiscoverLikeAcrossCache(listId, liked, likesVal) {
   }
 }
 
-function syncDiscoverPostersAcrossCache(listId, posters) {
-  for (const listArr of getAllCachedDiscoverLists()) {
-    const entry = Array.isArray(listArr) ? listArr.find(x => x.id === listId) : null;
-    if (entry) {
-      entry.preview_posters = posters;
+function syncDiscoverPostersAcrossCache(resultEntry, posters) {
+  if (!resultEntry) return;
+  const isOfficial = isOfficialDiscoverItem(resultEntry);
+  const slug = String(resultEntry.slug || "").trim().toLowerCase();
+  const scope = isOfficial ? normalizeDiscoverMediaScope(resultEntry.mediatype) : "";
+
+  const patchArray = (listArr) => {
+    if (!Array.isArray(listArr)) return;
+    const match = isOfficial && slug
+      ? listArr.find(x => isOfficialDiscoverItem(x) && String(x.slug || "").trim().toLowerCase() === slug)
+      : listArr.find(x => x.id === Number(resultEntry.id));
+    if (match) {
+      match.preview_posters = posters;
     }
+  };
+
+  patchArray(discoverResultsData);
+  for (const [cacheKey, listArr] of discoverTabCache.entries()) {
+    if (isOfficial) {
+      const parts = String(cacheKey).split(":");
+      const cacheScope = parts[1] || "all";
+      if (cacheScope !== scope) continue;
+    }
+    patchArray(listArr);
   }
 }
 
@@ -2018,17 +2356,22 @@ function renderDiscoverResults() {
       : "";
     const fullDesc = String(item.description || "").replace(/\s+/g, " ").trim();
     const shortDesc = fullDesc ? truncateDesc(fullDesc, 95) : t("noDescription");
+    const displayName = isOfficial ? formatOfficialDisplayName(item.name, discoverMedia) : item.name;
+    const hasPosters = Array.isArray(item.preview_posters) && item.preview_posters.length > 0;
+    const officialTokenAttr = (isOfficial && !hasPosters && item.slug)
+      ? ` data-poster-token="${escapeHtml(`official:${item.slug}:${discoverMedia === "all" ? "" : discoverMedia}`)}"`
+      : "";
     const actionBtn = isOfficial
-      ? `<button type="button" class="sm ${isLiked ? "primary" : ""}" ${pending ? "disabled" : ""} onclick="toggleDiscoverOfficialAdd(event, '${escapeHtml(item.slug || "")}', ${isLiked})">${escapeHtml(isLiked ? t("discoverAddedSyncBtn") : t("discoverAddSyncBtn"))}</button>`
+      ? `<button type="button" class="sm ${isLiked ? "primary" : ""}" ${pending ? "disabled" : ""} onclick="toggleDiscoverOfficialAdd(event, '${escapeHtml(item.slug || "")}', ${isLiked})">${escapeHtml(isLiked ? t("discoverLikedBtn") : t("discoverLikeBtn"))}</button>`
       : `<button type="button" class="sm ${isLiked ? "primary" : ""}" ${pending ? "disabled" : ""} onclick="toggleDiscoverLike(event, ${Number(item.id)}, ${isLiked})">${escapeHtml(isLiked ? t("discoverLikedBtn") : t("discoverLikeBtn"))}</button>`;
 
     return `
-      <div class="discover-item" data-list-id="${Number(item.id)}">
+      <div class="discover-item" data-list-id="${Number(item.id)}"${officialTokenAttr}>
         <div class="discover-item-left">
           ${renderCoverflow(item.preview_posters, "compact")}
           <div class="discover-item-main">
             <div class="discover-item-title">
-              <span class="list-name">${escapeHtml(item.name)}</span>
+              <span class="list-name">${escapeHtml(displayName)}</span>
               ${item.user_name && !isOfficial ? `<span class="profile-handle">@${escapeHtml(item.user_name)}</span>` : ""}
               ${likesHtml}
               <span class="badge type">${escapeHtml(typeLabel)}</span>
@@ -2049,30 +2392,45 @@ function renderDiscoverResults() {
   scheduleLazyDiscoverPosters(90);
 }
 
-function findVisibleMissingPosterIds(batchCap) {
+function findVisibleMissingPosterTokens(batchCap) {
   const resEl = document.getElementById("discoverResults");
   if (!resEl || !discoverPopoverOpen) return [];
   const viewRect = resEl.getBoundingClientRect();
   if (viewRect.height <= 0) return [];
 
   const byId = new Map(discoverResultsData.map(item => [Number(item.id), item]));
-  const ids = [];
+  const bySlug = new Map(
+    discoverResultsData
+      .filter(item => isOfficialDiscoverItem(item) && item.slug)
+      .map(item => [String(item.slug).trim().toLowerCase(), item])
+  );
+  const tokens = [];
   const seen = new Set();
-  const rows = resEl.querySelectorAll(".discover-item[data-list-id]");
+  const rows = resEl.querySelectorAll(".discover-item");
   for (const row of rows) {
     const rect = row.getBoundingClientRect();
     if (rect.bottom < viewRect.top - 150 || rect.top > viewRect.bottom + 350) {
       continue;
     }
-    const id = Number(row.getAttribute("data-list-id"));
-    if (!id || seen.has(id) || discoverPosterRequestedIds.has(id)) continue;
-    const item = byId.get(id);
-    if (!item || (Array.isArray(item.preview_posters) && item.preview_posters.length > 0)) continue;
-    seen.add(id);
-    ids.push(id);
-    if (ids.length >= batchCap) break;
+    const posterToken = (row.getAttribute("data-poster-token") || "").trim();
+    if (posterToken.toLowerCase().startsWith("official:")) {
+      const slug = posterToken.slice("official:".length).split(":")[0].trim().toLowerCase();
+      if (!slug || seen.has(posterToken) || discoverPosterRequestedIds.has(posterToken)) continue;
+      const item = bySlug.get(slug);
+      if (!item || (Array.isArray(item.preview_posters) && item.preview_posters.length > 0)) continue;
+      seen.add(posterToken);
+      tokens.push(posterToken);
+    } else {
+      const id = Number(row.getAttribute("data-list-id"));
+      if (!id || seen.has(id) || discoverPosterRequestedIds.has(id)) continue;
+      const item = byId.get(id);
+      if (!item || (Array.isArray(item.preview_posters) && item.preview_posters.length > 0)) continue;
+      seen.add(id);
+      tokens.push(id);
+    }
+    if (tokens.length >= batchCap) break;
   }
-  return ids;
+  return tokens;
 }
 
 function scheduleLazyDiscoverPosters(delay = 120) {
@@ -2087,12 +2445,12 @@ function scheduleLazyDiscoverPosters(delay = 120) {
 
 async function fetchMissingVisibleDiscoverPosters() {
   if (!discoverPopoverOpen || discoverPosterFetchInFlight) return;
-  const batchCap = isSupporterAccount(state.profile, state.rate_limit) ? 20 : 5;
-  const batch = findVisibleMissingPosterIds(batchCap);
+  const batchCap = 20;
+  const batch = findVisibleMissingPosterTokens(batchCap);
   if (batch.length === 0) return;
 
-  for (const id of batch) {
-    discoverPosterRequestedIds.add(id);
+  for (const tok of batch) {
+    discoverPosterRequestedIds.add(tok);
   }
   discoverPosterFetchInFlight = true;
   try {
@@ -2102,11 +2460,18 @@ async function fetchMissingVisibleDiscoverPosters() {
     const entries = (data && Array.isArray(data.results)) ? data.results : [];
     const resEl = document.getElementById("discoverResults");
     for (const r of entries) {
-      const id = Number(r.id);
-      if (!id || !Array.isArray(r.preview_posters) || r.preview_posters.length === 0) continue;
-      syncDiscoverPostersAcrossCache(id, r.preview_posters);
+      if (!Array.isArray(r.preview_posters) || r.preview_posters.length === 0) continue;
+      syncDiscoverPostersAcrossCache(r, r.preview_posters);
       if (resEl) {
-        const rowEl = resEl.querySelector(`.discover-item[data-list-id="${id}"]`);
+        let rowEl = null;
+        if (isOfficialDiscoverItem(r) && r.slug) {
+          const scope = normalizeDiscoverMediaScope(r.mediatype);
+          const tok = `official:${r.slug}:${scope === "all" ? "" : scope}`;
+          const escTok = (typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(tok) : tok.replace(/"/g, '\\"');
+          rowEl = resEl.querySelector(`.discover-item[data-poster-token="${escTok}"]`);
+        } else if (Number(r.id)) {
+          rowEl = resEl.querySelector(`.discover-item[data-list-id="${Number(r.id)}"]`);
+        }
         const stackEl = rowEl ? rowEl.querySelector(".coverflow-stack") : null;
         if (stackEl) {
           stackEl.outerHTML = renderCoverflow(r.preview_posters, "compact");
@@ -2116,7 +2481,7 @@ async function fetchMissingVisibleDiscoverPosters() {
   } catch (_) {
   } finally {
     discoverPosterFetchInFlight = false;
-    if (findVisibleMissingPosterIds(1).length > 0) {
+    if (findVisibleMissingPosterTokens(1).length > 0) {
       scheduleLazyDiscoverPosters(120);
     }
   }
@@ -2185,10 +2550,11 @@ async function toggleDiscoverOfficialAdd(ev, slug, currentlyAdded) {
     renderTabs();
     renderStatusFilter();
     render();
-    setActionStatus(`✓ ${t(currentlyAdded ? "unlikedToast" : "officialAddedToast", { name: item.name })}`, "ok", false);
+    const toastName = formatOfficialDisplayName(item.name, mediaScope);
+    setActionStatus(`✓ ${t(currentlyAdded ? "unlikedToast" : "likedToast", { name: toastName })}`, "ok", false);
   } catch (e) {
     item.already_liked = prevAdded;
-    setActionStatus(e.message || "Request failed", "err", false);
+    setActionStatus(e.message || t("requestFailed"), "err", false);
   } finally {
     discoverPendingIds.delete(pendingKey);
     renderDiscoverResults();
@@ -2231,7 +2597,7 @@ async function toggleDiscoverLike(ev, listId, currentlyLiked) {
     setActionStatus(`✓ ${t(currentlyLiked ? "unlikedToast" : "likedToast", { name: item ? item.name : "#" + listId })}`, "ok", false);
   } catch (e) {
     syncDiscoverLikeAcrossCache(listId, prevLiked, item ? prevLikes : undefined);
-    setActionStatus(e.message || "Request failed", "err", false);
+    setActionStatus(e.message || t("requestFailed"), "err", false);
   } finally {
     discoverPendingIds.delete(listId);
     renderDiscoverResults();
@@ -2240,7 +2606,7 @@ async function toggleDiscoverLike(ev, listId, currentlyLiked) {
 
 async function unlikeListFromCard(ev, listId) {
   if (ev) ev.stopPropagation();
-  const meta = (state.lists || []).find(x => x.id === listId && x.category === "liked");
+  const meta = (state.lists || []).find(x => x.id === listId && (x.category === "liked" || x.category === "official"));
   const name = meta ? meta.name : `#${listId}`;
   const res = await apiFetch("api/mdblist/unlike", {
     method: "POST",
@@ -2286,7 +2652,7 @@ function renderLogs() {
   document.getElementById("logCountInfo").textContent = `${filtered.length} / ${logEntries.length}`;
   const stream = document.getElementById("logStream");
   if (filtered.length === 0) {
-    stream.innerHTML = `<div style="color:var(--muted-foreground);padding:12px 0;">${escapeHtml(t("logEmpty"))}</div>`;
+    stream.innerHTML = `<div class="muted-empty-inline">${escapeHtml(t("logEmpty"))}</div>`;
     return;
   }
   stream.innerHTML = filtered.map(e => `

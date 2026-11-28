@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest an improvement or new capability for MDBList Sync
+about: Suggest an improvement or new capability for MDBList Nexus
 title: "[Feature]: "
 labels: enhancement
 ---
