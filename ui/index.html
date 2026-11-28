@@ -44,6 +44,9 @@
 
     <div id="setupNotice" class="notice" style="display:none;"></div>
 
+    <!-- Personal MDBList Account Overview (Static Always-Visible Dashboard Blocks) -->
+    <section id="personalOverview" class="personal-overview" aria-label="MDBList Account Overview"></section>
+
     <!-- 5-Column Silo Event & KPI Strip -->
     <div class="card kpi-strip">
       <div class="kpi-cell">
@@ -82,6 +85,7 @@
         <select id="statusFilter" onchange="render()"></select>
         <select id="privacyFilter" onchange="render()"></select>
         <input type="text" id="searchInput" oninput="render()" />
+        <button id="btnDiscoverLists" type="button" class="sm discover-open-btn" onclick="openDiscoverModal()"></button>
       </div>
     </div>
 
@@ -227,6 +231,30 @@
         </div>
       </div>
       <div id="releaseNotesBody" class="release-notes-body"></div>
+    </div>
+  </div>
+
+  <!-- Discover & Like MDBList Lists Modal -->
+  <div id="discoverModal" class="modal-backdrop" onclick="if(event.target===this) closeDiscoverModal()">
+    <div class="modal-box discover-box" role="dialog" aria-modal="true" aria-labelledby="discoverModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="discoverModalTitle"></h2>
+          <p id="discoverModalSubtitle"></p>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" class="sm primary" id="btnDiscoverClose" onclick="closeDiscoverModal()"></button>
+        </div>
+      </div>
+      <div class="modal-tools discover-tools">
+        <div class="tabs" id="discoverModeTabs"></div>
+        <form class="discover-search-row" onsubmit="event.preventDefault(); runDiscoverSearch();">
+          <input type="text" id="discoverQueryInput" class="discover-query-input" />
+          <button type="submit" class="sm primary" id="btnDiscoverRun"></button>
+        </form>
+      </div>
+      <div id="discoverStatus" class="discover-status"></div>
+      <div id="discoverResults" class="discover-results"></div>
     </div>
   </div>
 

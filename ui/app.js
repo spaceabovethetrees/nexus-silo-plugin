@@ -1,15 +1,19 @@
 const STORAGE_KEY = "mdblist_sync_lang";
+const WATCHLIST_LIST_ID = -1;
 let availableLocales = [{ tag: "en", name: "English", dir: "ltr" }];
 let baseStrings = {};
 let activeStrings = {};
 let currentLang = "en";
-let state = { lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, silo_public_url: "" };
+let state = { lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, silo_public_url: "", profile: null, stats: null, achievements: null, watchlist_id: WATCHLIST_LIST_ID };
 let activeTab = "all";
 let initialActiveOrder = new Set();
 let syncingListIds = new Set();
 let logEntries = [];
 let pendingSaves = new Map();
 let pendingDeleteListId = null;
+let discoverMode = "search";
+let discoverResultsData = [];
+let discoverPendingIds = new Set();
 
 function spinnerHTML() {
   const offset = -((performance.now() % 750) / 1000).toFixed(3);
@@ -168,6 +172,14 @@ function applyStaticTranslations() {
   document.getElementById("orderPopChecked").innerHTML = formatPopoverBullet(t("orderInfoChecked"));
   document.getElementById("orderPopUnchecked").innerHTML = formatPopoverBullet(t("orderInfoUnchecked"));
   document.getElementById("orderPopLimit").innerHTML = formatPopoverBullet(t("orderInfoLimit"));
+
+  document.getElementById("btnDiscoverLists").textContent = t("discoverBtn");
+  document.getElementById("discoverModalTitle").textContent = t("discoverTitle");
+  document.getElementById("discoverModalSubtitle").textContent = t("discoverSubtitle");
+  document.getElementById("btnDiscoverClose").textContent = t("discoverClose");
+  document.getElementById("btnDiscoverRun").textContent = t("discoverRunBtn");
+  renderDiscoverControls();
+  renderPersonalOverview();
 
   renderStatusFilter();
 
@@ -522,7 +534,168 @@ async function loadState(captureInitialOrder = false) {
   applyJobUI();
 }
 
+function renderPersonalOverview() {
+  const container = document.getElementById("personalOverview");
+  if (!container) return;
+
+  const profile = state.profile;
+  const stats = state.stats;
+  const ach = state.achievements;
+  const dashboardUrl = "https://mdblist.com/dashboard/";
+
+  if (!profile) {
+    container.innerHTML = `
+      <div class="card personal-profile-card">
+        <div class="profile-identity">
+          <div class="profile-avatar-fallback">MD</div>
+          <div class="profile-meta">
+            <div class="profile-name-row">
+              <span class="profile-name">MDBList</span>
+            </div>
+            <div class="profile-sub-row">${escapeHtml(t("profileNotLoaded"))}</div>
+          </div>
+        </div>
+        <a class="dashboard-cta" href="${dashboardUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("dashboardBtn"))}</a>
+      </div>
+    `;
+    return;
+  }
+
+  const displayName = (profile.name || profile.username || "MDBList").trim();
+  const initialChar = displayName.slice(0, 2).toUpperCase();
+  const avatarHtml = profile.avatar_url
+    ? `<img class="profile-avatar" src="${escapeHtml(profile.avatar_url)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" /><div class="profile-avatar-fallback" style="display:none">${escapeHtml(initialChar)}</div>`
+    : `<div class="profile-avatar-fallback">${escapeHtml(initialChar)}</div>`;
+
+  const joinedYear = profile.date_joined && String(profile.date_joined).length >= 4 ? String(profile.date_joined).slice(0, 4) : "";
+  const limits = profile.limits || {};
+  const quotaItems = [];
+  if (limits.lists > 0 || profile.lists_used > 0) {
+    quotaItems.push(`<span class="quota-pill">${escapeHtml(t("quotaLists"))}: ${Number(profile.lists_used || 0).toLocaleString(currentLang)}${limits.lists > 0 ? " / " + Number(limits.lists).toLocaleString(currentLang) : ""}</span>`);
+  }
+  if (limits.external_lists > 0 || profile.external_lists_used > 0) {
+    quotaItems.push(`<span class="quota-pill">${escapeHtml(t("quotaExternal"))}: ${Number(profile.external_lists_used || 0).toLocaleString(currentLang)}${limits.external_lists > 0 ? " / " + Number(limits.external_lists).toLocaleString(currentLang) : ""}</span>`);
+  }
+  if (limits.ai_lists > 0 || profile.ai_lists_used > 0) {
+    quotaItems.push(`<span class="quota-pill">${escapeHtml(t("quotaAi"))}: ${Number(profile.ai_lists_used || 0).toLocaleString(currentLang)}${limits.ai_lists > 0 ? " / " + Number(limits.ai_lists).toLocaleString(currentLang) : ""}</span>`);
+  }
+
+  const blockA = `
+    <div class="card personal-profile-card">
+      <div class="profile-identity">
+        ${avatarHtml}
+        <div class="profile-meta">
+          <div class="profile-name-row">
+            <span class="profile-name">${escapeHtml(displayName)}</span>
+            ${profile.username ? `<span class="profile-handle">@${escapeHtml(profile.username)}</span>` : ""}
+            ${profile.is_supporter ? `<span class="supporter-pill">♥ ${escapeHtml(t("supporterBadge"))}</span>` : ""}
+            ${profile.plan ? `<span class="badge">${escapeHtml(profile.plan)}</span>` : ""}
+          </div>
+          <div class="profile-sub-row">
+            ${joinedYear ? `<span>${escapeHtml(t("memberSince", { year: joinedYear }))}</span>` : ""}
+            ${quotaItems.length ? `<div class="quota-pills">${quotaItems.join("")}</div>` : ""}
+          </div>
+        </div>
+      </div>
+      <a class="dashboard-cta" href="${dashboardUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("dashboardBtn"))}</a>
+    </div>
+  `;
+
+  let blockB = "";
+  if (stats) {
+    const rt = stats.runtime || {};
+    const mv = stats.movies || {};
+    const sh = stats.shows || {};
+    const ep = stats.episodes || {};
+    const tg = (stats.summary && stats.summary.top_genre) || {};
+    const curYear = stats.current_year || new Date().getFullYear();
+
+    const fmtNum = v => Math.round(Number(v || 0)).toLocaleString(currentLang);
+    const fmtDec = v => Number(v || 0).toFixed(1);
+
+    blockB = `
+      <div class="personal-stats-grid">
+        <div class="card stat-card">
+          <div class="stat-label">${escapeHtml(t("statWatchTime"))}</div>
+          <div class="stat-val">${escapeHtml(t("statHoursDays", { hours: fmtNum(rt.all_time_hours), days: fmtNum(rt.all_time_days) }))}</div>
+          <div class="stat-sub">${escapeHtml(t("statWatchTimeSub", { year: curYear, hours: fmtNum(rt.year_hours), days: fmtNum(rt.year_days) }))}</div>
+        </div>
+        <div class="card stat-card">
+          <div class="stat-label">${escapeHtml(t("statMovies"))}</div>
+          <div class="stat-val">${Number(mv.all_time || 0).toLocaleString(currentLang)}</div>
+          <div class="stat-sub">${escapeHtml(t("statMoviesSub", { year: curYear, count: Number(mv.year || 0).toLocaleString(currentLang), rating: fmtDec(mv.avg_rating) }))}</div>
+        </div>
+        <div class="card stat-card">
+          <div class="stat-label">${escapeHtml(t("statShows"))}</div>
+          <div class="stat-val">${escapeHtml(t("statShowsVal", { shows: Number(sh.all_time || 0).toLocaleString(currentLang), episodes: Number(ep.all_time || 0).toLocaleString(currentLang) }))}</div>
+          <div class="stat-sub">${escapeHtml(t("statShowsSub", { completed: Number(sh.completed || 0).toLocaleString(currentLang), progress: Number(sh.in_progress || 0).toLocaleString(currentLang), rating: fmtDec(sh.avg_rating) }))}</div>
+        </div>
+        <div class="card stat-card">
+          <div class="stat-label">${escapeHtml(t("statTopGenre"))}</div>
+          <div class="stat-val">${escapeHtml(tg.name || "—")}</div>
+          <div class="stat-sub">${tg.name ? escapeHtml(t("statTopGenreSub", { pct: fmtDec(tg.pct), count: Number(tg.count || 0).toLocaleString(currentLang) })) : "—"}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  let blockC = "";
+  if (ach && (ach.total > 0 || (ach.badges && ach.badges.length > 0))) {
+    const achPct = ach.total > 0 ? Math.min(100, Math.round((ach.unlocked / ach.total) * 100)) : 0;
+    const badgesHtml = (ach.badges || []).map(b => {
+      const tier = String(b.tier || "").toLowerCase();
+      const tierClass = ["diamond", "platinum", "gold", "silver", "bronze"].includes(tier) ? `tier-${tier}` : "";
+      const tierTxt = b.tier_name || b.tier || "";
+      return `
+        <div class="ach-badge ${tierClass}">
+          <span class="ach-badge-medal">◆</span>
+          <span class="ach-badge-title">${escapeHtml(b.title)}</span>
+          ${tierTxt ? `<span class="ach-badge-meta">${escapeHtml(tierTxt)}</span>` : ""}
+          ${b.rarity_pct > 0 ? `<span class="ach-badge-meta">· ${escapeHtml(t("achRarity", { pct: Number(b.rarity_pct).toFixed(1) }))}</span>` : ""}
+        </div>
+      `;
+    }).join("");
+
+    const upNextHtml = (ach.up_next || []).map(u => {
+      const pct = u.threshold > 0 ? Math.min(100, Math.round((u.progress / u.threshold) * 100)) : 0;
+      return `
+        <div class="ach-progress-item">
+          <div class="ach-progress-top">
+            <span>${escapeHtml(u.title)}</span>
+            <span class="ach-progress-pct">${pct}%</span>
+          </div>
+          ${u.description ? `<div class="ach-progress-desc">${escapeHtml(u.description)}</div>` : ""}
+          <div class="bar"><div class="bar-fill" style="width:${pct}%"></div></div>
+          <div class="ach-progress-foot">${Number(u.progress || 0).toLocaleString(currentLang)} / ${Number(u.threshold || 0).toLocaleString(currentLang)}</div>
+        </div>
+      `;
+    }).join("");
+
+    blockC = `
+      <div class="card personal-achievements-card">
+        <div class="ach-head">
+          <div class="ach-head-left">
+            <span class="ach-title">${escapeHtml(t("achTitle"))}</span>
+            <span class="badge matched">${escapeHtml(t("achUnlockedRatio", { unlocked: Number(ach.unlocked || 0).toLocaleString(currentLang), total: Number(ach.total || 0).toLocaleString(currentLang) }))}</span>
+          </div>
+          <div class="ach-bar-wrap"><div class="bar"><div class="bar-fill" style="width:${achPct}%"></div></div></div>
+        </div>
+        ${badgesHtml ? `<div class="ach-badges-row">${badgesHtml}</div>` : ""}
+        ${upNextHtml ? `
+          <div class="ach-upnext-block">
+            <div class="ach-upnext-label">${escapeHtml(t("achUpNext"))}</div>
+            <div class="ach-upnext-grid">${upNextHtml}</div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  container.innerHTML = blockA + blockB + blockC;
+}
+
 function renderKPIs() {
+  renderPersonalOverview();
   const lists = state.lists || [];
   const rules = Object.values(state.rules || {});
   const enabledRules = rules.filter(r => r && r.enabled);
@@ -604,9 +777,9 @@ function renderKPIs() {
 }
 
 function renderTabs() {
-  const lists = state.lists || [];
-  const counts = { all: lists.length, dynamic: 0, ai: 0, static: 0, feed: 0, liked: 0, external: 0 };
-  lists.forEach(l => {
+  const regularLists = (state.lists || []).filter(l => l.id !== WATCHLIST_LIST_ID && l.category !== "watchlist");
+  const counts = { all: regularLists.length, dynamic: 0, ai: 0, static: 0, feed: 0, liked: 0, external: 0 };
+  regularLists.forEach(l => {
     if (l.category === "liked") counts.liked++;
     else if (l.category === "external") counts.external++;
     else if (counts[l.type] !== undefined) counts[l.type]++;
@@ -621,10 +794,27 @@ function renderTabs() {
 }
 
 function buildMDBListURL(l) {
+  if (l.id === WATCHLIST_LIST_ID || l.category === "watchlist") {
+    return "https://mdblist.com/watchlist";
+  }
   if (l.user_name && l.slug) {
     return `https://mdblist.com/lists/${encodeURIComponent(l.user_name)}/${encodeURIComponent(l.slug)}`;
   }
   return `https://mdblist.com/lists/${encodeURIComponent(l.id)}`;
+}
+
+function renderCoverflow(posters) {
+  const list = Array.isArray(posters) ? posters : [];
+  const slots = [];
+  for (let i = 0; i < 4; i++) {
+    const u = list[i];
+    if (u) {
+      slots.push(`<div class="coverflow-card"><img src="${escapeHtml(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='✦';" /></div>`);
+    } else {
+      slots.push(`<div class="coverflow-card fallback">✦</div>`);
+    }
+  }
+  return `<div class="coverflow-stack">${slots.join("")}</div>`;
 }
 
 function buildSiloCollectionsURL(colId) {
@@ -665,6 +855,7 @@ function getDefaultCollectionDescription(l) {
 }
 
 function renderCard(l) {
+  const isWatchlist = l.id === WATCHLIST_LIST_ID || l.category === "watchlist";
   const libs = state.libraries || [];
   const rule = (state.rules && state.rules[l.id]) || {
     list_id: l.id, enabled: false, custom_title: "", description: "", description_initialized: false,
@@ -683,11 +874,14 @@ function renderCard(l) {
   const showResetDesc = effectiveDesc !== defaultDesc;
   const over200OrderWarn = Boolean(rule.preserve_order) && matchedItems > 200;
 
-  const safeListName = escapeHtml(l.name);
+  const safeListName = escapeHtml(isWatchlist ? t("badgeWatchlist") : l.name);
   const safeCustomTitle = escapeHtml(rule.custom_title || "");
   const safeDesc = escapeHtml(l.description || t("noDescription"));
+  const safeCreator = (l.category === "liked" && l.user_name) ? `${escapeHtml(t("byUser", { user: l.user_name }))} · ` : "";
   const safeStatus = rule.last_status ? ` · ${escapeHtml(t("status"))}: ${escapeHtml(rule.last_status)}` : "";
-  const safeCategoryBadge = escapeHtml((l.category !== "own" ? l.category : l.type).toUpperCase());
+  const safeCategoryBadge = isWatchlist
+    ? escapeHtml(t("badgeWatchlist").toUpperCase())
+    : escapeHtml((l.category !== "own" ? l.category : l.type).toUpperCase());
 
   const allSelected = (rule.library_ids || []).length === 0 || (rule.library_ids || []).length === libs.length;
   const menuRows = libs.map(lib => {
@@ -701,12 +895,15 @@ function renderCard(l) {
     `;
   }).join("");
 
-  const keptNotice = (!rule.enabled && rule.silo_collection_id) ? `
-    <div class="meta-actions">
-      <span>${escapeHtml(t("keptInSiloNotice"))}</span>
-      <button type="button" class="link-btn danger" onclick="openConfirmDelete(${Number(l.id)})">${escapeHtml(t("deleteFromSilo"))}</button>
-    </div>
-  ` : "";
+  const metaActions = [];
+  if (!rule.enabled && rule.silo_collection_id) {
+    metaActions.push(`<span>${escapeHtml(t("keptInSiloNotice"))}</span>`);
+    metaActions.push(`<button type="button" class="link-btn danger" onclick="openConfirmDelete(${Number(l.id)})">${escapeHtml(t("deleteFromSilo"))}</button>`);
+  }
+  if (l.category === "liked") {
+    metaActions.push(`<button type="button" class="link-btn danger" onclick="unlikeListFromCard(event, ${Number(l.id)})">${escapeHtml(t("unlikeBtn"))}</button>`);
+  }
+  const keptNotice = metaActions.length > 0 ? `<div class="meta-actions">${metaActions.join("")}</div>` : "";
 
   let statusBadge = "";
   if (rule.enabled) {
@@ -718,21 +915,25 @@ function renderCard(l) {
   }
 
   return `
-    <div class="card list-card ${rule.enabled ? "enabled" : ""} ${rule.deleted_in_silo ? "warn-border" : ""}">
+    <div class="card list-card ${isWatchlist ? "pinned-watchlist " : ""}${rule.enabled ? "enabled" : ""} ${rule.deleted_in_silo ? "warn-border" : ""}">
       <div class="list-top">
-        <div>
-          <div class="list-title-row">
-            <span class="list-name">${safeListName}</span>
-            <a class="ext-link" href="${escapeHtml(mdblistUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("openOnMdblist"))}</a>
-            ${siloColUrl ? `<a class="ext-link" href="${escapeHtml(siloColUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("openInSilo"))}</a>` : ""}
-            <span class="badge ${l.private ? "private" : "public"}">${escapeHtml(l.private ? t("badgePrivate") : t("badgePublicUnlisted"))}</span>
-            <span class="badge type">${safeCategoryBadge}</span>
-            <span class="badge">${escapeHtml(mediaLabel)} · ${Number(l.items) || 0} ${escapeHtml(t("items"))}</span>
-            ${statusBadge}
-            ${rule.deleted_in_silo ? `<span class="badge deleted-warn"><span>${escapeHtml(t("deletedInSiloWarn"))}</span><button type="button" class="badge-dismiss" title="OK" onclick="dismissDeletedWarn(event, ${Number(l.id)})">×</button></span>` : ""}
+        <div class="list-top-main">
+          ${renderCoverflow(l.preview_posters)}
+          <div class="list-top-info">
+            <div class="list-title-row">
+              <span class="list-name">${safeListName}</span>
+              ${isWatchlist ? `<span class="badge pinned">🔒 ${escapeHtml(t("badgePinned"))}</span>` : ""}
+              <a class="ext-link" href="${escapeHtml(mdblistUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("openOnMdblist"))}</a>
+              ${siloColUrl ? `<a class="ext-link" href="${escapeHtml(siloColUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("openInSilo"))}</a>` : ""}
+              <span class="badge ${l.private ? "private" : "public"}">${escapeHtml(l.private ? t("badgePrivate") : t("badgePublicUnlisted"))}</span>
+              <span class="badge type">${safeCategoryBadge}</span>
+              <span class="badge">${escapeHtml(mediaLabel)} · ${Number(l.items) || 0} ${escapeHtml(t("items"))}</span>
+              ${statusBadge}
+              ${rule.deleted_in_silo ? `<span class="badge deleted-warn"><span>${escapeHtml(t("deletedInSiloWarn"))}</span><button type="button" class="badge-dismiss" title="OK" onclick="dismissDeletedWarn(event, ${Number(l.id)})">×</button></span>` : ""}
+            </div>
+            <div class="meta-line">${safeCreator}${safeDesc}${safeStatus}</div>
+            ${keptNotice}
           </div>
-          <div class="meta-line">${safeDesc}${safeStatus}</div>
-          ${keptNotice}
         </div>
         <div class="list-card-actions">
           ${rule.enabled ? `<button class="sm" ${isCardSyncing ? "disabled" : ""} onclick="syncNow(${Number(l.id)})">${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}</button>` : ""}
@@ -804,7 +1005,10 @@ function render() {
   const lists = state.lists || [];
   const rules = state.rules || {};
 
-  const filtered = lists.filter(l => {
+  const watchlist = lists.find(l => l.id === WATCHLIST_LIST_ID || l.category === "watchlist");
+  const regularLists = lists.filter(l => l.id !== WATCHLIST_LIST_ID && l.category !== "watchlist");
+
+  const filtered = regularLists.filter(l => {
     const isEnabled = !!(rules[l.id] && rules[l.id].enabled);
     if (statusF === "active" && !isEnabled) return false;
     if (statusF === "inactive" && isEnabled) return false;
@@ -818,18 +1022,23 @@ function render() {
   });
 
   const container = document.getElementById("listsContainer");
-  if (filtered.length === 0) {
-    container.innerHTML = `<div class="card list-card" style="color:var(--muted-foreground);">${t("emptyFilter")}</div>`;
-    return;
-  }
-
   const sorted = filtered.slice().sort((a, b) => {
     const aTop = initialActiveOrder.has(a.id) ? 0 : 1;
     const bTop = initialActiveOrder.has(b.id) ? 0 : 1;
     return aTop - bTop;
   });
 
-  container.innerHTML = sorted.map(l => renderCard(l)).join("");
+  const cardsHtml = [];
+  if (watchlist) {
+    cardsHtml.push(renderCard(watchlist));
+  }
+  if (sorted.length > 0) {
+    cardsHtml.push(sorted.map(l => renderCard(l)).join(""));
+  } else {
+    cardsHtml.push(`<div class="card list-card" style="color:var(--muted-foreground);">${t("emptyFilter")}</div>`);
+  }
+
+  container.innerHTML = cardsHtml.join("");
 }
 
 function closeAllDropdowns(event) {
@@ -949,6 +1158,7 @@ document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") {
     closeOrderPopover();
     closeReleaseNotesModal();
+    closeDiscoverModal();
   }
 });
 
@@ -1336,6 +1546,193 @@ async function openReleaseNotesModal() {
 function closeReleaseNotesModal() {
   const modal = document.getElementById("releaseNotesModal");
   if (modal) modal.classList.remove("open");
+}
+
+// --- Discover & Like Lists Remote Control ---
+
+function renderDiscoverControls() {
+  const tabsEl = document.getElementById("discoverModeTabs");
+  const inputEl = document.getElementById("discoverQueryInput");
+  const runBtn = document.getElementById("btnDiscoverRun");
+  if (!tabsEl || !inputEl || !runBtn) return;
+
+  const modes = [
+    ["search", t("discoverModeSearch")],
+    ["user", t("discoverModeUser")],
+    ["top", t("discoverModeTop")],
+    ["curated", t("discoverModeCurated")]
+  ];
+  tabsEl.innerHTML = modes.map(([k, lbl]) =>
+    `<div class="tab ${discoverMode === k ? "active" : ""}" onclick="setDiscoverMode('${k}')">${escapeHtml(lbl)}</div>`
+  ).join("");
+
+  const needsQuery = discoverMode === "search" || discoverMode === "user";
+  inputEl.style.display = needsQuery ? "block" : "none";
+  runBtn.style.display = needsQuery ? "inline-flex" : "none";
+  inputEl.placeholder = discoverMode === "user" ? t("discoverUserPlaceholder") : t("discoverSearchPlaceholder");
+}
+
+function openDiscoverModal() {
+  const modal = document.getElementById("discoverModal");
+  if (!modal) return;
+  renderDiscoverControls();
+  renderDiscoverResults();
+  modal.classList.add("open");
+  if (discoverMode === "top" || discoverMode === "curated") {
+    runDiscoverSearch();
+  } else {
+    const inputEl = document.getElementById("discoverQueryInput");
+    if (inputEl) inputEl.focus();
+  }
+}
+
+function closeDiscoverModal() {
+  const modal = document.getElementById("discoverModal");
+  if (modal) modal.classList.remove("open");
+}
+
+function setDiscoverMode(mode) {
+  discoverMode = mode;
+  discoverResultsData = [];
+  renderDiscoverControls();
+  const statusEl = document.getElementById("discoverStatus");
+  if (statusEl) statusEl.textContent = "";
+  if (mode === "top" || mode === "curated") {
+    runDiscoverSearch();
+  } else {
+    renderDiscoverResults();
+    const inputEl = document.getElementById("discoverQueryInput");
+    if (inputEl) inputEl.focus();
+  }
+}
+
+async function runDiscoverSearch() {
+  const inputEl = document.getElementById("discoverQueryInput");
+  const statusEl = document.getElementById("discoverStatus");
+  const resEl = document.getElementById("discoverResults");
+  const q = inputEl ? inputEl.value.trim() : "";
+
+  if ((discoverMode === "search" || discoverMode === "user") && !q) {
+    discoverResultsData = [];
+    if (statusEl) statusEl.textContent = "";
+    renderDiscoverResults();
+    return;
+  }
+
+  if (statusEl) statusEl.textContent = t("discoverLoading");
+  if (resEl) resEl.innerHTML = "";
+
+  try {
+    const res = await apiFetch(`api/mdblist/discover?mode=${encodeURIComponent(discoverMode)}&q=${encodeURIComponent(q)}`);
+    if (!res.ok) {
+      const errTxt = await res.text();
+      if (statusEl) statusEl.textContent = t("discoverErr", { msg: errTxt });
+      return;
+    }
+    const data = await res.json();
+    discoverResultsData = (data && Array.isArray(data.results)) ? data.results : [];
+    if (statusEl) statusEl.textContent = discoverResultsData.length ? "" : t("discoverEmpty");
+    renderDiscoverResults();
+  } catch (e) {
+    if (statusEl) statusEl.textContent = t("discoverErr", { msg: e.message || String(e) });
+  }
+}
+
+function renderDiscoverResults() {
+  const resEl = document.getElementById("discoverResults");
+  if (!resEl) return;
+
+  if (!discoverResultsData || discoverResultsData.length === 0) {
+    if (discoverMode === "search" || discoverMode === "user") {
+      const q = document.getElementById("discoverQueryInput")?.value.trim() || "";
+      if (!q) {
+        resEl.innerHTML = `<div class="rn-empty">${escapeHtml(t("discoverPromptSearch"))}</div>`;
+        return;
+      }
+    }
+    resEl.innerHTML = "";
+    return;
+  }
+
+  const likedIds = new Set((state.lists || []).filter(l => l.category === "liked").map(l => l.id));
+  resEl.innerHTML = discoverResultsData.map(item => {
+    const isLiked = likedIds.has(item.id) || Boolean(item.already_liked);
+    const pending = discoverPendingIds.has(item.id);
+    const url = buildMDBListURL(item);
+    const typeLabel = (item.type || "list").toUpperCase();
+    return `
+      <div class="discover-item">
+        <div class="discover-item-main">
+          <div class="discover-item-title">
+            <span class="list-name">${escapeHtml(item.name)}</span>
+            ${item.user_name ? `<span class="profile-handle">@${escapeHtml(item.user_name)}</span>` : ""}
+            <span class="badge type">${escapeHtml(typeLabel)}</span>
+            <span class="badge">${Number(item.items || 0).toLocaleString(currentLang)} ${escapeHtml(t("items"))}</span>
+            <a class="ext-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("openOnMdblist"))}</a>
+          </div>
+          <div class="meta-line">${escapeHtml(item.description || t("noDescription"))}</div>
+        </div>
+        <div class="discover-item-actions">
+          <button type="button" class="sm ${isLiked ? "primary" : ""}" ${pending ? "disabled" : ""} onclick="toggleDiscoverLike(${Number(item.id)}, ${isLiked})">
+            ${escapeHtml(isLiked ? t("discoverLikedBtn") : t("discoverLikeBtn"))}
+          </button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function toggleDiscoverLike(listId, currentlyLiked) {
+  discoverPendingIds.add(listId);
+  renderDiscoverResults();
+  const endpoint = currentlyLiked ? "api/mdblist/unlike" : "api/mdblist/like";
+  try {
+    const res = await apiFetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ list_id: listId })
+    });
+    if (!res.ok) {
+      setActionStatus(await res.text(), "err", false);
+      return;
+    }
+    const data = await res.json();
+    if (data.lists) state.lists = data.lists;
+    if (data.rules) state.rules = data.rules;
+    const item = discoverResultsData.find(x => x.id === listId);
+    if (item) item.already_liked = !currentlyLiked;
+    renderKPIs();
+    renderTabs();
+    renderStatusFilter();
+    render();
+    setActionStatus(`✓ ${t(currentlyLiked ? "unlikedToast" : "likedToast", { name: item ? item.name : "#" + listId })}`, "ok", false);
+  } finally {
+    discoverPendingIds.delete(listId);
+    renderDiscoverResults();
+  }
+}
+
+async function unlikeListFromCard(ev, listId) {
+  if (ev) ev.stopPropagation();
+  const meta = (state.lists || []).find(x => x.id === listId && x.category === "liked");
+  const name = meta ? meta.name : `#${listId}`;
+  const res = await apiFetch("api/mdblist/unlike", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ list_id: listId })
+  });
+  if (!res.ok) {
+    setActionStatus(await res.text(), "err", false);
+    return;
+  }
+  const data = await res.json();
+  if (data.lists) state.lists = data.lists;
+  if (data.rules) state.rules = data.rules;
+  renderKPIs();
+  renderTabs();
+  renderStatusFilter();
+  render();
+  setActionStatus(`✓ ${t("unlikedToast", { name })}`, "ok", false);
 }
 
 async function loadLogs() {

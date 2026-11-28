@@ -115,6 +115,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			"has_silo_key":       a.state.SiloAPIKey != "",
 			"auto_sync_on_event": a.isAutoSyncOnEventEnabled(),
 			"rate_limit":         a.state.RateLimit,
+			"profile":            a.state.Profile,
+			"stats":              a.state.Stats,
+			"achievements":       a.state.Achievements,
+			"watchlist_id":       WatchlistListID,
 			"lists":              a.state.CachedLists,
 			"rules":              a.state.Rules,
 			"libraries":          a.cachedLibs,
@@ -246,8 +250,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("POST /api/delete-collection", func(w http.ResponseWriter, r *http.Request) {
-		listID, _ := strconv.Atoi(r.URL.Query().Get("list_id"))
-		if listID <= 0 {
+		listID, err := strconv.Atoi(r.URL.Query().Get("list_id"))
+		if err != nil || listID == 0 {
 			http.Error(w, "invalid list_id", http.StatusBadRequest)
 			return
 		}
@@ -256,6 +260,65 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	})
+
+	mux.HandleFunc("GET /api/mdblist/discover", func(w http.ResponseWriter, r *http.Request) {
+		mode := strings.TrimSpace(r.URL.Query().Get("mode"))
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		results, err := a.DiscoverMDBList(r.Context(), mode, q)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	})
+
+	mux.HandleFunc("POST /api/mdblist/like", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ListID int `json:"list_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ListID <= 0 {
+			http.Error(w, "invalid list_id", http.StatusBadRequest)
+			return
+		}
+		if err := a.LikeMDBList(r.Context(), body.ListID); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		a.mu.RLock()
+		resp := map[string]any{
+			"ok":    true,
+			"lists": a.state.CachedLists,
+			"rules": a.state.Rules,
+		}
+		a.mu.RUnlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+
+	mux.HandleFunc("POST /api/mdblist/unlike", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ListID int `json:"list_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ListID <= 0 {
+			http.Error(w, "invalid list_id", http.StatusBadRequest)
+			return
+		}
+		if err := a.UnlikeMDBList(r.Context(), body.ListID); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		a.mu.RLock()
+		resp := map[string]any{
+			"ok":    true,
+			"lists": a.state.CachedLists,
+			"rules": a.state.Rules,
+		}
+		a.mu.RUnlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 
 	mux.HandleFunc("GET /api/logs", func(w http.ResponseWriter, r *http.Request) {

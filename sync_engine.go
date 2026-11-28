@@ -362,10 +362,10 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 	}
 	var rulesToRun []*ListSyncRule
 	for _, r := range a.state.Rules {
-		if singleListID > 0 && r.ListID != singleListID {
+		if singleListID != 0 && r.ListID != singleListID {
 			continue
 		}
-		if singleListID > 0 || r.Enabled {
+		if singleListID != 0 || r.Enabled {
 			cp := *r
 			rulesToRun = append(rulesToRun, &cp)
 		}
@@ -400,10 +400,15 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 
 		a.setJobStatus(true, "sync", fmt.Sprintf("%s (%d/%d)", title, idxRule+1, len(rulesToRun)), "")
 
-		items, err := a.fetchMDBListItems(ctx, rule.ListID, rule.MaxItems)
+		category := "own"
+		if hasMeta && meta.Category != "" {
+			category = meta.Category
+		}
+
+		items, posters, err := a.fetchMDBListItems(ctx, rule.ListID, category, rule.MaxItems)
 		if err != nil {
 			a.writeLog("ERROR", "SYNC", fmt.Sprintf("Failed fetching items for list '%s' (#%d)", title, rule.ListID), err.Error())
-			a.recordRuleStatus(rule.ListID, "", 0, 0, "Error: "+err.Error())
+			a.recordRuleStatus(rule.ListID, category, "", 0, 0, nil, "Error: "+err.Error())
 			continue
 		}
 
@@ -510,7 +515,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			colID, title, createErr = a.saveCollectionWithFallback(ctx, "", rule, title, desiredDesc, markDescSynced, visibility, mgmtKey, primaryLib)
 			if createErr != nil {
 				a.writeLog("ERROR", "COLLECTION", fmt.Sprintf("Failed creating Silo collection '%s'", title), createErr.Error())
-				a.recordRuleStatus(rule.ListID, "", len(orderedContentIDs), len(items), "Create failed: "+createErr.Error())
+				a.recordRuleStatus(rule.ListID, category, "", len(orderedContentIDs), len(items), posters, "Create failed: "+createErr.Error())
 				continue
 			}
 		} else {
@@ -579,7 +584,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 				}
 			}
 			if allPresent {
-				a.recordRuleStatus(rule.ListID, colID, len(orderedContentIDs), len(items), "OK")
+				a.recordRuleStatus(rule.ListID, category, colID, len(orderedContentIDs), len(items), posters, "OK")
 				a.writeLog("INFO", "SYNC", fmt.Sprintf("Synced '%s' (#%d): %d/%d matched in Silo (+0, -0)", title, rule.ListID, len(orderedContentIDs), len(items)), "")
 				continue
 			}
@@ -632,7 +637,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			}
 		}
 
-		a.recordRuleStatus(rule.ListID, colID, len(orderedContentIDs), len(items), "OK")
+		a.recordRuleStatus(rule.ListID, category, colID, len(orderedContentIDs), len(items), posters, "OK")
 		a.writeLog("INFO", "SYNC", fmt.Sprintf("Synced '%s' (#%d): %d/%d matched in Silo (+%d, -%d)", title, rule.ListID, len(orderedContentIDs), len(items), addedCount, removedCount), "")
 	}
 
@@ -646,7 +651,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 	return nil
 }
 
-func (a *App) recordRuleStatus(listID int, colID string, matched int, total int, status string) {
+func (a *App) recordRuleStatus(listID int, category, colID string, matched int, total int, posters []string, status string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if r, ok := a.state.Rules[listID]; ok {
@@ -660,6 +665,17 @@ func (a *App) recordRuleStatus(listID int, colID string, matched int, total int,
 		}
 		r.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
 		r.LastStatus = status
+	}
+	for i := range a.state.CachedLists {
+		cl := &a.state.CachedLists[i]
+		if cl.ID == listID && (category == "" || cl.Category == category) {
+			if len(posters) > 0 {
+				cl.PreviewPosters = posters
+			}
+			if listID == WatchlistListID && total > 0 {
+				cl.Items = total
+			}
+		}
 	}
 	_ = a.saveStateLocked()
 }
