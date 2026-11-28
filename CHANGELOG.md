@@ -4,6 +4,8 @@ All notable changes to **MDBList Sync for Silo Server** are documented in this f
 
 ## [Unreleased]
 
+- **Compact Two-Column Header & `graph-star` Brand Icon:** Replaced the `MD` monogram badge with the Lucide `graph-star` inline SVG icon (`assets/graph-star.svg`) and aligned the action buttons and sync status flush-right alongside the title and subtitle (wrapping cleanly below `900px`), cutting header vertical height by more than half.
+- **Updated MDBList Supporter Documentation Link:** Updated the Patron gate CTA button, footer link, `README.md`, and plugin catalog metadata to point directly to `https://docs.mdblist.com/docs/supporter`.
 ### Added
 - **MY LISTS ↗ Quick Action:** Added a direct `MY LISTS ↗` button next to `DASHBOARD ↗` in the personal MDBList account header.
 - **Inline Search, Discover & Like Lists Popover:** Replaced the modal button with a dedicated front-page section featuring live search-as-you-type, phonetic/fuzzy creator and list matching, compact 5-poster coverflows, `👍` popularity counters, and truncated descriptions with full hover tooltips.
