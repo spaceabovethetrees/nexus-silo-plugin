@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.mdblist-sync",
-  "version": "1.0.8-beta.2",
+  "version": "1.0.8-beta.3",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -119,8 +119,6 @@
             "path": "/api/schedule",
             "access": "admin",
             "navigable": false,
-            "navigation_label": "",
-            "navigation_kind": "",
             "static_asset": false
           },
           {
@@ -129,8 +127,6 @@
             "path": "/api/logs/anonymized",
             "access": "admin",
             "navigable": false,
-            "navigation_label": "",
-            "navigation_kind": "",
             "static_asset": false
           },
           {
@@ -139,8 +135,6 @@
             "path": "/api/changelog",
             "access": "admin",
             "navigable": false,
-            "navigation_label": "",
-            "navigation_kind": "",
             "static_asset": false
           },
           {
@@ -149,8 +143,6 @@
             "path": "/api/mdblist/discover",
             "access": "admin",
             "navigable": false,
-            "navigation_label": "",
-            "navigation_kind": "",
             "static_asset": false
           },
           {
@@ -159,8 +151,6 @@
             "path": "/api/mdblist/like",
             "access": "admin",
             "navigable": false,
-            "navigation_label": "",
-            "navigation_kind": "",
             "static_asset": false
           },
           {
@@ -169,8 +159,6 @@
             "path": "/api/mdblist/unlike",
             "access": "admin",
             "navigable": false,
-            "navigation_label": "",
-            "navigation_kind": "",
             "static_asset": false
           }
         ]
@@ -298,8 +286,6 @@
       "path": "/api/schedule",
       "access": "admin",
       "navigable": false,
-      "navigation_label": "",
-      "navigation_kind": "",
       "static_asset": false
     },
     {
@@ -308,8 +294,6 @@
       "path": "/api/logs/anonymized",
       "access": "admin",
       "navigable": false,
-      "navigation_label": "",
-      "navigation_kind": "",
       "static_asset": false
     },
     {
@@ -318,8 +302,6 @@
       "path": "/api/changelog",
       "access": "admin",
       "navigable": false,
-      "navigation_label": "",
-      "navigation_kind": "",
       "static_asset": false
     },
     {
@@ -328,8 +310,6 @@
       "path": "/api/mdblist/discover",
       "access": "admin",
       "navigable": false,
-      "navigation_label": "",
-      "navigation_kind": "",
       "static_asset": false
     },
     {
@@ -338,8 +318,6 @@
       "path": "/api/mdblist/like",
       "access": "admin",
       "navigable": false,
-      "navigation_label": "",
-      "navigation_kind": "",
       "static_asset": false
     },
     {
@@ -348,8 +326,6 @@
       "path": "/api/mdblist/unlike",
       "access": "admin",
       "navigable": false,
-      "navigation_label": "",
-      "navigation_kind": "",
       "static_asset": false
     }
   ],
