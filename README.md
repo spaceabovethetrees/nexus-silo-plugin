@@ -24,7 +24,7 @@ Instead of requiring manual re-syncs whenever you add new media, **MDBList Nexus
 
 * **Non-Destructive by Design:** MDBList Nexus never modifies your existing Silo collections — it only updates collections it created and actively manages. If you disable syncing for a list, the collection remains intact in Silo, where you can either keep it as an unsynced collection or delete it directly from the plugin interface.
 * **Managed Collection Contents:** Do not manually add or remove titles inside synced collections within Silo, as manual item changes will be overwritten the next time MDBList Nexus runs.
-* **Transparency & Pre-Release Notice:** This is a community-developed plugin. While it has been tested, bugs or unexpected behavior may still occur, and Silo Server itself is currently pre-release software. Always maintain regular backups and use this plugin at your own risk. The codebase has been refactored and audited with generative AI and is open for anyone to inspect at [github.com/spaceabovethetrees/silo-plugin-mdblist-sync](https://github.com/spaceabovethetrees/silo-plugin-mdblist-sync).
+* **Transparency & Pre-Release Notice:** This is a community-developed plugin. While it has been tested, bugs or unexpected behavior may still occur, and Silo Server itself is currently pre-release software. Always maintain regular backups and use this plugin at your own risk. The codebase has been refactored and audited with generative AI and is open for anyone to inspect at [github.com/spaceabovethetrees/silo-plugin-mdblist-nexus](https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus).
 * **Feedback & Bug Reports:** If you run into any issues or have feature suggestions, please use the built-in **Report Bug or Request Feature** tool in the plugin interface and include clear, detailed feedback.
 
 ---
@@ -89,4 +89,4 @@ Instead of requiring manual re-syncs whenever you add new media, **MDBList Nexus
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MDBList Nexus Source-Available License (v1.0)](LICENSE). Unmodified official releases are free to use for personal or internal use, while public forks and modified redistributions are prohibited without prior written permission.

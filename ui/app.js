@@ -523,7 +523,7 @@ async function submitGitHubIssue() {
   const urlBody = body.length > maxUrlBody
     ? body.slice(0, maxUrlBody) + "\n```\n\n_(Full report + anonymized log copied to clipboard — paste above if truncated.)_"
     : body;
-  const url = new URL("https://github.com/spaceabovethetrees/silo-plugin-mdblist-sync/issues/new");
+  const url = new URL("https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus/issues/new");
   url.searchParams.set("title", finalTitle);
   url.searchParams.set("labels", label);
   url.searchParams.set("body", urlBody);
@@ -1810,7 +1810,7 @@ function formatChangelogInline(raw, depth = 0) {
     } else if (m[6] !== undefined) {
       const lead = m[5] || "";
       const num = m[6];
-      out += `${escapeHtml(lead)}<a class="rn-link" href="https://github.com/spaceabovethetrees/silo-plugin-mdblist-sync/issues/${num}" target="_blank" rel="noopener noreferrer">#${num}</a>`;
+      out += `${escapeHtml(lead)}<a class="rn-link" href="https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus/issues/${num}" target="_blank" rel="noopener noreferrer">#${num}</a>`;
     }
     lastIdx = re.lastIndex;
   }
@@ -2691,7 +2691,7 @@ function exportLogs(fmt) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `mdblist-sync-${new Date().toISOString().slice(0, 10)}.${ext}`;
+  a.download = `mdblist-nexus-${new Date().toISOString().slice(0, 10)}.${ext}`;
   document.body.appendChild(a);
   a.click();
   a.remove();

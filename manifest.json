@@ -8,13 +8,13 @@
     "summary": "Keep your private and unlisted MDBList lists (Static, Dynamic, AI, Feed, Liked, External & Official) plus Watchlist in sync with Silo Collections — with public search & explore.",
     "description_markdown": "**MDBList Nexus** synchronizes your MDBList account into dedicated Silo collections without ever modifying unrelated collections.\n\n### Built Exclusively for MDBList Patrons / Supporters\nThis plugin requires an active **MDBList Patron / Supporter** subscription (**Basic**, **Standard**, **Plus**, or **VIP** tier on [MDBList.com](https://docs.mdblist.com/docs/supporter) — 10,000 to 250,000 API calls/day, private lists, Watchlist, Dynamic, AI, Static, Feed, Liked, and External lists).\n\n### Key Features\n- **Complete List & Watchlist Sync:** Syncs your pinned Watchlist plus Private, Unlisted, and Public lists (Dynamic, AI, Static, Feed, Liked, External) with 5-poster mini-coverflows and two-way editable collection descriptions.\n- **Unified Discovery Engine & Remote Control:** Search public lists, official lists, franchises, and creators across our unified discovery index with phonetic/fuzzy matching, browse Top & Curated lists, and Like/Unlike directly from Silo.\n- **Per-Library Mapping & Ordering:** Map lists across **Movies** and **TV Shows** libraries, optionally mirror MDBList rank order (up to Silo's 200-item ordering limit), and hide collections with 0 local matches.\n- **Flexible Automation & 37 Languages:** Scheduled + event-driven auto-sync, localized across all 37 Silo languages, with 7-day diagnostic logs and anonymized GitHub issue reporting.\n\n*Disclaimer: The developers of MDBList Nexus have no affiliation with MDBList.com. Always keep a backup of your Silo data — use at your own risk.*",
     "setup_markdown": "1. Enter your **MDBList API Key** (from `mdblist.com/preferences/#api`) and **Silo Admin API Key** (from **Admin → Sign-In & Security → API Keys**) below.\n2. Open **MDBList Nexus** in the admin sidebar to fetch your lists and enable the ones you want to sync.\n3. Sync runs automatically every **24 hours** by default — you can choose a more frequent schedule directly inside the plugin under **Tasks**.",
-    "homepage_url": "https://github.com/spaceabovethetrees/silo-plugin-mdblist-sync",
-    "source_url": "https://github.com/spaceabovethetrees/silo-plugin-mdblist-sync",
-    "support_url": "https://github.com/spaceabovethetrees/silo-plugin-mdblist-sync/issues",
-    "changelog_url": "https://github.com/spaceabovethetrees/silo-plugin-mdblist-sync/releases",
+    "homepage_url": "https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus",
+    "source_url": "https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus",
+    "support_url": "https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus/issues",
+    "changelog_url": "https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus/releases",
     "publisher_name": "spaceabovethetrees",
     "publisher_url": "https://github.com/spaceabovethetrees",
-    "license_spdx": "MIT"
+    "license_spdx": "MDBList Nexus Source-Available License (v1.0)"
   },
   "capabilities": [
     {

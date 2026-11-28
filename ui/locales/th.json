@@ -103,7 +103,7 @@
   "schedSaved": "อัปเดตกำหนดการแล้ว",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "แจ้งปัญหาหรือเสนอฟีเจอร์",
-  "issueModalSub": "เตรียมรายงานปัญหาบน GitHub (spaceabovethetrees/silo-plugin-mdblist-sync)",
+  "issueModalSub": "เตรียมรายงานปัญหาบน GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
   "issueTypeLabel": "ประเภท *",
   "optIssueSelect": "เลือกประเภท...",
   "optIssueBug": "แจ้งบั๊ก (Bug)",

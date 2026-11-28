@@ -103,7 +103,7 @@
   "schedSaved": "Ajastus päivitetty",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Ilmoita virheestä tai ehdota ominaisuutta",
-  "issueModalSub": "Valmistelee ilmoituksen GitHubissa (spaceabovethetrees/silo-plugin-mdblist-sync)",
+  "issueModalSub": "Valmistelee ilmoituksen GitHubissa (spaceabovethetrees/silo-plugin-mdblist-nexus)",
   "issueTypeLabel": "Tyyppi *",
   "optIssueSelect": "Valitse tyyppi...",
   "optIssueBug": "Virheilmoitus (Bug)",

@@ -103,7 +103,7 @@
   "schedSaved": "スケジュールを更新しました",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "バグ報告または機能リクエスト",
-  "issueModalSub": "GitHub で Issue を作成する準備をします (spaceabovethetrees/silo-plugin-mdblist-sync)",
+  "issueModalSub": "GitHub で Issue を作成する準備をします (spaceabovethetrees/silo-plugin-mdblist-nexus)",
   "issueTypeLabel": "種類 *",
   "optIssueSelect": "種類を選択...",
   "optIssueBug": "バグ報告 (Bug)",

@@ -103,7 +103,7 @@
   "schedSaved": "Ο προγραμματισμός ενημερώθηκε",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Αναφορά σφάλματος ή αίτημα λειτουργίας",
-  "issueModalSub": "Προετοιμάζει ένα issue στο GitHub (spaceabovethetrees/silo-plugin-mdblist-sync)",
+  "issueModalSub": "Προετοιμάζει ένα issue στο GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
   "issueTypeLabel": "Τύπος *",
   "optIssueSelect": "Επιλέξτε τύπο...",
   "optIssueBug": "Αναφορά σφάλματος (Bug)",
