@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to **MDBList Sync for Silo Server** are documented in this file.
+
+## [Unreleased]
+
+## [1.0.7] - 2026-11-27 (Initial Public Release)
+
+Initial public release of **MDBList Sync** for Silo Server, bringing automated, non-destructive collection synchronization from [MDBList](https://mdblist.com) into your local Silo libraries.
+
+### Features
+
+- **Full MDBList Coverage:** Sync private, unlisted, and public lists across Dynamic, AI, Static, Feed, Liked, and External categories (Movies, TV Shows, and mixed lists with automatic pagination) into dedicated Silo collections without touching existing collections.
+- **Library Mapping, Custom Titles & Two-Way Descriptions:** Map each list to All Libraries or specific Movie and TV libraries, set custom collection names (with automatic collision fallback), and freely edit or clear collection descriptions in either Silo or the plugin UI.
+- **Keep MDBList Order & Hide Empty Collections:** Optionally enable `Keep MDBList order` to mirror MDBList ranking inside Silo (up to Silo's 200-item ordering limit) and hide collections with `0` local matches until media arrives.
+- **Flexible Sync Triggers:** Run manual full or single-list syncs, customize the scheduled interval (24h default, from manual-only up to 30m–24h), and automatically sync on `catalog.library.changed` media events.
+- **Localized UI & Built-In Diagnostics:** Interface localized across all 37 Silo Server languages (matching Silo Light/Dark themes) with a 7-day rolling diagnostic log viewer, live API quota meter, and credential-anonymized GitHub issue reporting.

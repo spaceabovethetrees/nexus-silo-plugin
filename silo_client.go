@@ -1,0 +1,413 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+func (a *App) siloRequest(ctx context.Context, method, path string, body any, headers map[string]string) ([]byte, int, error) {
+	baseURL := a.resolveSiloBaseURL()
+	a.mu.RLock()
+	apiKey := a.state.SiloAPIKey
+	a.mu.RUnlock()
+
+	if apiKey == "" {
+		return nil, 0, fmt.Errorf("Silo Admin API key is missing in plugin settings")
+	}
+
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, 0, err
+		}
+		rdr = bytes.NewReader(b)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, rdr)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+
+	resp, err := a.siloCli.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if resp.StatusCode >= 400 {
+		return respBytes, resp.StatusCode, fmt.Errorf("Silo %s %s -> HTTP %d: %s", method, path, resp.StatusCode, string(respBytes))
+	}
+	return respBytes, resp.StatusCode, nil
+}
+
+// FetchSiloPrimaryLanguage reads and caches the primary user profile language from Silo.
+func (a *App) FetchSiloPrimaryLanguage(ctx context.Context) string {
+	a.mu.RLock()
+	cached := a.cachedLang
+	a.mu.RUnlock()
+	if cached != "" {
+		return cached
+	}
+
+	raw, _, err := a.siloRequest(ctx, http.MethodGet, "/api/v2/profiles", nil, nil)
+	if err != nil {
+		return ""
+	}
+	var out struct {
+		Items []struct {
+			IsPrimary bool   `json:"is_primary"`
+			Language  string `json:"language"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return ""
+	}
+	lang := ""
+	for _, p := range out.Items {
+		if p.IsPrimary && strings.TrimSpace(p.Language) != "" {
+			lang = strings.TrimSpace(p.Language)
+			break
+		}
+	}
+	if lang == "" && len(out.Items) > 0 {
+		lang = strings.TrimSpace(out.Items[0].Language)
+	}
+	if lang != "" {
+		a.mu.Lock()
+		a.cachedLang = lang
+		a.mu.Unlock()
+	}
+	return lang
+}
+
+// FetchSiloLibraries retrieves all libraries configured in Silo Server.
+func (a *App) FetchSiloLibraries(ctx context.Context) ([]SiloLibrary, error) {
+	raw, _, err := a.siloRequest(ctx, http.MethodGet, "/api/v2/libraries", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Items []SiloLibrary `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// FetchSiloSchedulerInfo reads the scheduled task state for this plugin from Silo Server.
+func (a *App) FetchSiloSchedulerInfo(ctx context.Context) SchedulerInfo {
+	var info SchedulerInfo
+	raw, _, err := a.siloRequest(ctx, http.MethodGet, "/api/v2/admin/tasks", nil, nil)
+	if err != nil {
+		return info
+	}
+	var out struct {
+		Items []struct {
+			Key        string `json:"key"`
+			Name       string `json:"name"`
+			State      string `json:"state"`
+			ManualOnly bool   `json:"manual_only"`
+			NextRunAt  string `json:"next_run_at"`
+			Triggers   []struct {
+				Type       string `json:"type"`
+				TimeOfDay  string `json:"time_of_day"`
+				IntervalMs int64  `json:"interval_ms"`
+			} `json:"triggers"`
+			LastExecution *struct {
+				CompletedAt string `json:"completed_at"`
+				Status      string `json:"status"`
+			} `json:"last_execution"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(raw, &out) != nil {
+		return info
+	}
+	for _, t := range out.Items {
+		if strings.Contains(t.Key, pluginID) || strings.Contains(t.Name, pluginID) {
+			info.Found = true
+			info.TaskKey = t.Key
+			info.State = t.State
+			info.NextRunAt = t.NextRunAt
+			if t.LastExecution != nil {
+				info.LastRunAt = t.LastExecution.CompletedAt
+				info.LastStatus = t.LastExecution.Status
+			}
+			if t.ManualOnly || len(t.Triggers) == 0 {
+				info.Enabled = false
+				info.TriggerType = "manual"
+			} else {
+				info.Enabled = true
+				tr := t.Triggers[0]
+				info.TriggerType = tr.Type
+				info.TimeOfDay = tr.TimeOfDay
+				info.IntervalMs = tr.IntervalMs
+			}
+			break
+		}
+	}
+	return info
+}
+
+// UpdateSiloTaskSchedule updates the Silo scheduled task trigger interval (0 = manual only).
+func (a *App) UpdateSiloTaskSchedule(ctx context.Context, intervalMinutes int) error {
+	sched := a.FetchSiloSchedulerInfo(ctx)
+	taskKey := sched.TaskKey
+	if taskKey == "" {
+		taskKey = "plugin:" + pluginID + ":sync"
+	}
+
+	var triggers []map[string]any
+	if intervalMinutes > 0 {
+		triggers = []map[string]any{
+			{
+				"type":        "interval",
+				"interval_ms": int64(intervalMinutes) * 60 * 1000,
+			},
+		}
+	} else {
+		triggers = []map[string]any{}
+	}
+
+	payload := map[string]any{
+		"triggers": triggers,
+	}
+
+	encodedKey := url.PathEscape(taskKey)
+	_, _, err := a.siloRequest(ctx, http.MethodPut, "/api/v2/admin/tasks/"+encodedKey+"/triggers", payload, map[string]string{
+		"If-Match": "*",
+	})
+	if err != nil {
+		a.writeLog("ERROR", "CONFIG", fmt.Sprintf("Failed updating task schedule (%d min)", intervalMinutes), err.Error())
+		return err
+	}
+
+	updated := a.FetchSiloSchedulerInfo(ctx)
+	a.mu.Lock()
+	a.cachedSched = updated
+	a.mu.Unlock()
+
+	a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated scheduled sync interval to %d min", intervalMinutes), "")
+	return nil
+}
+
+func normalizeDescription(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.TrimSpace(s)
+}
+
+func isLegacyDefaultDescription(desc string) bool {
+	trimmed := normalizeDescription(desc)
+	if trimmed == "" {
+		return true
+	}
+	return strings.Contains(trimmed, "Synced one-way from MDBList (") &&
+		strings.Contains(trimmed, "by MDBList Sync.") &&
+		strings.Contains(trimmed, "remain untouched.")
+}
+
+// ReconcileSiloCollections detects collections deleted in Silo and adopts library, title, and description changes made in Silo.
+func (a *App) ReconcileSiloCollections(ctx context.Context) (map[string]string, map[string]string) {
+	byMgmtKey := make(map[string]string)
+	descriptionsByID := make(map[string]string)
+	colRaw, _, err := a.siloRequest(ctx, http.MethodGet, "/api/v2/admin/collections", nil, nil)
+	if err != nil {
+		return byMgmtKey, descriptionsByID
+	}
+	var existingCols struct {
+		Items []struct {
+			ID            string   `json:"id"`
+			Title         string   `json:"title"`
+			Description   string   `json:"description"`
+			ManagementKey string   `json:"management_key"`
+			LibraryIDs    []string `json:"library_ids"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(colRaw, &existingCols) != nil {
+		return byMgmtKey, descriptionsByID
+	}
+
+	type colMeta struct {
+		Title       string
+		Description string
+		LibraryIDs  []string
+	}
+	existingByID := make(map[string]colMeta)
+	hasID := make(map[string]bool)
+	for _, c := range existingCols.Items {
+		hasID[c.ID] = true
+		normDesc := normalizeDescription(c.Description)
+		descriptionsByID[c.ID] = normDesc
+		existingByID[c.ID] = colMeta{
+			Title:       strings.TrimSpace(c.Title),
+			Description: normDesc,
+			LibraryIDs:  c.LibraryIDs,
+		}
+		if c.ManagementKey != "" {
+			byMgmtKey[c.ManagementKey] = c.ID
+		}
+	}
+
+	a.mu.Lock()
+	origNames := make(map[int]string, len(a.state.CachedLists))
+	for _, l := range a.state.CachedLists {
+		origNames[l.ID] = strings.TrimSpace(l.Name)
+	}
+
+	changed := false
+	for _, r := range a.state.Rules {
+		if r == nil || r.SiloCollectionID == "" {
+			continue
+		}
+		if !hasID[r.SiloCollectionID] {
+			oldID := r.SiloCollectionID
+			wasEnabled := r.Enabled
+			r.SiloCollectionID = ""
+			r.LastMatchedCount = 0
+			r.LastStatus = ""
+			if wasEnabled {
+				r.Enabled = false
+				r.DeletedInSilo = true
+			}
+			changed = true
+			a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Collection %s for list #%d was deleted in Silo; sync disabled", oldID, r.ListID), "")
+			continue
+		}
+
+		cm := existingByID[r.SiloCollectionID]
+		if !r.PendingLibraryPush && len(cm.LibraryIDs) > 0 && !sameStringSet(r.LibraryIDs, cm.LibraryIDs) {
+			r.LibraryIDs = append([]string(nil), cm.LibraryIDs...)
+			changed = true
+			a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted library selection %v from Silo for list #%d", cm.LibraryIDs, r.ListID), "")
+		}
+
+		if !r.PendingTitlePush && cm.Title != "" {
+			currentEffective := strings.TrimSpace(r.CustomTitle)
+			if currentEffective == "" {
+				currentEffective = origNames[r.ListID]
+			}
+			if currentEffective != "" && cm.Title != currentEffective {
+				if cm.Title == origNames[r.ListID] {
+					r.CustomTitle = ""
+				} else {
+					r.CustomTitle = cm.Title
+				}
+				changed = true
+				a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted collection title '%s' from Silo for list #%d", cm.Title, r.ListID), "")
+			}
+		}
+
+		if !r.DescriptionInitialized {
+			if !isLegacyDefaultDescription(cm.Description) {
+				r.Description = cm.Description
+				r.LastSyncedDescription = cm.Description
+				r.DescriptionInitialized = true
+				changed = true
+				a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted custom description from Silo for list #%d", r.ListID), "")
+			}
+		} else if cm.Description != normalizeDescription(r.LastSyncedDescription) {
+			r.Description = cm.Description
+			r.LastSyncedDescription = cm.Description
+			changed = true
+			a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted collection description update from Silo for list #%d", r.ListID), "")
+		}
+	}
+	if changed {
+		_ = a.saveStateLocked()
+	}
+	a.mu.Unlock()
+	return byMgmtKey, descriptionsByID
+}
+
+// DeleteSiloCollection removes the linked collection from Silo and clears its local reference.
+func (a *App) DeleteSiloCollection(ctx context.Context, listID int) error {
+	a.mu.RLock()
+	rule, ok := a.state.Rules[listID]
+	colID := ""
+	if ok {
+		colID = rule.SiloCollectionID
+	}
+	a.mu.RUnlock()
+
+	if colID == "" {
+		byKey, _ := a.ReconcileSiloCollections(ctx)
+		colID = byKey[fmt.Sprintf("mdblist:%d", listID)]
+	}
+
+	if colID != "" {
+		_, code, delErr := a.siloRequest(ctx, http.MethodDelete, "/api/v2/admin/collections/"+colID, nil, map[string]string{
+			"If-Match": "*",
+		})
+		if delErr != nil && code != http.StatusNotFound {
+			a.writeLog("ERROR", "COLLECTION", fmt.Sprintf("Failed to delete Silo collection %s for list #%d", colID, listID), delErr.Error())
+			return delErr
+		}
+		a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Deleted Silo collection %s for list #%d", colID, listID), "")
+	}
+
+	a.mu.Lock()
+	if r, exists := a.state.Rules[listID]; exists {
+		r.SiloCollectionID = ""
+		r.DeletedInSilo = false
+		r.PendingLibraryPush = false
+		r.PendingTitlePush = false
+		r.LastMatchedCount = 0
+		r.LastStatus = ""
+	}
+	_ = a.saveStateLocked()
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *App) buildSiloCatalogIndex(ctx context.Context) ([]siloCatalogItem, error) {
+	var all []siloCatalogItem
+	for _, mediaType := range []string{"movie", "series"} {
+		cursor := ""
+		for {
+			q := url.Values{}
+			q.Set("type", mediaType)
+			q.Set("limit", "200")
+			if cursor != "" {
+				q.Set("cursor", cursor)
+			}
+			raw, _, err := a.siloRequest(ctx, http.MethodGet, "/api/v2/admin/catalog/items?"+q.Encode(), nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			var page struct {
+				Items []siloCatalogItem `json:"items"`
+				Page  struct {
+					NextCursor string `json:"next_cursor"`
+					HasMore    bool   `json:"has_more"`
+				} `json:"page"`
+			}
+			if err := json.Unmarshal(raw, &page); err != nil {
+				return nil, err
+			}
+			all = append(all, page.Items...)
+			if !page.Page.HasMore || page.Page.NextCursor == "" {
+				break
+			}
+			cursor = page.Page.NextCursor
+		}
+	}
+	return all, nil
+}

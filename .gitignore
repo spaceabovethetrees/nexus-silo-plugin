@@ -1,0 +1,30 @@
+# Local helper & release scripts
+*.sh
+*.py
+__pycache__/
+*.pyc
+
+# Compiled Go binaries & build artifacts
+/mdblist-sync
+mdblist-sync-*
+*.exe
+*.test
+*.out
+/dist/
+/build/
+/tmp/
+
+# Local runtime state, secrets & logs
+.env
+.env.*
+state.json
+*.log
+*.bak
+
+# macOS & editor files
+.DS_Store
+._*
+.vscode/
+.idea/
+*.swp
+*~

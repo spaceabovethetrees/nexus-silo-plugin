@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" data-theme="midnight-cinema" data-host-lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MDBList Sync · Silo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body onclick="closeAllDropdowns(event)">
+  <div class="container">
+    <div class="top-nav">
+      <a id="backLink" class="back-link" href="/admin/plugins">← Back to Silo</a>
+      <div class="top-controls">
+        <div class="event-toggle">
+          <span id="lblAutoEvent"></span>
+          <button type="button" id="swAutoEvent" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleAutoEvent()"></button>
+        </div>
+        <button id="btnSupport" class="sm" onclick="openIssueModal()">GitHub / Issues</button>
+        <button id="btnLogs" class="sm" onclick="openLogsModal()">Logs</button>
+        <button id="openReleaseNotesBtn" type="button" class="btn btn-secondary sm" onclick="openReleaseNotesModal()">Release Notes</button>
+        <select id="langSelect" class="lang-select" aria-label="Language" onchange="onSelectLang(this.value)"></select>
+      </div>
+    </div>
+
+    <div class="header">
+      <div>
+        <div class="title-group">
+          <div class="plugin-badge">MD</div>
+          <h1>MDBList Sync</h1>
+        </div>
+        <p class="subtitle" id="subtitleText"></p>
+      </div>
+      <div class="actions-col">
+        <div class="actions">
+          <button id="btnRefresh" onclick="refreshLists()"></button>
+          <button id="btnSyncAll" class="primary" onclick="syncNow(0)"></button>
+        </div>
+        <div id="actionStatus" class="action-status"></div>
+      </div>
+    </div>
+
+    <div id="setupNotice" class="notice" style="display:none;"></div>
+
+    <!-- 5-Column Silo Event & KPI Strip -->
+    <div class="card kpi-strip">
+      <div class="kpi-cell">
+        <div class="kpi-label" id="lblKpiActive"></div>
+        <div class="kpi-val" id="valKpiActive">0 / 0</div>
+        <div class="kpi-sub" id="subKpiActive"></div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-label" id="lblKpiMatched"></div>
+        <div class="kpi-val" id="valKpiMatched">0</div>
+        <div class="kpi-sub" id="subKpiMatched"></div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-label" id="lblKpiLastSync"></div>
+        <div class="kpi-val" id="valKpiLastSync">—</div>
+        <div class="kpi-sub" id="subKpiLastSync"></div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-label" id="lblKpiScheduler"></div>
+        <div class="kpi-val" id="valKpiScheduler">—</div>
+        <div class="kpi-sub" id="subKpiScheduler"></div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-label" id="lblPlan"></div>
+        <div class="kpi-val" id="qUsage">—</div>
+        <div>
+          <div class="kpi-sub" id="qSub"></div>
+          <div class="bar"><div class="bar-fill" id="qBar"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="tabs" id="typeTabs"></div>
+      <div class="filters">
+        <select id="statusFilter" onchange="render()"></select>
+        <select id="privacyFilter" onchange="render()"></select>
+        <input type="text" id="searchInput" oninput="render()" />
+      </div>
+    </div>
+
+    <div class="list-grid" id="listsContainer"></div>
+  </div>
+
+  <!-- Dark Silo Confirmation Dialog -->
+  <div id="confirmModal" class="modal-backdrop" onclick="if(event.target===this) closeConfirmModal()">
+    <div class="confirm-box" role="dialog" aria-modal="true">
+      <h3 id="confirmTitle"></h3>
+      <p id="confirmBody"></p>
+      <div class="confirm-actions">
+        <button id="btnConfirmCancel" onclick="closeConfirmModal()"></button>
+        <button id="btnConfirmOk" class="danger" onclick="executeConfirmedDelete()"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fullscreen 7-Day Debug Log Modal -->
+  <div id="logsModal" class="modal-backdrop" onclick="if(event.target===this) closeLogsModal()">
+    <div class="modal-box" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div>
+          <h2 id="lblLogTitle"></h2>
+          <p id="lblLogSubtitle"></p>
+        </div>
+        <div class="modal-head-actions">
+          <button class="sm" id="btnLogRefresh" onclick="loadLogs()"></button>
+          <button class="sm" id="btnLogExportLog" onclick="exportLogs('log')"></button>
+          <button class="sm" id="btnLogExportJson" onclick="exportLogs('json')"></button>
+          <button class="sm" id="btnLogClear" onclick="clearLogs()"></button>
+          <button class="sm primary" id="btnLogClose" onclick="closeLogsModal()"></button>
+        </div>
+      </div>
+      <div class="modal-tools">
+        <div class="modal-tools-left">
+          <select id="logLevelFilter" onchange="renderLogs()"></select>
+          <input type="text" id="logSearchInput" oninput="renderLogs()" />
+        </div>
+        <div id="logCountInfo" class="log-count-info"></div>
+      </div>
+      <div id="logStream" class="log-stream"></div>
+    </div>
+  </div>
+
+  <!-- GitHub Issue Reporting Modal -->
+  <div id="issueModal" class="modal-backdrop" onclick="if(event.target===this) closeIssueModal()">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <strong id="issueModalTitle">Report Bug or Request Feature</strong>
+          <div id="issueModalSub" class="modal-subtitle">Prepares an issue on GitHub (spaceabovethetrees/silo-plugin-mdblist-sync)</div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="sm" aria-label="Close" onclick="closeIssueModal()">✕</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="issue-grid">
+          <div>
+            <div class="field-label" id="issueTypeLabel">Type *</div>
+            <select id="issueTypeSelect" class="full-width" onchange="onIssueTypeChange()">
+              <option value="" id="optIssueSelect" selected disabled>Select type...</option>
+              <option value="bug" id="optIssueBug">Bug Report</option>
+              <option value="enhancement" id="optIssueFeature">Feature Request</option>
+            </select>
+          </div>
+          <div>
+            <div class="field-label" id="issueTitleLabel">Title *</div>
+            <input type="text" id="issueTitleInput" class="full-width" placeholder="Short summary of the issue or feature request..." oninput="validateIssueForm()" />
+          </div>
+        </div>
+
+        <div id="issueBugBoxes" class="issue-boxes" style="display:none;">
+          <div>
+            <div class="field-label" id="issueStep1Label">1. What did you do? *</div>
+            <textarea id="issueStep1Input" class="issue-textarea issue-textarea-sm" placeholder="Describe the exact action you performed..." oninput="validateIssueForm()"></textarea>
+          </div>
+          <div>
+            <div class="field-label" id="issueStep2Label">2. What did you expect to happen? *</div>
+            <textarea id="issueStep2Input" class="issue-textarea issue-textarea-sm" placeholder="Describe the expected behavior..." oninput="validateIssueForm()"></textarea>
+          </div>
+          <div>
+            <div class="field-label" id="issueStep3Label">3. What happened instead? *</div>
+            <textarea id="issueStep3Input" class="issue-textarea issue-textarea-sm" placeholder="Describe what actually happened (errors, missing sync, etc.)..." oninput="validateIssueForm()"></textarea>
+          </div>
+        </div>
+
+        <div id="issueFeatureBoxes" class="issue-boxes" style="display:none;">
+          <div>
+            <div class="field-label" id="issueFeat1Label">1. Which feature would you like? *</div>
+            <textarea id="issueFeat1Input" class="issue-textarea issue-textarea-md" placeholder="Describe the feature or improvement..." oninput="validateIssueForm()"></textarea>
+          </div>
+          <div>
+            <div class="field-label" id="issueFeat2Label">2. What problem does it solve / how should it work? *</div>
+            <textarea id="issueFeat2Input" class="issue-textarea issue-textarea-md" placeholder="Explain the use case and expected behavior..." oninput="validateIssueForm()"></textarea>
+          </div>
+        </div>
+
+        <div class="issue-hint" id="issueLogNotice">
+          <div id="issueLogSummary"></div>
+          <div>
+            <button type="button" class="sm" id="btnToggleLogPreview" onclick="toggleIssueLogPreview()"></button>
+          </div>
+          <pre id="issueLogPreview" class="issue-log-preview" style="display:none;"></pre>
+        </div>
+
+        <div id="issueValidationMsg" class="issue-validation-msg"></div>
+
+        <div class="issue-footer">
+          <button type="button" class="sm" id="issueCancelBtn" onclick="closeIssueModal()"></button>
+          <button type="button" class="sm" id="issueCopyOnlyBtn" onclick="copyIssueReportOnly()" disabled></button>
+          <button type="button" class="primary sm" id="issueSubmitBtn" onclick="submitGitHubIssue()" disabled></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ordering Info Popover -->
+  <div id="orderInfoPopover" class="order-popover" role="tooltip" aria-hidden="true" onpointerenter="cancelOrderInfoClose()" onpointerleave="onOrderInfoLeave(event)">
+    <div id="orderPopRec" class="order-popover-rec"></div>
+    <div id="orderPopHead" class="order-popover-head"></div>
+    <ul class="order-popover-list">
+      <li id="orderPopChecked"></li>
+      <li id="orderPopUnchecked"></li>
+      <li id="orderPopLimit"></li>
+    </ul>
+  </div>
+
+  <!-- Embedded Release Notes Modal (English-only) -->
+  <div id="releaseNotesModal" class="modal-backdrop" onclick="if(event.target===this) closeReleaseNotesModal()">
+    <div class="modal-box release-notes-box" role="dialog" aria-modal="true" aria-labelledby="releaseNotesTitle">
+      <div class="modal-head">
+        <div>
+          <div class="release-notes-title-row">
+            <h2 id="releaseNotesTitle">Release Notes</h2>
+            <span id="releaseNotesVersionBadge" class="badge"></span>
+          </div>
+          <p>MDBList Sync changelog (embedded offline)</p>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" class="sm primary" id="btnReleaseNotesClose" onclick="closeReleaseNotesModal()">Close</button>
+        </div>
+      </div>
+      <div id="releaseNotesBody" class="release-notes-body"></div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
