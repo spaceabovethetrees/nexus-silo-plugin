@@ -43,23 +43,33 @@ type App struct {
 	cachedSched           SchedulerInfo
 	metaSyncing           bool
 	posterBackfillRunning bool
+	discoverTopPool       []MDBListMeta
+	discoverCuratedPool   []MDBListMeta
+	discoverOfficialPool  []MDBListMeta
+	discoverOfficialAt    time.Time
+	discoverFranchisePool []MDBListMeta
+	discoverFranchiseAt   time.Time
 	discoverPool          []MDBListMeta
 	discoverPoolAt        time.Time
 	discoverPosterCache   map[int][]string
+	discoverPosterEmptyAt map[int]time.Time
+	probedEmptyCount      map[string]int
 }
 
 // NewApp initializes plugin state, background job worker, and startup log entry.
 func NewApp(logger hclog.Logger) *App {
 	dir := resolveStateDir()
 	app := &App{
-		statePath:           filepath.Join(dir, "state.json"),
-		logPath:             filepath.Join(dir, "sync.log"),
-		httpCli:             &http.Client{Timeout: 12 * time.Second},
-		siloCli:             &http.Client{Timeout: 10 * time.Second},
-		logger:              logger,
-		seenEvents:          make(map[string]time.Time),
-		jobQueue:            make(chan JobRequest, 32),
-		discoverPosterCache: make(map[int][]string),
+		statePath:             filepath.Join(dir, "state.json"),
+		logPath:               filepath.Join(dir, "sync.log"),
+		httpCli:               &http.Client{Timeout: 12 * time.Second},
+		siloCli:               &http.Client{Timeout: 10 * time.Second},
+		logger:                logger,
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 32),
+		discoverPosterCache:   make(map[int][]string),
+		discoverPosterEmptyAt: make(map[int]time.Time),
+		probedEmptyCount:      make(map[string]int),
 		state: PluginState{
 			SiloBaseURL:     "http://127.0.0.1:8091",
 			AutoSyncOnEvent: boolPtr(true),
@@ -420,9 +430,11 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		category := "own"
 		if hasMeta && meta.Category != "" {
 			category = meta.Category
+		} else {
+			meta = MDBListMeta{ID: rule.ListID, Category: category}
 		}
 
-		items, posters, err := a.fetchMDBListItems(ctx, rule.ListID, category, rule.MaxItems)
+		items, posters, err := a.fetchMDBListItemsForMeta(ctx, meta, rule.MaxItems)
 		if err != nil {
 			a.writeLog("ERROR", "SYNC", fmt.Sprintf("Failed fetching items for list '%s' (#%d)", title, rule.ListID), err.Error())
 			a.recordRuleStatus(rule.ListID, category, "", 0, 0, nil, "Error: "+err.Error())

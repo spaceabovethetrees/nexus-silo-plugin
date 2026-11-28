@@ -17,6 +17,7 @@ mdblist-sync-*
 # Local runtime state, secrets & logs
 .env
 .env.*
+.local/
 state.json
 *.log
 *.bak

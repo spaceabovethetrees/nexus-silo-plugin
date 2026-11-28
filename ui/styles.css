@@ -2004,6 +2004,17 @@ html.light .badge.likes {
   gap: 12px;
 }
 
+.discover-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.discover-media-tabs {
+  background: color-mix(in srgb, var(--secondary) 72%, transparent);
+}
+
 .discover-title {
   margin: 0;
   font-size: 16px;

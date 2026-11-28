@@ -266,7 +266,14 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/mdblist/discover", func(w http.ResponseWriter, r *http.Request) {
 		mode := strings.TrimSpace(r.URL.Query().Get("mode"))
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
-		results, err := a.DiscoverMDBList(r.Context(), mode, q)
+		if q == "" {
+			q = strings.TrimSpace(r.URL.Query().Get("query"))
+		}
+		media := strings.TrimSpace(r.URL.Query().Get("media"))
+		if media == "" {
+			media = strings.TrimSpace(r.URL.Query().Get("mediatype"))
+		}
+		results, err := a.DiscoverMDBListWithMedia(r.Context(), mode, q, media)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -278,21 +285,63 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 	mux.HandleFunc("POST /api/mdblist/like", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			ListID int `json:"list_id"`
+			ListID      int    `json:"list_id"`
+			Category    string `json:"category"`
+			Slug        string `json:"slug"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			MediaType   string `json:"mediatype"`
+			Items       int    `json:"items"`
+			Movies      int    `json:"movies"`
+			Shows       int    `json:"shows"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ListID <= 0 {
-			http.Error(w, "invalid list_id", http.StatusBadRequest)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
-		if err := a.LikeMDBList(r.Context(), body.ListID); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
+		var addedID int
+		if strings.EqualFold(strings.TrimSpace(body.Category), "official") {
+			slug := strings.TrimSpace(body.Slug)
+			if slug == "" {
+				http.Error(w, "invalid official list slug", http.StatusBadRequest)
+				return
+			}
+			desc := body.Description
+			reqMeta := MDBListMeta{
+				ID:          body.ListID,
+				Name:        strings.TrimSpace(body.Name),
+				Slug:        slug,
+				UserName:    "official",
+				Source:      "official",
+				Category:    "official",
+				Description: &desc,
+				Items:       body.Items,
+				Movies:      body.Movies,
+				Shows:       body.Shows,
+			}
+			var err error
+			addedID, err = a.AddOfficialList(r.Context(), reqMeta, body.MediaType)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+		} else {
+			if body.ListID <= 0 {
+				http.Error(w, "invalid list_id", http.StatusBadRequest)
+				return
+			}
+			if err := a.LikeMDBList(r.Context(), body.ListID); err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			addedID = body.ListID
 		}
 		a.mu.RLock()
 		resp := map[string]any{
-			"ok":    true,
-			"lists": a.state.CachedLists,
-			"rules": a.state.Rules,
+			"ok":            true,
+			"added_list_id": addedID,
+			"lists":         a.state.CachedLists,
+			"rules":         a.state.Rules,
 		}
 		a.mu.RUnlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -303,7 +352,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		var body struct {
 			ListID int `json:"list_id"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ListID <= 0 {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ListID == 0 || body.ListID == WatchlistListID {
 			http.Error(w, "invalid list_id", http.StatusBadRequest)
 			return
 		}

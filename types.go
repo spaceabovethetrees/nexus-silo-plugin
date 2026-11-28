@@ -22,18 +22,21 @@ type RateLimitInfo struct {
 	LastChecked string `json:"last_checked"`
 }
 
-// MDBListMeta describes an MDBList list returned by the user/liked/external/watchlist endpoints.
+// MDBListMeta describes an MDBList list returned by the user/liked/external/watchlist/official endpoints.
 type MDBListMeta struct {
 	ID             int      `json:"id"`
 	Name           string   `json:"name"`
-	Slug           string   `json:"slug"`
+	Slug           string   `json:"slug,omitempty"`
 	UserName       string   `json:"user_name"`
 	Description    *string  `json:"description"`
 	MediaType      *string  `json:"mediatype"` // "movie", "show", "mixed", or nil
 	Items          int      `json:"items"`
+	Movies         int      `json:"movies,omitempty"`
+	Shows          int      `json:"shows,omitempty"`
 	Likes          int      `json:"likes"`
-	Type           string   `json:"type"`     // "dynamic", "static", "ai", "feed", "watchlist"
-	Category       string   `json:"category"` // "own", "liked", "external", "watchlist"
+	Source         string   `json:"source,omitempty"`
+	Type           string   `json:"type"`     // "dynamic", "static", "ai", "feed", "watchlist", "official"
+	Category       string   `json:"category"` // "own", "liked", "external", "watchlist", "official"
 	Private        bool     `json:"private"`
 	LastUpdatedAt  *string  `json:"last_updated_at"`
 	PreviewPosters []string `json:"preview_posters,omitempty"`

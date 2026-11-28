@@ -12,8 +12,13 @@ let logEntries = [];
 let pendingSaves = new Map();
 let pendingDeleteListId = null;
 let discoverMode = "search";
+let discoverMedia = "all";
 let discoverResultsData = [];
 let discoverLoadedKey = "";
+let discoverTabCache = new Map();
+let discoverPosterRequestedIds = new Set();
+let discoverScrollTimer = null;
+let discoverPosterFetchInFlight = false;
 let discoverPendingIds = new Set();
 let discoverDebounceTimer = null;
 let discoverReqSeq = 0;
@@ -957,7 +962,9 @@ function renderCard(l) {
   const safeStatus = rule.last_status ? ` · ${escapeHtml(t("status"))}: ${escapeHtml(rule.last_status)}` : "";
   const safeCategoryBadge = isWatchlist
     ? escapeHtml(t("badgeWatchlist").toUpperCase())
-    : escapeHtml((l.category !== "own" ? l.category : l.type).toUpperCase());
+    : (l.category === "official"
+      ? escapeHtml(t("badgeOfficial"))
+      : escapeHtml((l.category !== "own" ? l.category : l.type).toUpperCase()));
   const likesNum = Number(l.likes || 0);
   const likesLabel = likesNum > 0 ? t("likedByCount", { count: likesNum.toLocaleString(currentLang) }) : "";
   const likesBadge = likesNum > 0
@@ -981,7 +988,7 @@ function renderCard(l) {
     metaActions.push(`<span>${escapeHtml(t("keptInSiloNotice"))}</span>`);
     metaActions.push(`<button type="button" class="link-btn danger" onclick="openConfirmDelete(${Number(l.id)})">${escapeHtml(t("deleteFromSilo"))}</button>`);
   }
-  if (l.category === "liked") {
+  if (l.category === "liked" || l.category === "official") {
     metaActions.push(`<button type="button" class="link-btn danger" onclick="unlikeListFromCard(event, ${Number(l.id)})">${escapeHtml(t("unlikeBtn"))}</button>`);
   }
   const keptNotice = metaActions.length > 0 ? `<div class="meta-actions">${metaActions.join("")}</div>` : "";
@@ -1419,6 +1426,9 @@ async function refreshLists() {
     setActionStatus(await res.text(), "err", false);
     return;
   }
+  discoverTabCache.clear();
+  discoverPosterRequestedIds.clear();
+  discoverLoadedKey = "";
   state.job = { running: true, kind: "refresh" };
   startJobPolling();
 }
@@ -1637,8 +1647,50 @@ function closeReleaseNotesModal() {
 
 // --- Front-Page Search, Discover & Like Popover ---
 
+function normalizeDiscoverMediaScope(mt) {
+  const s = String(mt || "").trim().toLowerCase();
+  if (s === "movie" || s === "movies") return "movie";
+  if (s === "show" || s === "shows" || s === "tv" || s === "series") return "show";
+  return "all";
+}
+
+function isOfficialDiscoverItem(item) {
+  if (!item) return false;
+  return item.category === "official" || item.source === "official" || item.user_name === "official";
+}
+
+function isLocalFilterDiscoverMode(mode) {
+  return mode === "top" || mode === "curated" || mode === "official";
+}
+
+function getDiscoverQueryParam() {
+  if (isLocalFilterDiscoverMode(discoverMode)) return "";
+  const rawQ = (document.getElementById("discoverQueryInput")?.value || "").trim();
+  return rawQ.length >= 2 ? rawQ : "";
+}
+
+function getDiscoverLoadKey() {
+  const qParam = getDiscoverQueryParam();
+  if (discoverMode === "official") {
+    return `official::${discoverMedia}`;
+  }
+  return `${discoverMode}:${qParam}`;
+}
+
+function isOfficialAddedForMedia(item, mediaScope) {
+  const slug = String((item && item.slug) || "").trim().toLowerCase();
+  if (!slug) return false;
+  const scope = normalizeDiscoverMediaScope(mediaScope);
+  return (state.lists || []).some(l =>
+    l.category === "official" &&
+    String(l.slug || "").trim().toLowerCase() === slug &&
+    normalizeDiscoverMediaScope(l.mediatype) === scope
+  );
+}
+
 function renderDiscoverControls() {
   const tabsEl = document.getElementById("discoverModeTabs");
+  const mediaEl = document.getElementById("discoverMediaTabs");
   const inputEl = document.getElementById("discoverQueryInput");
   const clearBtn = document.getElementById("btnDiscoverClear");
   if (!tabsEl || !inputEl) return;
@@ -1647,11 +1699,24 @@ function renderDiscoverControls() {
     ["search", t("discoverModeSearch")],
     ["user", t("discoverModeUser")],
     ["top", t("discoverModeTop")],
-    ["curated", t("discoverModeCurated")]
+    ["curated", t("discoverModeCurated")],
+    ["official", t("discoverModeOfficial")],
+    ["franchises", t("discoverModeFranchises")]
   ];
   tabsEl.innerHTML = modes.map(([k, lbl]) =>
     `<div class="tab ${discoverMode === k ? "active" : ""}" onclick="setDiscoverMode('${k}')">${escapeHtml(lbl)}</div>`
   ).join("");
+
+  if (mediaEl) {
+    const mediaOpts = [
+      ["all", t("discoverMediaAll")],
+      ["movie", t("discoverMediaMovies")],
+      ["show", t("discoverMediaShows")]
+    ];
+    mediaEl.innerHTML = mediaOpts.map(([k, lbl]) =>
+      `<div class="tab ${discoverMedia === k ? "active" : ""}" onclick="setDiscoverMedia('${k}')">${escapeHtml(lbl)}</div>`
+    ).join("");
+  }
 
   inputEl.placeholder = discoverMode === "user" ? t("discoverUserPlaceholder") : t("discoverSearchPlaceholder");
   if (clearBtn) {
@@ -1684,7 +1749,7 @@ function clearDiscoverInput() {
     discoverDebounceTimer = null;
   }
   openDiscoverPopover();
-  if ((discoverMode === "top" || discoverMode === "curated") && discoverLoadedKey === `${discoverMode}:`) {
+  if (isLocalFilterDiscoverMode(discoverMode) && discoverLoadedKey === getDiscoverLoadKey()) {
     renderDiscoverResults();
   } else {
     runDiscoverSearch();
@@ -1695,8 +1760,7 @@ function clearDiscoverInput() {
 function onDiscoverFocus() {
   if (discoverPopoverOpen) return;
   openDiscoverPopover();
-  const q = (document.getElementById("discoverQueryInput")?.value || "").trim();
-  const expectedKey = (discoverMode === "top" || discoverMode === "curated") ? `${discoverMode}:` : `${discoverMode}:${q.length >= 2 ? q : ""}`;
+  const expectedKey = getDiscoverLoadKey();
   if (discoverLoadedKey === expectedKey && discoverResultsData.length > 0) {
     renderDiscoverResults();
   } else {
@@ -1716,7 +1780,7 @@ function onDiscoverKeydown(ev) {
       discoverDebounceTimer = null;
     }
     openDiscoverPopover();
-    if ((discoverMode === "top" || discoverMode === "curated") && discoverLoadedKey === `${discoverMode}:`) {
+    if (isLocalFilterDiscoverMode(discoverMode) && discoverLoadedKey === getDiscoverLoadKey()) {
       renderDiscoverResults();
     } else {
       runDiscoverSearch();
@@ -1733,8 +1797,8 @@ function onDiscoverInput() {
   }
 
   openDiscoverPopover();
-  if (discoverMode === "top" || discoverMode === "curated") {
-    if (discoverLoadedKey === `${discoverMode}:` && discoverResultsData.length > 0) {
+  if (isLocalFilterDiscoverMode(discoverMode)) {
+    if (discoverLoadedKey === getDiscoverLoadKey() && discoverResultsData.length > 0) {
       renderDiscoverResults();
     } else {
       runDiscoverSearch();
@@ -1760,11 +1824,23 @@ function onDiscoverInput() {
   }, 320);
 }
 
+function setDiscoverMedia(media) {
+  if (discoverMedia === media && discoverPopoverOpen) return;
+  discoverMedia = media;
+  renderDiscoverControls();
+  openDiscoverPopover();
+  if (discoverMode === "official") {
+    runDiscoverSearch();
+  } else if (discoverLoadedKey === getDiscoverLoadKey()) {
+    renderDiscoverResults();
+  } else {
+    runDiscoverSearch();
+  }
+}
+
 function setDiscoverMode(mode) {
   const switched = discoverMode !== mode;
   discoverMode = mode;
-  discoverResultsData = [];
-  discoverLoadedKey = "";
   if (discoverDebounceTimer) {
     clearTimeout(discoverDebounceTimer);
     discoverDebounceTimer = null;
@@ -1781,23 +1857,65 @@ function setDiscoverMode(mode) {
   runDiscoverSearch();
 }
 
+function getAllCachedDiscoverLists() {
+  const arrays = new Set([discoverResultsData]);
+  for (const cached of discoverTabCache.values()) {
+    arrays.add(cached);
+  }
+  return arrays;
+}
+
+function syncDiscoverLikeAcrossCache(listId, liked, likesVal) {
+  for (const listArr of getAllCachedDiscoverLists()) {
+    const entry = Array.isArray(listArr) ? listArr.find(x => x.id === listId) : null;
+    if (entry) {
+      entry.already_liked = liked;
+      if (typeof likesVal === "number") {
+        entry.likes = likesVal;
+      }
+    }
+  }
+}
+
+function syncDiscoverPostersAcrossCache(listId, posters) {
+  for (const listArr of getAllCachedDiscoverLists()) {
+    const entry = Array.isArray(listArr) ? listArr.find(x => x.id === listId) : null;
+    if (entry) {
+      entry.preview_posters = posters;
+    }
+  }
+}
+
 async function runDiscoverSearch() {
-  const inputEl = document.getElementById("discoverQueryInput");
   const statusEl = document.getElementById("discoverStatus");
   const resEl = document.getElementById("discoverResults");
   const countEl = document.getElementById("discoverCountLabel");
-  const rawQ = inputEl ? inputEl.value.trim() : "";
-  const queryParam = (discoverMode === "top" || discoverMode === "curated") ? "" : (rawQ.length >= 2 ? rawQ : "");
-  const loadKey = `${discoverMode}:${queryParam}`;
+  const queryParam = getDiscoverQueryParam();
+  const loadKey = getDiscoverLoadKey();
 
   const reqSeq = ++discoverReqSeq;
   openDiscoverPopover();
+
+  if (discoverTabCache.has(loadKey)) {
+    discoverResultsData = discoverTabCache.get(loadKey);
+    discoverLoadedKey = loadKey;
+    if (statusEl) statusEl.textContent = "";
+    renderDiscoverResults();
+    return;
+  }
+
+  discoverResultsData = [];
+  discoverLoadedKey = "";
   if (countEl) countEl.textContent = "";
   if (statusEl) statusEl.textContent = t("discoverLoading");
   if (resEl) resEl.innerHTML = "";
 
   try {
-    const res = await apiFetch(`api/mdblist/discover?mode=${encodeURIComponent(discoverMode)}&q=${encodeURIComponent(queryParam)}`);
+    let url = `api/mdblist/discover?mode=${encodeURIComponent(discoverMode)}&q=${encodeURIComponent(queryParam)}`;
+    if (discoverMode === "official" && discoverMedia !== "all") {
+      url += `&media=${encodeURIComponent(discoverMedia)}`;
+    }
+    const res = await apiFetch(url);
     if (reqSeq !== discoverReqSeq) return;
     if (!res.ok) {
       const errTxt = await res.text();
@@ -1807,6 +1925,7 @@ async function runDiscoverSearch() {
     const data = await res.json();
     if (reqSeq !== discoverReqSeq) return;
     discoverResultsData = (data && Array.isArray(data.results)) ? data.results : [];
+    discoverTabCache.set(loadKey, discoverResultsData);
     discoverLoadedKey = loadKey;
     renderDiscoverResults();
   } catch (e) {
@@ -1860,17 +1979,24 @@ function renderDiscoverResults() {
 
   const prevScrollTop = resEl.scrollTop;
 
-  const filterQ = (discoverMode === "top" || discoverMode === "curated")
+  const filterQ = isLocalFilterDiscoverMode(discoverMode)
     ? (document.getElementById("discoverQueryInput")?.value || "").trim().toLowerCase()
     : "";
 
-  const visible = filterQ
-    ? discoverResultsData.filter(item =>
-        (item.name || "").toLowerCase().includes(filterQ) ||
+  const visible = discoverResultsData.filter(item => {
+    if (filterQ) {
+      const matchesText = (item.name || "").toLowerCase().includes(filterQ) ||
         (item.user_name || "").toLowerCase().includes(filterQ) ||
-        (item.description || "").toLowerCase().includes(filterQ)
-      )
-    : discoverResultsData;
+        (item.description || "").toLowerCase().includes(filterQ);
+      if (!matchesText) return false;
+    }
+    if (discoverMedia !== "all" && discoverMode !== "official") {
+      if (normalizeDiscoverMediaScope(item.mediatype) !== discoverMedia) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   if (countEl) {
     countEl.textContent = t("discoverResultsCount", { count: visible.length.toLocaleString(currentLang) });
@@ -1887,10 +2013,19 @@ function renderDiscoverResults() {
   const likedIds = new Set((state.lists || []).filter(l => l.category === "liked").map(l => l.id));
 
   resEl.innerHTML = visible.map(item => {
-    const isLiked = typeof item.already_liked === "boolean" ? item.already_liked : likedIds.has(item.id);
-    const pending = discoverPendingIds.has(item.id);
+    const isOfficial = discoverMode === "official" || isOfficialDiscoverItem(item);
+    const isLiked = isOfficial
+      ? isOfficialAddedForMedia(item, discoverMedia)
+      : (typeof item.already_liked === "boolean" ? item.already_liked : likedIds.has(item.id));
+    const pendingKey = isOfficial ? `official:${item.slug}:${discoverMedia}` : item.id;
+    const pending = discoverPendingIds.has(pendingKey) || discoverPendingIds.has(item.id);
     const url = buildMDBListURL(item);
-    const typeLabel = (item.type || "list").toUpperCase();
+    const typeLabel = isOfficial ? t("badgeOfficial") : (item.type || "list").toUpperCase();
+    const itemCount = isOfficial
+      ? (discoverMedia === "movie" && Number(item.movies || 0) > 0
+        ? Number(item.movies)
+        : (discoverMedia === "show" && Number(item.shows || 0) > 0 ? Number(item.shows) : Number(item.items || 0)))
+      : Number(item.items || 0);
     const likesNum = Number(item.likes || 0);
     const likesLabel = likesNum > 0 ? t("likedByCount", { count: likesNum.toLocaleString(currentLang) }) : "";
     const likesHtml = likesNum > 0
@@ -1898,33 +2033,181 @@ function renderDiscoverResults() {
       : "";
     const fullDesc = String(item.description || "").replace(/\s+/g, " ").trim();
     const shortDesc = fullDesc ? truncateDesc(fullDesc, 95) : t("noDescription");
+    const actionBtn = isOfficial
+      ? `<button type="button" class="sm ${isLiked ? "primary" : ""}" ${pending ? "disabled" : ""} onclick="toggleDiscoverOfficialAdd(event, '${escapeHtml(item.slug || "")}', ${isLiked})">${escapeHtml(isLiked ? t("discoverAddedSyncBtn") : t("discoverAddSyncBtn"))}</button>`
+      : `<button type="button" class="sm ${isLiked ? "primary" : ""}" ${pending ? "disabled" : ""} onclick="toggleDiscoverLike(event, ${Number(item.id)}, ${isLiked})">${escapeHtml(isLiked ? t("discoverLikedBtn") : t("discoverLikeBtn"))}</button>`;
 
     return `
-      <div class="discover-item">
+      <div class="discover-item" data-list-id="${Number(item.id)}">
         <div class="discover-item-left">
           ${renderCoverflow(item.preview_posters, "compact")}
           <div class="discover-item-main">
             <div class="discover-item-title">
               <span class="list-name">${escapeHtml(item.name)}</span>
-              ${item.user_name ? `<span class="profile-handle">@${escapeHtml(item.user_name)}</span>` : ""}
+              ${item.user_name && !isOfficial ? `<span class="profile-handle">@${escapeHtml(item.user_name)}</span>` : ""}
               ${likesHtml}
               <span class="badge type">${escapeHtml(typeLabel)}</span>
-              <span class="badge">${Number(item.items || 0).toLocaleString(currentLang)} ${escapeHtml(t("items"))}</span>
+              <span class="badge">${itemCount.toLocaleString(currentLang)} ${escapeHtml(t("items"))}</span>
               <a class="ext-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("openOnMdblist"))}</a>
             </div>
             <div class="discover-desc"${fullDesc ? ` data-full-desc="${escapeHtml(fullDesc)}" title="${escapeHtml(fullDesc)}" onmouseenter="showDescTooltip(this)" onmouseleave="hideDescTooltip()"` : ""}>${escapeHtml(shortDesc)}</div>
           </div>
         </div>
         <div class="discover-item-actions">
-          <button type="button" class="sm ${isLiked ? "primary" : ""}" ${pending ? "disabled" : ""} onclick="toggleDiscoverLike(event, ${Number(item.id)}, ${isLiked})">
-            ${escapeHtml(isLiked ? t("discoverLikedBtn") : t("discoverLikeBtn"))}
-          </button>
+          ${actionBtn}
         </div>
       </div>
     `;
   }).join("");
 
   resEl.scrollTop = prevScrollTop;
+  scheduleLazyDiscoverPosters(90);
+}
+
+function findVisibleMissingPosterIds(batchCap) {
+  const resEl = document.getElementById("discoverResults");
+  if (!resEl || !discoverPopoverOpen) return [];
+  const viewRect = resEl.getBoundingClientRect();
+  if (viewRect.height <= 0) return [];
+
+  const byId = new Map(discoverResultsData.map(item => [Number(item.id), item]));
+  const ids = [];
+  const seen = new Set();
+  const rows = resEl.querySelectorAll(".discover-item[data-list-id]");
+  for (const row of rows) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom < viewRect.top - 150 || rect.top > viewRect.bottom + 350) {
+      continue;
+    }
+    const id = Number(row.getAttribute("data-list-id"));
+    if (!id || seen.has(id) || discoverPosterRequestedIds.has(id)) continue;
+    const item = byId.get(id);
+    if (!item || (Array.isArray(item.preview_posters) && item.preview_posters.length > 0)) continue;
+    seen.add(id);
+    ids.push(id);
+    if (ids.length >= batchCap) break;
+  }
+  return ids;
+}
+
+function scheduleLazyDiscoverPosters(delay = 120) {
+  if (discoverScrollTimer) {
+    clearTimeout(discoverScrollTimer);
+  }
+  discoverScrollTimer = setTimeout(() => {
+    discoverScrollTimer = null;
+    fetchMissingVisibleDiscoverPosters();
+  }, delay);
+}
+
+async function fetchMissingVisibleDiscoverPosters() {
+  if (!discoverPopoverOpen || discoverPosterFetchInFlight) return;
+  const batchCap = isSupporterAccount(state.profile, state.rate_limit) ? 20 : 5;
+  const batch = findVisibleMissingPosterIds(batchCap);
+  if (batch.length === 0) return;
+
+  for (const id of batch) {
+    discoverPosterRequestedIds.add(id);
+  }
+  discoverPosterFetchInFlight = true;
+  try {
+    const res = await apiFetch(`api/mdblist/discover?mode=posters&query=${encodeURIComponent(batch.join(","))}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const entries = (data && Array.isArray(data.results)) ? data.results : [];
+    const resEl = document.getElementById("discoverResults");
+    for (const r of entries) {
+      const id = Number(r.id);
+      if (!id || !Array.isArray(r.preview_posters) || r.preview_posters.length === 0) continue;
+      syncDiscoverPostersAcrossCache(id, r.preview_posters);
+      if (resEl) {
+        const rowEl = resEl.querySelector(`.discover-item[data-list-id="${id}"]`);
+        const stackEl = rowEl ? rowEl.querySelector(".coverflow-stack") : null;
+        if (stackEl) {
+          stackEl.outerHTML = renderCoverflow(r.preview_posters, "compact");
+        }
+      }
+    }
+  } catch (_) {
+  } finally {
+    discoverPosterFetchInFlight = false;
+    if (findVisibleMissingPosterIds(1).length > 0) {
+      scheduleLazyDiscoverPosters(120);
+    }
+  }
+}
+
+async function toggleDiscoverOfficialAdd(ev, slug, currentlyAdded) {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  const normSlug = String(slug || "").trim().toLowerCase();
+  const item = discoverResultsData.find(x => String(x.slug || "").trim().toLowerCase() === normSlug);
+  if (!item) return;
+
+  const mediaScope = discoverMedia;
+  const pendingKey = `official:${slug}:${mediaScope}`;
+  discoverPendingIds.add(pendingKey);
+  const prevAdded = item.already_liked;
+  item.already_liked = !currentlyAdded;
+  renderDiscoverResults();
+
+  try {
+    let res;
+    if (currentlyAdded) {
+      const existing = (state.lists || []).find(l =>
+        l.category === "official" &&
+        String(l.slug || "").trim().toLowerCase() === normSlug &&
+        normalizeDiscoverMediaScope(l.mediatype) === mediaScope
+      );
+      if (!existing) {
+        discoverPendingIds.delete(pendingKey);
+        renderDiscoverResults();
+        return;
+      }
+      res = await apiFetch("api/mdblist/unlike", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ list_id: existing.id })
+      });
+    } else {
+      res = await apiFetch("api/mdblist/like", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          list_id: Number(item.id || 0),
+          category: "official",
+          slug: item.slug,
+          name: item.name,
+          description: item.description || "",
+          mediatype: mediaScope === "all" ? "" : mediaScope,
+          items: Number(item.items || 0),
+          movies: Number(item.movies || 0),
+          shows: Number(item.shows || 0)
+        })
+      });
+    }
+    if (!res.ok) {
+      item.already_liked = prevAdded;
+      setActionStatus(await res.text(), "err", false);
+      return;
+    }
+    const data = await res.json();
+    if (data.lists) state.lists = data.lists;
+    if (data.rules) state.rules = data.rules;
+    renderKPIs();
+    renderTabs();
+    renderStatusFilter();
+    render();
+    setActionStatus(`✓ ${t(currentlyAdded ? "unlikedToast" : "officialAddedToast", { name: item.name })}`, "ok", false);
+  } catch (e) {
+    item.already_liked = prevAdded;
+    setActionStatus(e.message || "Request failed", "err", false);
+  } finally {
+    discoverPendingIds.delete(pendingKey);
+    renderDiscoverResults();
+  }
 }
 
 async function toggleDiscoverLike(ev, listId, currentlyLiked) {
@@ -1937,10 +2220,8 @@ async function toggleDiscoverLike(ev, listId, currentlyLiked) {
   const prevLikes = item ? Number(item.likes || 0) : 0;
 
   discoverPendingIds.add(listId);
-  if (item) {
-    item.already_liked = !currentlyLiked;
-    item.likes = Math.max(0, prevLikes + (currentlyLiked ? -1 : 1));
-  }
+  const optimisticLikes = Math.max(0, prevLikes + (currentlyLiked ? -1 : 1));
+  syncDiscoverLikeAcrossCache(listId, !currentlyLiked, item ? optimisticLikes : undefined);
   renderDiscoverResults();
 
   const endpoint = currentlyLiked ? "api/mdblist/unlike" : "api/mdblist/like";
@@ -1951,10 +2232,7 @@ async function toggleDiscoverLike(ev, listId, currentlyLiked) {
       body: JSON.stringify({ list_id: listId })
     });
     if (!res.ok) {
-      if (item) {
-        item.already_liked = prevLiked;
-        item.likes = prevLikes;
-      }
+      syncDiscoverLikeAcrossCache(listId, prevLiked, item ? prevLikes : undefined);
       setActionStatus(await res.text(), "err", false);
       return;
     }
@@ -1967,10 +2245,7 @@ async function toggleDiscoverLike(ev, listId, currentlyLiked) {
     render();
     setActionStatus(`✓ ${t(currentlyLiked ? "unlikedToast" : "likedToast", { name: item ? item.name : "#" + listId })}`, "ok", false);
   } catch (e) {
-    if (item) {
-      item.already_liked = prevLiked;
-      item.likes = prevLikes;
-    }
+    syncDiscoverLikeAcrossCache(listId, prevLiked, item ? prevLikes : undefined);
     setActionStatus(e.message || "Request failed", "err", false);
   } finally {
     discoverPendingIds.delete(listId);
@@ -1995,10 +2270,8 @@ async function unlikeListFromCard(ev, listId) {
   if (data.lists) state.lists = data.lists;
   if (data.rules) state.rules = data.rules;
   const item = discoverResultsData.find(x => x.id === listId);
-  if (item) {
-    item.already_liked = false;
-    item.likes = Math.max(0, Number(item.likes || 0) - 1);
-  }
+  const nextLikes = item ? Math.max(0, Number(item.likes || 0) - 1) : undefined;
+  syncDiscoverLikeAcrossCache(listId, false, nextLikes);
   renderKPIs();
   renderTabs();
   renderStatusFilter();
@@ -2087,6 +2360,11 @@ async function init() {
   renderTabs();
   renderStatusFilter();
   render();
+
+  const discoverResEl = document.getElementById("discoverResults");
+  if (discoverResEl) {
+    discoverResEl.addEventListener("scroll", () => scheduleLazyDiscoverPosters(120), { passive: true });
+  }
 
   await loadState(true);
   if (!saved && state.host_language && state.host_language !== "en" && state.host_language !== currentLang) {

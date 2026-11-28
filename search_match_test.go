@@ -236,7 +236,7 @@ func TestTierDetectionBackfillThrottleAndDiscoverCap(t *testing.T) {
 		switch {
 		case r.URL.Path == "/lists/top":
 			var entries []map[string]any
-			for i := 1; i <= 25; i++ {
+			for i := 1; i <= 35; i++ {
 				entries = append(entries, map[string]any{
 					"id":        800 + i,
 					"name":      "Popular",
@@ -246,6 +246,8 @@ func TestTierDetectionBackfillThrottleAndDiscoverCap(t *testing.T) {
 				})
 			}
 			_ = json.NewEncoder(w).Encode(entries)
+		case r.URL.Path == "/lists/curated":
+			_, _ = w.Write([]byte(`[]`))
 		case strings.HasPrefix(r.URL.Path, "/lists/") && strings.HasSuffix(r.URL.Path, "/items/"):
 			posterCalls.Add(1)
 			_, _ = w.Write([]byte(`{"movies":[{"id":1,"rank":1,"poster":"/p.jpg"}],"shows":[],"pagination":{"total":1,"has_more":false}}`))
@@ -298,16 +300,16 @@ func TestTierDetectionBackfillThrottleAndDiscoverCap(t *testing.T) {
 		t.Fatalf("expected 0 backfill item calls when free quota < 350, got %d", posterCalls.Load())
 	}
 
-	// Free tier caps uncached discover poster fetch at 5.
+	// Free tier caps uncached discover poster fetch at 6.
 	freeRes, err := freeApp.DiscoverMDBList(context.Background(), "top", "")
 	if err != nil {
 		t.Fatalf("free discover failed: %v", err)
 	}
-	if len(freeRes) != 25 || posterCalls.Load() != 5 {
-		t.Fatalf("expected free discover to return 25 items with 5 poster fetches, got %d items and %d fetches", len(freeRes), posterCalls.Load())
+	if len(freeRes) != 35 || posterCalls.Load() != 6 {
+		t.Fatalf("expected free discover to return 35 items with 6 poster fetches, got %d items and %d fetches", len(freeRes), posterCalls.Load())
 	}
 
-	// Supporter tier enriches up to 20 uncached discover items.
+	// Supporter tier enriches up to 30 uncached discover items.
 	posterCalls.Store(0)
 	supApp := &App{
 		statePath:           filepath.Join(tmpDir, "sup_state.json"),
@@ -332,8 +334,370 @@ func TestTierDetectionBackfillThrottleAndDiscoverCap(t *testing.T) {
 	if _, err := supApp.DiscoverMDBList(context.Background(), "top", ""); err != nil {
 		t.Fatalf("supporter discover failed: %v", err)
 	}
-	if posterCalls.Load() != 20 {
-		t.Fatalf("expected supporter discover to fetch 20 uncached posters, got %d", posterCalls.Load())
+	if posterCalls.Load() != 30 {
+		t.Fatalf("expected supporter discover to fetch 30 uncached posters, got %d", posterCalls.Load())
+	}
+}
+
+func TestUnifiedDiscoverPoolInModeSearchPostersAndNegativeCache(t *testing.T) {
+	var topCalls, curatedCalls, emptyListCalls, errListCalls, poster901Calls atomic.Int32
+	errAttempts := atomic.Int32{}
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/lists/top":
+			topCalls.Add(1)
+			if r.URL.Query().Get("limit") != "200" {
+				t.Errorf("expected limit=200 on /lists/top, got %q", r.URL.Query().Get("limit"))
+			}
+			_, _ = w.Write([]byte(`[
+				{"id":901,"name":"Top Classics","user_name":"curator1","description":"All time 250 greats","likes":500,"items":250},
+				{"id":902,"name":"Empty Top","user_name":"curator2","description":"Nothing here yet","likes":10,"items":5},
+				{"id":903,"name":"Flaky Top","user_name":"curator3","description":"Transient failure list","likes":5,"items":5}
+			]`))
+		case "/lists/curated":
+			curatedCalls.Add(1)
+			if r.URL.Query().Get("limit") != "200" {
+				t.Errorf("expected limit=200 on /lists/curated, got %q", r.URL.Query().Get("limit"))
+			}
+			_, _ = w.Write([]byte(`[
+				{"id":904,"name":"Curated Gems","user_name":"staff","description":"Best cinema picks","likes":800,"items":50}
+			]`))
+		case "/lists/901/items/":
+			poster901Calls.Add(1)
+			_, _ = w.Write([]byte(`{"movies":[{"id":1,"rank":1,"poster":"/901.jpg"}],"shows":[],"pagination":{"total":1,"has_more":false}}`))
+		case "/lists/902/items/":
+			emptyListCalls.Add(1)
+			_, _ = w.Write([]byte(`{"movies":[],"shows":[],"pagination":{"total":0,"has_more":false}}`))
+		case "/lists/903/items/":
+			errListCalls.Add(1)
+			if errAttempts.Add(1) == 1 {
+				http.Error(w, "upstream blip", http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{"movies":[{"id":2,"rank":1,"poster":"/903.jpg"}],"shows":[],"pagination":{"total":1,"has_more":false}}`))
+		default:
+			_, _ = w.Write([]byte(`{"movies":[{"id":3,"rank":1,"poster":"/904.jpg"}],"shows":[],"pagination":{"total":1,"has_more":false}}`))
+		}
+	})
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:             filepath.Join(tmpDir, "state.json"),
+		logPath:               filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:        "https://mock.mdblist.local",
+		httpCli:               cli,
+		siloCli:               cli,
+		logger:                hclog.NewNullLogger(),
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 4),
+		discoverPosterCache:   make(map[int][]string),
+		discoverPosterEmptyAt: make(map[int]time.Time),
+		state: PluginState{
+			MDBListAPIKey: "sup-key",
+			Profile:       &MDBListProfile{Username: "sup", Plan: "Supporter", IsSupporter: true},
+			RateLimit:     RateLimitInfo{Limit: 10000, Remaining: 9900},
+			Rules:         make(map[int]*ListSyncRule),
+		},
+	}
+
+	// All 4 zero-query browse modes + in-mode searches reuse a single pooled fetch.
+	topAll, err := app.DiscoverMDBList(context.Background(), "top", "")
+	if err != nil || len(topAll) != 3 {
+		t.Fatalf("expected 3 top items, got err=%v len=%d", err, len(topAll))
+	}
+	if _, err := app.DiscoverMDBList(context.Background(), "curated", ""); err != nil {
+		t.Fatalf("curated failed: %v", err)
+	}
+	if _, err := app.DiscoverMDBList(context.Background(), "search", ""); err != nil {
+		t.Fatalf("search zero failed: %v", err)
+	}
+	if _, err := app.DiscoverMDBList(context.Background(), "user", ""); err != nil {
+		t.Fatalf("user zero failed: %v", err)
+	}
+	if topCalls.Load() != 1 || curatedCalls.Load() != 1 {
+		t.Fatalf("expected unified 15m pool (1 top, 1 curated), got top=%d curated=%d", topCalls.Load(), curatedCalls.Load())
+	}
+
+	// In-mode query matches against description on top & curated pools.
+	top250, err := app.DiscoverMDBList(context.Background(), "top", "250")
+	if err != nil || len(top250) != 1 || top250[0].ID != 901 {
+		t.Fatalf("expected top in-mode search '250' to match 901, got err=%v res=%+v", err, top250)
+	}
+	curBest, err := app.DiscoverMDBList(context.Background(), "curated", "best")
+	if err != nil || len(curBest) != 1 || curBest[0].ID != 904 {
+		t.Fatalf("expected curated in-mode search 'best' to match 904, got err=%v res=%+v", err, curBest)
+	}
+
+	// Empty list 902 is negative-cached (1 call total), whereas failed list 903 retries cleanly and succeeds.
+	if emptyListCalls.Load() != 1 {
+		t.Fatalf("expected empty list 902 to be probed once and negative-cached, got %d", emptyListCalls.Load())
+	}
+	if errListCalls.Load() != 2 {
+		t.Fatalf("expected errored list 903 not to be negative-cached and retry on 2nd call, got %d calls", errListCalls.Load())
+	}
+
+	// Lazy mode="posters" parses IDs cleanly and uses discoverPosterCache with 0 redundant fetches for 901.
+	poster901CallsBefore := poster901Calls.Load()
+	lazyRes, err := app.DiscoverMDBList(context.Background(), "posters", "901, -5, bad, 901, 903")
+	if err != nil {
+		t.Fatalf("mode=posters failed: %v", err)
+	}
+	if len(lazyRes) != 2 || len(lazyRes[0].PreviewPosters) != 1 || len(lazyRes[1].PreviewPosters) != 1 {
+		t.Fatalf("expected 2 enriched poster entries for 901 & 903, got %+v", lazyRes)
+	}
+	if poster901Calls.Load() != poster901CallsBefore {
+		t.Fatalf("expected cached poster 901 not to be re-fetched, got before=%d after=%d", poster901CallsBefore, poster901Calls.Load())
+	}
+}
+
+func TestBackfillProbedEmptyCountRetriesOnItemChange(t *testing.T) {
+	var emptyCalls atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/lists/102/items/" {
+			if emptyCalls.Add(1) == 1 {
+				_, _ = w.Write([]byte(`{"movies":[],"shows":[],"pagination":{"total":0,"has_more":false}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"movies":[{"id":1,"rank":1,"poster":"/new1.jpg"},{"id":2,"rank":2,"poster":"/new2.jpg"}],"shows":[],"pagination":{"total":2,"has_more":false}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+
+	waitBackfill := func(a *App) {
+		a.StartBackgroundPosterBackfill()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) && a.isPosterBackfillRunning() {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:        filepath.Join(tmpDir, "state.json"),
+		logPath:          filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:   "https://mock.mdblist.local",
+		httpCli:          cli,
+		siloCli:          cli,
+		logger:           hclog.NewNullLogger(),
+		seenEvents:       make(map[string]time.Time),
+		jobQueue:         make(chan JobRequest, 4),
+		probedEmptyCount: make(map[string]int),
+		state: PluginState{
+			MDBListAPIKey: "test-key",
+			Rules:         make(map[int]*ListSyncRule),
+			CachedLists: []MDBListMeta{
+				{ID: 102, Name: "Empty", Category: "own", Type: "static", Items: 0},
+			},
+		},
+	}
+
+	// First run probes once and records probedEmptyCount["own:102"] = 0.
+	waitBackfill(app)
+	// Second run with unchanged Items == 0 must skip probing.
+	waitBackfill(app)
+	if emptyCalls.Load() != 1 {
+		t.Fatalf("expected second backfill with unchanged Items=0 to skip probing, got %d calls", emptyCalls.Load())
+	}
+
+	// Simulate refresh where list Items changed from 0 to 2.
+	app.mu.Lock()
+	app.state.CachedLists[0].Items = 2
+	app.mu.Unlock()
+
+	waitBackfill(app)
+	if emptyCalls.Load() != 2 {
+		t.Fatalf("expected backfill to retry after Items changed from 0 to 2, got %d calls", emptyCalls.Load())
+	}
+	app.mu.RLock()
+	gotPosters := len(app.state.CachedLists[0].PreviewPosters)
+	app.mu.RUnlock()
+	if gotPosters != 2 {
+		t.Fatalf("expected 2 backfilled posters after retry, got %d", gotPosters)
+	}
+}
+
+func TestOfficialListsAndFranchisesDiscoverAndSync(t *testing.T) {
+	var officialCalls, officialSlugItemCalls, dislikeCalls atomic.Int32
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/lists/official":
+			officialCalls.Add(1)
+			_, _ = w.Write([]byte(`[
+				{"id":80,"user_id":0,"user_name":"official","name":"JustWatch Streaming Charts Movies & Shows","slug":"justwatch-streaming-charts","description":"JustWatch charts","items":297,"movies":149,"shows":148,"source":"official","private":false},
+				{"id":63,"user_id":0,"user_name":"official","name":"Popular Movies & Shows","slug":"popular","description":"Popular titles","items":200,"movies":100,"shows":100,"source":"official","private":false}
+			]`))
+		case r.URL.Path == "/lists/80/items/":
+			http.NotFound(w, r)
+		case r.URL.Path == "/lists/official/justwatch-streaming-charts/items":
+			officialSlugItemCalls.Add(1)
+			_, _ = w.Write([]byte(`{
+				"movies":[{"id":2609,"mediatype":"movie","title":"Planes, Trains and Automobiles","rank":1,"poster":"/m1.jpg"}],
+				"shows":[{"id":291507,"mediatype":"show","title":"The Body","rank":1,"poster":"/s1.jpg"}],
+				"pagination":{"offset":0,"limit":10,"total":297,"has_more":false}
+			}`))
+		case r.URL.Path == "/lists/official/popular/items":
+			officialSlugItemCalls.Add(1)
+			_, _ = w.Write([]byte(`{
+				"movies":[{"id":100,"mediatype":"movie","title":"Popular Movie","rank":1,"poster":"/pm1.jpg"}],
+				"shows":[{"id":200,"mediatype":"show","title":"Popular Show","rank":2,"poster":"/ps1.jpg"}],
+				"pagination":{"offset":0,"limit":10,"total":200,"has_more":false}
+			}`))
+		case r.URL.Path == "/lists/top":
+			_, _ = w.Write([]byte(`[{"id":601,"name":"MCU Chronological Universe","slug":"mcu","user_name":"fan1","likes":400,"items":45,"mediatype":"movie"}]`))
+		case r.URL.Path == "/lists/curated":
+			_, _ = w.Write([]byte(`[{"id":602,"name":"Indie Gems","slug":"indie-gems","user_name":"fan2","likes":90,"items":20,"mediatype":"movie"}]`))
+		case r.URL.Path == "/lists/search":
+			q := r.URL.Query().Get("query")
+			switch q {
+			case "universe":
+				_, _ = w.Write([]byte(`[{"id":603,"name":"Star Wars Universe","slug":"star-wars-universe","user_name":"lucasfan","likes":350,"items":25,"mediatype":"movie"}]`))
+			case "collection":
+				_, _ = w.Write([]byte(`[{"id":604,"name":"James Bond 007 Collection","slug":"james-bond-007","user_name":"bond","likes":220,"items":26,"mediatype":"movie"}]`))
+			case "trilogy":
+				_, _ = w.Write([]byte(`[{"id":605,"name":"Lord of the Rings Trilogy","slug":"lotr-trilogy","user_name":"tolkien","likes":180,"items":3,"mediatype":"movie"}]`))
+			case "star wars":
+				_, _ = w.Write([]byte(`[{"id":603,"name":"Star Wars Universe","slug":"star-wars-universe","user_name":"lucasfan","likes":350,"items":25,"mediatype":"movie"}]`))
+			default:
+				_, _ = w.Write([]byte(`[]`))
+			}
+		case r.URL.Path == "/api/v2/libraries":
+			_, _ = w.Write([]byte(`{"items":[{"id":"lib-mov","name":"Movies","type":"movies","enabled":true},{"id":"lib-tv","name":"TV","type":"series","enabled":true}]}`))
+		case strings.HasPrefix(r.URL.Path, "/lists/") && strings.HasSuffix(r.URL.Path, "/like"):
+			dislikeCalls.Add(1)
+			http.NotFound(w, r)
+		default:
+			_, _ = w.Write([]byte(`{"movies":[{"id":1,"rank":1,"poster":"/p.jpg"}],"shows":[],"pagination":{"total":1,"has_more":false}}`))
+		}
+	})
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:             filepath.Join(tmpDir, "state.json"),
+		logPath:               filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:        "https://mock.mdblist.local",
+		httpCli:               cli,
+		siloCli:               cli,
+		logger:                hclog.NewNullLogger(),
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 4),
+		discoverPosterCache:   make(map[int][]string),
+		discoverPosterEmptyAt: make(map[int]time.Time),
+		probedEmptyCount:      make(map[string]int),
+		state: PluginState{
+			MDBListAPIKey: "sup-key",
+			SiloAPIKey:    "silo-key",
+			SiloBaseURL:   "https://mock.mdblist.local",
+			Profile:       &MDBListProfile{Username: "sup", Plan: "Supporter", IsSupporter: true},
+			RateLimit:     RateLimitInfo{Plan: "Supporter", Limit: 10000, Remaining: 9900},
+			Rules:         make(map[int]*ListSyncRule),
+		},
+	}
+
+	// Official Discover fetches /lists/official once and resolves items via /lists/official/{slug}/items.
+	offMovies, err := app.DiscoverMDBListWithMedia(context.Background(), "official", "", "movie")
+	if err != nil || len(offMovies) != 2 {
+		t.Fatalf("expected 2 official lists (movie scope), got err=%v len=%d", err, len(offMovies))
+	}
+	if offMovies[0].Items != 149 || len(offMovies[0].PreviewPosters) != 1 || !strings.HasSuffix(offMovies[0].PreviewPosters[0], "/m1.jpg") {
+		t.Fatalf("expected movie-scoped official count 149 & movie poster /m1.jpg, got items=%d posters=%+v", offMovies[0].Items, offMovies[0].PreviewPosters)
+	}
+
+	offShows, err := app.DiscoverMDBListWithMedia(context.Background(), "official", "", "show")
+	if err != nil || len(offShows) != 2 {
+		t.Fatalf("expected 2 official lists (show scope), got err=%v len=%d", err, len(offShows))
+	}
+	if offShows[0].Items != 148 || len(offShows[0].PreviewPosters) != 1 || !strings.HasSuffix(offShows[0].PreviewPosters[0], "/s1.jpg") {
+		t.Fatalf("expected show-scoped official count 148 & show poster /s1.jpg, got items=%d posters=%+v", offShows[0].Items, offShows[0].PreviewPosters)
+	}
+	if officialCalls.Load() != 1 {
+		t.Fatalf("expected /lists/official cached in discoverOfficialPool (1 call), got %d", officialCalls.Load())
+	}
+
+	// Adding single-media Official List assigns deterministic negative ID, movie-scoped libs, and splits items in fetchMDBListItemsForMeta.
+	addedID, err := app.AddOfficialList(context.Background(), offMovies[0].MDBListMeta, "movie")
+	if err != nil || addedID >= -1 {
+		t.Fatalf("expected valid deterministic negative official ID, got %d err=%v", addedID, err)
+	}
+	app.mu.RLock()
+	rule := app.state.Rules[addedID]
+	var addedMeta MDBListMeta
+	for _, cl := range app.state.CachedLists {
+		if cl.ID == addedID {
+			addedMeta = cl
+			break
+		}
+	}
+	app.mu.RUnlock()
+	if addedMeta.Category != "official" || addedMeta.Slug != "justwatch-streaming-charts" || addedMeta.Items != 149 {
+		t.Fatalf("unexpected saved official metadata: %+v", addedMeta)
+	}
+	if rule == nil || len(rule.LibraryIDs) != 1 || rule.LibraryIDs[0] != "lib-mov" {
+		t.Fatalf("expected movie-scoped official list to select lib-mov library, got rule=%+v", rule)
+	}
+
+	items, _, err := app.fetchMDBListItemsForMeta(context.Background(), addedMeta, 0)
+	if err != nil || len(items) != 1 || items[0].MediaType != "movie" {
+		t.Fatalf("expected only movie items when fetching movie-scoped official list, got err=%v items=%+v", err, items)
+	}
+
+	// Removing official list via UnlikeMDBList succeeds locally with 0 HTTP DELETE /like calls.
+	if err := app.UnlikeMDBList(context.Background(), addedID); err != nil {
+		t.Fatalf("UnlikeMDBList for official list failed: %v", err)
+	}
+	if dislikeCalls.Load() != 0 {
+		t.Fatalf("expected 0 HTTP /like calls when removing official list, got %d", dislikeCalls.Load())
+	}
+
+	// Franchises zero-query aggregates MCU (pool), Star Wars, Bond, LOTR while excluding Indie Gems.
+	franchZero, err := app.DiscoverMDBListWithMedia(context.Background(), "franchises", "", "")
+	if err != nil {
+		t.Fatalf("franchises zero-query failed: %v", err)
+	}
+	seenIDs := map[int]bool{}
+	for _, f := range franchZero {
+		seenIDs[f.ID] = true
+	}
+	if !seenIDs[601] || !seenIDs[603] || !seenIDs[604] || !seenIDs[605] || seenIDs[602] {
+		t.Fatalf("unexpected franchise zero-query set: %+v", seenIDs)
+	}
+
+	// Franchises live query matches Star Wars cleanly.
+	franchQ, err := app.DiscoverMDBListWithMedia(context.Background(), "franchises", "star wars", "")
+	if err != nil || len(franchQ) == 0 || franchQ[0].ID != 603 {
+		t.Fatalf("expected star wars franchise query match 603, got err=%v res=%+v", err, franchQ)
+	}
+	if officialSlugItemCalls.Load() == 0 {
+		t.Fatal("expected official slug items endpoint to be called")
 	}
 }
 

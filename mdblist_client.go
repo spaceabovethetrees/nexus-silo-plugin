@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"net/url"
@@ -117,15 +118,56 @@ func extractPreviewPosters(entries []mdblistEntry, maxCount int) []string {
 	return posters
 }
 
-func resolveItemsEndpoint(listID int, category string) string {
-	cat := strings.ToLower(strings.TrimSpace(category))
-	if listID == WatchlistListID || cat == "watchlist" {
+func normalizeMediaScope(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "movie", "movies":
+		return "movie"
+	case "show", "shows", "tv", "series":
+		return "show"
+	default:
+		return ""
+	}
+}
+
+func isOfficialMeta(meta MDBListMeta) bool {
+	cat := strings.ToLower(strings.TrimSpace(meta.Category))
+	src := strings.ToLower(strings.TrimSpace(meta.Source))
+	uname := strings.ToLower(strings.TrimSpace(meta.UserName))
+	return (cat == "official" || src == "official" || uname == "official") && strings.TrimSpace(meta.Slug) != ""
+}
+
+func officialSyntheticListID(officialID int, slug, mediaScope string) int {
+	scopeOffset := 0
+	switch normalizeMediaScope(mediaScope) {
+	case "movie":
+		scopeOffset = 1
+	case "show":
+		scopeOffset = 2
+	}
+	if officialID > 0 {
+		return -(100000 + officialID*10 + scopeOffset)
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(strings.TrimSpace(slug))))
+	return -(1000000 + int(h.Sum32()%1000000)*10 + scopeOffset)
+}
+
+func resolveListItemsEndpoint(meta MDBListMeta) string {
+	cat := strings.ToLower(strings.TrimSpace(meta.Category))
+	if meta.ID == WatchlistListID || cat == "watchlist" {
 		return "/watchlist/items"
 	}
 	if cat == "external" {
-		return fmt.Sprintf("/external/lists/%d/items/", listID)
+		return fmt.Sprintf("/external/lists/%d/items/", meta.ID)
 	}
-	return fmt.Sprintf("/lists/%d/items/", listID)
+	if isOfficialMeta(meta) {
+		return fmt.Sprintf("/lists/official/%s/items", url.PathEscape(strings.TrimSpace(meta.Slug)))
+	}
+	return fmt.Sprintf("/lists/%d/items/", meta.ID)
+}
+
+func resolveItemsEndpoint(listID int, category string) string {
+	return resolveListItemsEndpoint(MDBListMeta{ID: listID, Category: category})
 }
 
 type rawListMeta struct {
@@ -285,17 +327,29 @@ type mdblistItemsPage struct {
 	} `json:"pagination"`
 }
 
-func (a *App) fetchListPreviewPosters(ctx context.Context, listID int, category string, limit int) ([]string, int, error) {
+func (a *App) fetchListPreviewPostersForMeta(ctx context.Context, meta MDBListMeta, limit int, mediaScope string) ([]string, int, error) {
 	if limit <= 0 {
 		limit = 5
 	}
+	scope := normalizeMediaScope(mediaScope)
+	if scope == "" && isOfficialMeta(meta) && meta.MediaType != nil {
+		scope = normalizeMediaScope(*meta.MediaType)
+	}
+	reqLimit := limit
+	if scope != "" && reqLimit < 10 {
+		// Fetch slightly more items before filtering movies/shows so combined feeds still yield 5 posters.
+		reqLimit = 10
+	}
 	q := url.Values{}
 	q.Set("offset", "0")
-	q.Set("limit", strconv.Itoa(limit))
+	q.Set("limit", strconv.Itoa(reqLimit))
 	q.Set("append_to_response", "poster")
 	q.Set("custom_artwork", "true")
+	if scope != "" && isOfficialMeta(meta) {
+		q.Set("mediatype", scope)
+	}
 
-	raw, err := a.mdblistGET(ctx, resolveItemsEndpoint(listID, category), q)
+	raw, err := a.mdblistGET(ctx, resolveListItemsEndpoint(meta), q)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -304,8 +358,12 @@ func (a *App) fetchListPreviewPosters(ctx context.Context, listID int, category 
 		return nil, 0, err
 	}
 	var entries []mdblistEntry
-	entries = append(entries, page.Movies...)
-	entries = append(entries, page.Shows...)
+	if scope != "show" {
+		entries = append(entries, page.Movies...)
+	}
+	if scope != "movie" {
+		entries = append(entries, page.Shows...)
+	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		if entries[i].Rank == entries[j].Rank {
 			return i < j
@@ -313,10 +371,14 @@ func (a *App) fetchListPreviewPosters(ctx context.Context, listID int, category 
 		return entries[i].Rank < entries[j].Rank
 	})
 	total := page.Pagination.Total
-	if total == 0 {
+	if total == 0 || scope != "" {
 		total = len(entries)
 	}
-	return extractPreviewPosters(entries, 5), total, nil
+	return extractPreviewPosters(entries, limit), total, nil
+}
+
+func (a *App) fetchListPreviewPosters(ctx context.Context, listID int, category string, limit int) ([]string, int, error) {
+	return a.fetchListPreviewPostersForMeta(ctx, MDBListMeta{ID: listID, Category: category}, limit, "")
 }
 
 func (a *App) isSupporterTierLocked() bool {
@@ -336,6 +398,12 @@ func (a *App) hasMissingPostersLocked() bool {
 	for _, cl := range a.state.CachedLists {
 		if cl.Category == "watchlist" || cl.ID == WatchlistListID {
 			continue
+		}
+		key := fmt.Sprintf("%s:%d", cl.Category, cl.ID)
+		if a.probedEmptyCount != nil {
+			if emptyItems, probed := a.probedEmptyCount[key]; probed && emptyItems == cl.Items {
+				continue
+			}
 		}
 		if len(cl.PreviewPosters) < 5 && (cl.Items == 0 || len(cl.PreviewPosters) < cl.Items) {
 			return true
@@ -370,7 +438,8 @@ func (a *App) StartBackgroundPosterBackfill() {
 
 		const batchSize = 6
 		const maxWorkers = 4
-		probedEmpty := make(map[string]bool)
+		// Skip transient fetch errors for the remainder of this run without persisting into probedEmptyCount.
+		runSkipped := make(map[string]bool)
 
 		for {
 			a.mu.RLock()
@@ -386,8 +455,13 @@ func (a *App) StartBackgroundPosterBackfill() {
 						continue
 					}
 					key := fmt.Sprintf("%s:%d", cl.Category, cl.ID)
-					if probedEmpty[key] {
+					if runSkipped[key] {
 						continue
+					}
+					if a.probedEmptyCount != nil {
+						if emptyItems, probed := a.probedEmptyCount[key]; probed && emptyItems == cl.Items {
+							continue
+						}
 					}
 					if len(cl.PreviewPosters) < 5 && (cl.Items == 0 || len(cl.PreviewPosters) < cl.Items) {
 						batch = append(batch, cl)
@@ -414,10 +488,12 @@ func (a *App) StartBackgroundPosterBackfill() {
 			close(jobs)
 
 			var (
-				wg       sync.WaitGroup
-				resMu    sync.Mutex
-				fetched  = make(map[string][]string, len(batch))
-				nonExt   = make(map[int][]string, len(batch))
+				wg           sync.WaitGroup
+				resMu        sync.Mutex
+				fetched      = make(map[string][]string, len(batch))
+				nonExt       = make(map[int][]string, len(batch))
+				emptyUpdates = make(map[string]int)
+				clearEmpty   = make([]string, 0, len(batch))
 			)
 
 			workers := maxWorkers
@@ -431,19 +507,23 @@ func (a *App) StartBackgroundPosterBackfill() {
 					for item := range jobs {
 						key := fmt.Sprintf("%s:%d", item.Category, item.ID)
 						reqCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-						posters, _, err := a.fetchListPreviewPosters(reqCtx, item.ID, item.Category, 5)
+						posters, _, err := a.fetchListPreviewPostersForMeta(reqCtx, item, 5, "")
 						cancel()
 
 						resMu.Lock()
-						if err != nil || len(posters) == 0 {
-							probedEmpty[key] = true
+						if err != nil {
+							runSkipped[key] = true
+						} else if len(posters) == 0 {
+							emptyUpdates[key] = item.Items
 						} else {
 							fetched[key] = posters
 							if item.Category != "external" {
 								nonExt[item.ID] = posters
 							}
 							if len(posters) < 5 && (item.Items == 0 || len(posters) < item.Items) {
-								probedEmpty[key] = true
+								emptyUpdates[key] = item.Items
+							} else {
+								clearEmpty = append(clearEmpty, key)
 							}
 						}
 						resMu.Unlock()
@@ -452,15 +532,26 @@ func (a *App) StartBackgroundPosterBackfill() {
 			}
 			wg.Wait()
 
-			if len(fetched) > 0 {
+			if len(fetched) > 0 || len(emptyUpdates) > 0 || len(clearEmpty) > 0 {
 				a.mu.Lock()
+				if a.probedEmptyCount == nil {
+					a.probedEmptyCount = make(map[string]int)
+				}
+				for key, cnt := range emptyUpdates {
+					a.probedEmptyCount[key] = cnt
+				}
+				for _, key := range clearEmpty {
+					delete(a.probedEmptyCount, key)
+				}
 				changed := false
-				for i := range a.state.CachedLists {
-					cl := &a.state.CachedLists[i]
-					key := fmt.Sprintf("%s:%d", cl.Category, cl.ID)
-					if posters, ok := fetched[key]; ok && len(posters) > len(cl.PreviewPosters) {
-						cl.PreviewPosters = posters
-						changed = true
+				if len(fetched) > 0 {
+					for i := range a.state.CachedLists {
+						cl := &a.state.CachedLists[i]
+						key := fmt.Sprintf("%s:%d", cl.Category, cl.ID)
+						if posters, ok := fetched[key]; ok && len(posters) > len(cl.PreviewPosters) {
+							cl.PreviewPosters = posters
+							changed = true
+						}
 					}
 				}
 				if changed {
@@ -470,6 +561,9 @@ func (a *App) StartBackgroundPosterBackfill() {
 
 				if len(nonExt) > 0 {
 					a.discoverPosterMu.Lock()
+					if a.discoverPosterCache == nil {
+						a.discoverPosterCache = make(map[int][]string)
+					}
 					for id, posters := range nonExt {
 						a.discoverPosterCache[id] = posters
 					}
@@ -570,10 +664,14 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 
 	a.mu.RLock()
 	existingPosters := make(map[string][]string, len(a.state.CachedLists))
+	var existingOfficials []MDBListMeta
 	var prevWatchlist *MDBListMeta
 	for _, cl := range a.state.CachedLists {
 		if len(cl.PreviewPosters) > 0 {
 			existingPosters[fmt.Sprintf("%s:%d", cl.Category, cl.ID)] = cl.PreviewPosters
+		}
+		if cl.Category == "official" {
+			existingOfficials = append(existingOfficials, cl)
 		}
 		if cl.ID == WatchlistListID || cl.Category == "watchlist" {
 			cp := cl
@@ -692,10 +790,13 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 			appendLists("external", ext)
 		}
 	}
+	if len(existingOfficials) > 0 {
+		appendLists("official", existingOfficials)
+	}
 
 	a.discoverPosterMu.Lock()
 	for _, l := range allLists {
-		if l.Category != "external" && l.Category != "watchlist" && l.ID > 0 && len(l.PreviewPosters) > 0 {
+		if l.Category != "external" && l.Category != "watchlist" && l.ID != 0 && len(l.PreviewPosters) > 0 {
 			a.discoverPosterCache[l.ID] = l.PreviewPosters
 		}
 	}
@@ -753,11 +854,15 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 	return err
 }
 
-func (a *App) fetchMDBListItems(ctx context.Context, listID int, category string, maxItems int) ([]mdblistEntry, []string, error) {
+func (a *App) fetchMDBListItemsForMeta(ctx context.Context, meta MDBListMeta, maxItems int) ([]mdblistEntry, []string, error) {
 	var collected []mdblistEntry
 	offset := 0
 	pageSize := 1000
-	endpoint := resolveItemsEndpoint(listID, category)
+	endpoint := resolveListItemsEndpoint(meta)
+	scope := ""
+	if isOfficialMeta(meta) && meta.MediaType != nil {
+		scope = normalizeMediaScope(*meta.MediaType)
+	}
 
 	for {
 		q := url.Values{}
@@ -765,6 +870,9 @@ func (a *App) fetchMDBListItems(ctx context.Context, listID int, category string
 		q.Set("limit", strconv.Itoa(pageSize))
 		q.Set("append_to_response", "poster")
 		q.Set("custom_artwork", "true")
+		if scope != "" {
+			q.Set("mediatype", scope)
+		}
 
 		raw, err := a.mdblistGET(ctx, endpoint, q)
 		if err != nil {
@@ -776,13 +884,17 @@ func (a *App) fetchMDBListItems(ctx context.Context, listID int, category string
 			return nil, nil, err
 		}
 
-		for _, m := range page.Movies {
-			m.MediaType = "movie"
-			collected = append(collected, m)
+		if scope != "show" {
+			for _, m := range page.Movies {
+				m.MediaType = "movie"
+				collected = append(collected, m)
+			}
 		}
-		for _, s := range page.Shows {
-			s.MediaType = "series"
-			collected = append(collected, s)
+		if scope != "movie" {
+			for _, s := range page.Shows {
+				s.MediaType = "series"
+				collected = append(collected, s)
+			}
 		}
 
 		if (maxItems > 0 && len(collected) >= maxItems) || !page.Pagination.HasMore || (len(page.Movies)+len(page.Shows) == 0) {
@@ -804,13 +916,34 @@ func (a *App) fetchMDBListItems(ctx context.Context, listID int, category string
 	return collected, extractPreviewPosters(collected, 5), nil
 }
 
-func (a *App) getDiscoverPool(ctx context.Context) []MDBListMeta {
+func (a *App) fetchMDBListItems(ctx context.Context, listID int, category string, maxItems int) ([]mdblistEntry, []string, error) {
+	return a.fetchMDBListItemsForMeta(ctx, MDBListMeta{ID: listID, Category: category}, maxItems)
+}
+
+func filterNonEmptyDiscoverLists(items []MDBListMeta) []MDBListMeta {
+	out := make([]MDBListMeta, 0, len(items))
+	for _, item := range items {
+		if item.ID <= 0 || item.Category == "external" || item.Category == "watchlist" {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (a *App) getDiscoverPools(ctx context.Context) (topPool, curatedPool, mergedPool []MDBListMeta) {
 	a.discoverMu.RLock()
-	if len(a.discoverPool) > 0 && time.Since(a.discoverPoolAt) < 15*time.Minute {
-		cp := make([]MDBListMeta, len(a.discoverPool))
-		copy(cp, a.discoverPool)
+	if !a.discoverPoolAt.IsZero() &&
+		time.Since(a.discoverPoolAt) < 15*time.Minute &&
+		(len(a.discoverPool) > 0 || len(a.discoverTopPool) > 0 || len(a.discoverCuratedPool) > 0) {
+		topCp := make([]MDBListMeta, len(a.discoverTopPool))
+		copy(topCp, a.discoverTopPool)
+		curCp := make([]MDBListMeta, len(a.discoverCuratedPool))
+		copy(curCp, a.discoverCuratedPool)
+		poolCp := make([]MDBListMeta, len(a.discoverPool))
+		copy(poolCp, a.discoverPool)
 		a.discoverMu.RUnlock()
-		return cp
+		return topCp, curCp, poolCp
 	}
 	a.discoverMu.RUnlock()
 
@@ -825,16 +958,36 @@ func (a *App) getDiscoverPool(ctx context.Context) []MDBListMeta {
 	go func() {
 		defer wg.Done()
 		q := url.Values{}
-		q.Set("limit", "100")
+		q.Set("limit", "200")
 		topRaw, topErr = a.mdblistGET(ctx, "/lists/top", q)
 	}()
 	go func() {
 		defer wg.Done()
 		q := url.Values{}
-		q.Set("limit", "100")
+		q.Set("limit", "200")
 		curatedRaw, curatedErr = a.mdblistGET(ctx, "/lists/curated", q)
 	}()
 	wg.Wait()
+
+	var topLists []MDBListMeta
+	var topDecodeErr error
+	if topErr == nil {
+		if decoded, err := decodeListArrayOrWrapper(topRaw); err == nil {
+			topLists = filterNonEmptyDiscoverLists(decoded)
+		} else {
+			topDecodeErr = err
+		}
+	}
+
+	var curLists []MDBListMeta
+	var curDecodeErr error
+	if curatedErr == nil {
+		if decoded, err := decodeListArrayOrWrapper(curatedRaw); err == nil {
+			curLists = filterNonEmptyDiscoverLists(decoded)
+		} else {
+			curDecodeErr = err
+		}
+	}
 
 	byID := make(map[int]MDBListMeta)
 	mergeList := func(items []MDBListMeta) {
@@ -857,16 +1010,8 @@ func (a *App) getDiscoverPool(ctx context.Context) []MDBListMeta {
 		}
 	}
 
-	if topErr == nil {
-		if topLists, err := decodeListArrayOrWrapper(topRaw); err == nil {
-			mergeList(topLists)
-		}
-	}
-	if curatedErr == nil {
-		if curLists, err := decodeListArrayOrWrapper(curatedRaw); err == nil {
-			mergeList(curLists)
-		}
-	}
+	mergeList(topLists)
+	mergeList(curLists)
 
 	a.mu.RLock()
 	var cachedPublic []MDBListMeta
@@ -884,51 +1029,258 @@ func (a *App) getDiscoverPool(ctx context.Context) []MDBListMeta {
 	}
 
 	a.discoverMu.Lock()
+	a.discoverTopPool = topLists
+	a.discoverCuratedPool = curLists
 	a.discoverPool = pool
-	a.discoverPoolAt = time.Now()
+	if (topErr == nil && topDecodeErr == nil) || (curatedErr == nil && curDecodeErr == nil) || len(pool) > 0 {
+		a.discoverPoolAt = time.Now()
+	}
 	a.discoverMu.Unlock()
 
-	cp := make([]MDBListMeta, len(pool))
-	copy(cp, pool)
+	topCp := make([]MDBListMeta, len(topLists))
+	copy(topCp, topLists)
+	curCp := make([]MDBListMeta, len(curLists))
+	copy(curCp, curLists)
+	poolCp := make([]MDBListMeta, len(pool))
+	copy(poolCp, pool)
+	return topCp, curCp, poolCp
+}
+
+func (a *App) getDiscoverPool(ctx context.Context) []MDBListMeta {
+	_, _, merged := a.getDiscoverPools(ctx)
+	return merged
+}
+
+func discoverResultPosterKey(r DiscoverListResult) int {
+	if isOfficialMeta(r.MDBListMeta) {
+		scope := ""
+		if r.MediaType != nil {
+			scope = normalizeMediaScope(*r.MediaType)
+		}
+		return officialSyntheticListID(r.ID, r.Slug, scope)
+	}
+	return r.ID
+}
+
+func (a *App) getOfficialDiscoverPool(ctx context.Context) ([]MDBListMeta, error) {
+	a.discoverMu.RLock()
+	if !a.discoverOfficialAt.IsZero() && time.Since(a.discoverOfficialAt) < 15*time.Minute && len(a.discoverOfficialPool) > 0 {
+		cp := make([]MDBListMeta, len(a.discoverOfficialPool))
+		copy(cp, a.discoverOfficialPool)
+		a.discoverMu.RUnlock()
+		return cp, nil
+	}
+	a.discoverMu.RUnlock()
+
+	raw, err := a.mdblistGET(ctx, "/lists/official", nil)
+	if err != nil {
+		return nil, err
+	}
+	decoded, err := decodeListArrayOrWrapper(raw)
+	if err != nil {
+		return nil, err
+	}
+	officials := make([]MDBListMeta, 0, len(decoded))
+	for _, item := range decoded {
+		if strings.TrimSpace(item.Slug) == "" {
+			continue
+		}
+		item.Category = "official"
+		item.Type = "official"
+		item.Source = "official"
+		if item.UserName == "" {
+			item.UserName = "official"
+		}
+		officials = append(officials, item)
+	}
+
+	a.discoverMu.Lock()
+	a.discoverOfficialPool = officials
+	if len(officials) > 0 {
+		a.discoverOfficialAt = time.Now()
+	}
+	a.discoverMu.Unlock()
+
+	cp := make([]MDBListMeta, len(officials))
+	copy(cp, officials)
+	return cp, nil
+}
+
+var franchiseKeywords = []string{
+	"universe", "collection", "trilogy", "saga", "star wars", "marvel", "mcu",
+	"james bond", "007", "harry potter", "lord of the rings", "batman", "alien",
+	"john wick", "jurassic", "fast & furious", "fast and furious", "mission impossible",
+}
+
+func matchesFranchiseKeyword(item MDBListMeta) bool {
+	hay := strings.ToLower(item.Name + " " + item.Slug)
+	if item.Description != nil && *item.Description != "" {
+		hay += " " + strings.ToLower(*item.Description)
+	}
+	for _, kw := range franchiseKeywords {
+		if strings.Contains(hay, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) getFranchiseDiscoverPool(ctx context.Context) []MDBListMeta {
+	a.discoverMu.RLock()
+	if !a.discoverFranchiseAt.IsZero() && time.Since(a.discoverFranchiseAt) < 15*time.Minute && len(a.discoverFranchisePool) > 0 {
+		cp := make([]MDBListMeta, len(a.discoverFranchisePool))
+		copy(cp, a.discoverFranchisePool)
+		a.discoverMu.RUnlock()
+		return cp
+	}
+	a.discoverMu.RUnlock()
+
+	queries := []string{"universe", "collection", "trilogy"}
+	var (
+		wg       sync.WaitGroup
+		pool     []MDBListMeta
+		queryRes = make([][]MDBListMeta, len(queries))
+		anyOK    bool
+		okMu     sync.Mutex
+	)
+	wg.Add(1 + len(queries))
+	go func() {
+		defer wg.Done()
+		pool = a.getDiscoverPool(ctx)
+	}()
+	for i, qStr := range queries {
+		go func(idx int, qTerm string) {
+			defer wg.Done()
+			qv := url.Values{}
+			qv.Set("query", qTerm)
+			qv.Set("limit", "30")
+			raw, err := a.mdblistGET(ctx, "/lists/search", qv)
+			if err != nil {
+				return
+			}
+			if decoded, decErr := decodeListArrayOrWrapper(raw); decErr == nil {
+				queryRes[idx] = decoded
+				okMu.Lock()
+				anyOK = true
+				okMu.Unlock()
+			}
+		}(i, qStr)
+	}
+	wg.Wait()
+
+	byID := make(map[int]MDBListMeta)
+	consider := func(items []MDBListMeta, requireKeyword bool) {
+		for _, item := range items {
+			if item.ID <= 0 || item.Category == "external" || item.Category == "watchlist" {
+				continue
+			}
+			if requireKeyword && !matchesFranchiseKeyword(item) {
+				continue
+			}
+			if prev, exists := byID[item.ID]; exists {
+				if item.Likes == 0 && prev.Likes > 0 {
+					item.Likes = prev.Likes
+				}
+				if len(item.PreviewPosters) == 0 && len(prev.PreviewPosters) > 0 {
+					item.PreviewPosters = prev.PreviewPosters
+				}
+				if item.Description == nil && prev.Description != nil {
+					item.Description = prev.Description
+				}
+			}
+			byID[item.ID] = item
+		}
+	}
+
+	consider(pool, true)
+	for _, res := range queryRes {
+		consider(res, true)
+	}
+	// If keyword filtering left fewer than expected from targeted search results, also retain direct hits.
+	if len(byID) < 20 {
+		for _, res := range queryRes {
+			consider(res, false)
+		}
+	}
+
+	franchises := make([]MDBListMeta, 0, len(byID))
+	for _, m := range byID {
+		franchises = append(franchises, m)
+	}
+	sort.SliceStable(franchises, func(i, j int) bool {
+		if franchises[i].Likes != franchises[j].Likes {
+			return franchises[i].Likes > franchises[j].Likes
+		}
+		return franchises[i].Items > franchises[j].Items
+	})
+
+	a.discoverMu.Lock()
+	a.discoverFranchisePool = franchises
+	if anyOK || len(franchises) > 0 {
+		a.discoverFranchiseAt = time.Now()
+	}
+	a.discoverMu.Unlock()
+
+	cp := make([]MDBListMeta, len(franchises))
+	copy(cp, franchises)
 	return cp
 }
 
 func (a *App) enrichDiscoverPosters(results []DiscoverListResult, maxFetch int) {
-	if maxFetch <= 0 {
-		maxFetch = 5
-	}
+	const emptyNegativeTTL = 30 * time.Minute
+
 	a.mu.RLock()
+	isSupporter := a.isSupporterTierLocked()
 	cachedPosters := make(map[int][]string)
 	for _, cl := range a.state.CachedLists {
-		if cl.Category != "external" && cl.ID > 0 && len(cl.PreviewPosters) > 0 {
+		if cl.Category != "external" && cl.ID != 0 && len(cl.PreviewPosters) > 0 {
 			cachedPosters[cl.ID] = cl.PreviewPosters
 		}
 	}
 	a.mu.RUnlock()
 
+	if maxFetch <= 0 {
+		if isSupporter {
+			maxFetch = 30
+		} else {
+			maxFetch = 6
+		}
+	}
+
 	a.discoverPosterMu.RLock()
 	for i := range results {
-		id := results[i].ID
 		if len(results[i].PreviewPosters) > 0 {
 			continue
 		}
-		if posters, ok := cachedPosters[id]; ok {
+		key := discoverResultPosterKey(results[i])
+		if posters, ok := cachedPosters[key]; ok {
 			results[i].PreviewPosters = posters
-		} else if posters, ok := a.discoverPosterCache[id]; ok {
+		} else if posters, ok := a.discoverPosterCache[key]; ok {
 			results[i].PreviewPosters = posters
 		}
 	}
 	a.discoverPosterMu.RUnlock()
 
+	now := time.Now()
 	var missingIdx []int
+	a.discoverMu.RLock()
 	for i := range results {
-		if len(results[i].PreviewPosters) == 0 && results[i].ID > 0 {
-			missingIdx = append(missingIdx, i)
-			if len(missingIdx) >= maxFetch {
-				break
+		key := discoverResultPosterKey(results[i])
+		if len(results[i].PreviewPosters) > 0 || key == 0 {
+			continue
+		}
+		if a.discoverPosterEmptyAt != nil {
+			if ts, empty := a.discoverPosterEmptyAt[key]; empty && now.Sub(ts) < emptyNegativeTTL {
+				continue
 			}
 		}
+		missingIdx = append(missingIdx, i)
+		if len(missingIdx) >= maxFetch {
+			break
+		}
 	}
+	a.discoverMu.RUnlock()
+
 	if len(missingIdx) == 0 {
 		return
 	}
@@ -940,11 +1292,15 @@ func (a *App) enrichDiscoverPosters(results []DiscoverListResult, maxFetch int) 
 	close(jobs)
 
 	var (
-		wg     sync.WaitGroup
-		resMu  sync.Mutex
-		newMap = make(map[int][]string, len(missingIdx))
+		wg       sync.WaitGroup
+		resMu    sync.Mutex
+		newMap   = make(map[int][]string, len(missingIdx))
+		emptyIDs = make([]int, 0)
 	)
 	workers := 4
+	if isSupporter {
+		workers = 8
+	}
 	if len(missingIdx) < workers {
 		workers = len(missingIdx)
 	}
@@ -953,15 +1309,21 @@ func (a *App) enrichDiscoverPosters(results []DiscoverListResult, maxFetch int) 
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
-				reqCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-				posters, _, err := a.fetchListPreviewPosters(reqCtx, results[idx].ID, "list", 5)
+				key := discoverResultPosterKey(results[idx])
+				reqCtx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+				posters, _, err := a.fetchListPreviewPostersForMeta(reqCtx, results[idx].MDBListMeta, 5, "")
 				cancel()
-				if err == nil && len(posters) > 0 {
-					resMu.Lock()
-					results[idx].PreviewPosters = posters
-					newMap[results[idx].ID] = posters
-					resMu.Unlock()
+				resMu.Lock()
+				if err == nil {
+					if len(posters) > 0 {
+						results[idx].PreviewPosters = posters
+						newMap[key] = posters
+					} else {
+						// Only negative-cache verified empty responses; leave errors/timeouts eligible to retry.
+						emptyIDs = append(emptyIDs, key)
+					}
 				}
+				resMu.Unlock()
 			}
 		}()
 	}
@@ -969,44 +1331,182 @@ func (a *App) enrichDiscoverPosters(results []DiscoverListResult, maxFetch int) 
 
 	if len(newMap) > 0 {
 		a.discoverPosterMu.Lock()
+		if a.discoverPosterCache == nil {
+			a.discoverPosterCache = make(map[int][]string)
+		}
 		for id, posters := range newMap {
 			a.discoverPosterCache[id] = posters
 		}
 		a.discoverPosterMu.Unlock()
 	}
+
+	if len(emptyIDs) > 0 || len(newMap) > 0 {
+		cachedAt := time.Now()
+		a.discoverMu.Lock()
+		if a.discoverPosterEmptyAt == nil {
+			a.discoverPosterEmptyAt = make(map[int]time.Time)
+		}
+		for id := range newMap {
+			delete(a.discoverPosterEmptyAt, id)
+		}
+		for _, id := range emptyIDs {
+			a.discoverPosterEmptyAt[id] = cachedAt
+		}
+		for id, ts := range a.discoverPosterEmptyAt {
+			if cachedAt.Sub(ts) >= emptyNegativeTTL {
+				delete(a.discoverPosterEmptyAt, id)
+			}
+		}
+		a.discoverMu.Unlock()
+	}
 }
 
-// DiscoverMDBList queries MDBList search, creator (with phonetic/fuzzy matching), top, or curated lists,
-// annotates liked status, and enriches up to 8 uncached results with 5-poster coverflow thumbnails.
+func scoreDiscoverPoolItems(pool []MDBListMeta, qStr string) []MDBListMeta {
+	type scoredMeta struct {
+		meta  MDBListMeta
+		score int
+	}
+	qNorm := normalizeSearchText(qStr)
+	ranked := make([]scoredMeta, 0)
+	for _, item := range pool {
+		sc := scoreQueryMatch(qStr, item.Name)
+		if cu := scoreQueryMatch(qStr, item.UserName); cu > sc {
+			sc = cu
+		}
+		if item.Description != nil && *item.Description != "" {
+			cd := scoreQueryMatch(qStr, *item.Description)
+			if cd == 0 && qNorm != "" {
+				if descNorm := normalizeSearchText(*item.Description); descNorm != "" && strings.Contains(descNorm, qNorm) {
+					cd = 60
+				}
+			}
+			// Keep name/creator exact/prefix hits ahead of incidental description hits.
+			if cd > 75 {
+				cd = 75
+			}
+			if cd > sc {
+				sc = cd
+			}
+		}
+		if sc <= 0 {
+			continue
+		}
+		ranked = append(ranked, scoredMeta{meta: item, score: sc})
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].score != ranked[j].score {
+			return ranked[i].score > ranked[j].score
+		}
+		if ranked[i].meta.Likes != ranked[j].meta.Likes {
+			return ranked[i].meta.Likes > ranked[j].meta.Likes
+		}
+		return ranked[i].meta.Items > ranked[j].meta.Items
+	})
+	out := make([]MDBListMeta, 0, len(ranked))
+	for _, sm := range ranked {
+		out = append(out, sm.meta)
+	}
+	return out
+}
+
+func parsePosterIDList(raw string, maxIDs int) []int {
+	if maxIDs <= 0 {
+		return nil
+	}
+	seen := make(map[int]bool)
+	ids := make([]int, 0)
+	for _, part := range strings.Split(raw, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		id, err := strconv.Atoi(p)
+		if err != nil || id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+		if len(ids) >= maxIDs {
+			break
+		}
+	}
+	return ids
+}
+
+// DiscoverMDBList queries MDBList search, creator (with phonetic/fuzzy matching), top, curated,
+// official, franchises, or lazy poster-enrichment lists, annotates liked/added status, and enriches posters.
 func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]DiscoverListResult, error) {
+	return a.DiscoverMDBListWithMedia(ctx, mode, query, "")
+}
+
+// DiscoverMDBListWithMedia extends DiscoverMDBList with an optional media scope ("", "all", "movie", "show").
+func (a *App) DiscoverMDBListWithMedia(ctx context.Context, mode, query, media string) ([]DiscoverListResult, error) {
 	m := strings.ToLower(strings.TrimSpace(mode))
 	qStr := strings.TrimSpace(query)
+	mediaScope := normalizeMediaScope(media)
+
+	a.mu.RLock()
+	isSupporter := a.isSupporterTierLocked()
+	likedIDs := make(map[int]bool)
+	addedOfficialKeys := make(map[string]bool)
+	for _, cl := range a.state.CachedLists {
+		if cl.Category == "liked" {
+			likedIDs[cl.ID] = true
+		} else if cl.Category == "official" && strings.TrimSpace(cl.Slug) != "" {
+			mt := ""
+			if cl.MediaType != nil {
+				mt = normalizeMediaScope(*cl.MediaType)
+			}
+			addedOfficialKeys[strings.ToLower(strings.TrimSpace(cl.Slug))+":"+mt] = true
+		}
+	}
+	a.mu.RUnlock()
+
+	if m == "posters" {
+		maxIDs := 6
+		if isSupporter {
+			maxIDs = 25
+		}
+		ids := parsePosterIDList(qStr, maxIDs)
+		results := make([]DiscoverListResult, 0, len(ids))
+		for _, id := range ids {
+			results = append(results, DiscoverListResult{
+				MDBListMeta:  MDBListMeta{ID: id},
+				AlreadyLiked: likedIDs[id],
+			})
+		}
+		if len(results) > 0 {
+			a.enrichDiscoverPosters(results, maxIDs)
+		}
+		return results, nil
+	}
 
 	var candidateLists []MDBListMeta
 
 	switch m {
 	case "", "search":
 		if qStr == "" {
-			qv := url.Values{}
-			qv.Set("limit", "30")
-			raw, err := a.mdblistGET(ctx, "/lists/top", qv)
-			if err != nil {
-				return nil, err
+			topPool, _, mergedPool := a.getDiscoverPools(ctx)
+			src := topPool
+			if len(src) == 0 {
+				src = mergedPool
 			}
-			topLists, err := decodeListArrayOrWrapper(raw)
-			if err != nil {
-				return nil, err
-			}
-			sort.SliceStable(topLists, func(i, j int) bool {
-				if topLists[i].Likes != topLists[j].Likes {
-					return topLists[i].Likes > topLists[j].Likes
+			lists := make([]MDBListMeta, len(src))
+			copy(lists, src)
+			sort.SliceStable(lists, func(i, j int) bool {
+				if lists[i].Likes != lists[j].Likes {
+					return lists[i].Likes > lists[j].Likes
 				}
-				return topLists[i].Items > topLists[j].Items
+				return lists[i].Items > lists[j].Items
 			})
-			if len(topLists) > 30 {
-				topLists = topLists[:30]
+			maxSearchZero := 25
+			if isSupporter {
+				maxSearchZero = 50
 			}
-			candidateLists = topLists
+			if len(lists) > maxSearchZero {
+				lists = lists[:maxSearchZero]
+			}
+			candidateLists = lists
 			break
 		}
 		var (
@@ -1104,6 +1604,10 @@ func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]Discov
 				}
 				return pool[i].Items > pool[j].Items
 			})
+			maxCreators := 20
+			if isSupporter {
+				maxCreators = 40
+			}
 			creatorCount := make(map[string]int)
 			for _, item := range pool {
 				uname := strings.ToLower(strings.TrimSpace(item.UserName))
@@ -1115,7 +1619,7 @@ func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]Discov
 				}
 				creatorCount[uname]++
 				candidateLists = append(candidateLists, item)
-				if len(candidateLists) >= 30 {
+				if len(candidateLists) >= maxCreators {
 					break
 				}
 			}
@@ -1217,55 +1721,306 @@ func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]Discov
 		}
 
 	case "top":
-		qv := url.Values{}
-		qv.Set("limit", "40")
-		raw, err := a.mdblistGET(ctx, "/lists/top", qv)
-		if err != nil {
-			return nil, err
-		}
-		candidateLists, err = decodeListArrayOrWrapper(raw)
-		if err != nil {
-			return nil, err
+		topPool, _, _ := a.getDiscoverPools(ctx)
+		if len([]rune(qStr)) >= 2 {
+			candidateLists = scoreDiscoverPoolItems(topPool, qStr)
+		} else {
+			candidateLists = topPool
 		}
 
 	case "curated":
-		qv := url.Values{}
-		qv.Set("limit", "40")
-		raw, err := a.mdblistGET(ctx, "/lists/curated", qv)
+		_, curatedPool, _ := a.getDiscoverPools(ctx)
+		if len([]rune(qStr)) >= 2 {
+			candidateLists = scoreDiscoverPoolItems(curatedPool, qStr)
+		} else {
+			candidateLists = curatedPool
+		}
+
+	case "official":
+		officialPool, err := a.getOfficialDiscoverPool(ctx)
 		if err != nil {
 			return nil, err
 		}
-		candidateLists, err = decodeListArrayOrWrapper(raw)
-		if err != nil {
-			return nil, err
+		scoped := make([]MDBListMeta, 0, len(officialPool))
+		for _, item := range officialPool {
+			mtVal := "mixed"
+			if mediaScope == "movie" {
+				mtVal = "movie"
+				if item.Movies > 0 {
+					item.Items = item.Movies
+				}
+			} else if mediaScope == "show" {
+				mtVal = "show"
+				if item.Shows > 0 {
+					item.Items = item.Shows
+				}
+			}
+			item.MediaType = &mtVal
+			scoped = append(scoped, item)
+		}
+		if len([]rune(qStr)) >= 2 {
+			candidateLists = scoreDiscoverPoolItems(scoped, qStr)
+		} else {
+			candidateLists = scoped
+		}
+
+	case "franchises":
+		if qStr == "" {
+			fPool := a.getFranchiseDiscoverPool(ctx)
+			maxFranchises := 20
+			if isSupporter {
+				maxFranchises = 40
+			}
+			if len(fPool) > maxFranchises {
+				fPool = fPool[:maxFranchises]
+			}
+			candidateLists = fPool
+			break
+		}
+		var (
+			wg        sync.WaitGroup
+			searchRes []MDBListMeta
+			searchErr error
+			pool      []MDBListMeta
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			qv := url.Values{}
+			qv.Set("query", qStr)
+			qv.Set("limit", "40")
+			raw, err := a.mdblistGET(ctx, "/lists/search", qv)
+			if err != nil {
+				searchErr = err
+				return
+			}
+			searchRes, searchErr = decodeListArrayOrWrapper(raw)
+		}()
+		go func() {
+			defer wg.Done()
+			pool = a.getDiscoverPool(ctx)
+		}()
+		wg.Wait()
+
+		type scoredMeta struct {
+			meta  MDBListMeta
+			score int
+		}
+		byID := make(map[int]scoredMeta)
+		for _, item := range searchRes {
+			sc := scoreQueryMatch(qStr, item.Name)
+			if cu := scoreQueryMatch(qStr, item.UserName); cu > sc {
+				sc = cu
+			}
+			if sc < 70 {
+				sc = 70
+			}
+			byID[item.ID] = scoredMeta{meta: item, score: sc}
+		}
+		for _, item := range pool {
+			sc := scoreQueryMatch(qStr, item.Name)
+			if cu := scoreQueryMatch(qStr, item.UserName); cu > sc {
+				sc = cu
+			}
+			if item.Description != nil && *item.Description != "" {
+				if descNorm := normalizeSearchText(*item.Description); descNorm != "" && strings.Contains(descNorm, normalizeSearchText(qStr)) && sc < 60 {
+					sc = 60
+				}
+			}
+			if sc == 0 {
+				continue
+			}
+			if prev, exists := byID[item.ID]; exists {
+				if sc > prev.score {
+					prev.score = sc
+					byID[item.ID] = prev
+				}
+			} else {
+				byID[item.ID] = scoredMeta{meta: item, score: sc}
+			}
+		}
+		if searchErr != nil && len(byID) == 0 {
+			return nil, searchErr
+		}
+
+		ranked := make([]scoredMeta, 0, len(byID))
+		for _, sm := range byID {
+			ranked = append(ranked, sm)
+		}
+		sort.SliceStable(ranked, func(i, j int) bool {
+			if ranked[i].score != ranked[j].score {
+				return ranked[i].score > ranked[j].score
+			}
+			if ranked[i].meta.Likes != ranked[j].meta.Likes {
+				return ranked[i].meta.Likes > ranked[j].meta.Likes
+			}
+			return ranked[i].meta.Items > ranked[j].meta.Items
+		})
+		if len(ranked) > 40 {
+			ranked = ranked[:40]
+		}
+		for _, sm := range ranked {
+			candidateLists = append(candidateLists, sm.meta)
 		}
 
 	default:
 		return nil, fmt.Errorf("unsupported discover mode: %s", mode)
 	}
 
-	a.mu.RLock()
-	likedIDs := make(map[int]bool)
-	for _, cl := range a.state.CachedLists {
-		if cl.Category == "liked" {
-			likedIDs[cl.ID] = true
-		}
+	maxPosterFetch := 6
+	if isSupporter {
+		maxPosterFetch = 30
 	}
-	maxPosterFetch := 5
-	if a.isSupporterTierLocked() {
-		maxPosterFetch = 20
+	if m == "official" && maxPosterFetch < len(candidateLists) {
+		maxPosterFetch = len(candidateLists)
 	}
-	a.mu.RUnlock()
 
 	results := make([]DiscoverListResult, 0, len(candidateLists))
 	for _, l := range candidateLists {
+		isAdded := likedIDs[l.ID]
+		if m == "official" || isOfficialMeta(l) {
+			isAdded = addedOfficialKeys[strings.ToLower(strings.TrimSpace(l.Slug))+":"+mediaScope]
+		}
 		results = append(results, DiscoverListResult{
 			MDBListMeta:  l,
-			AlreadyLiked: likedIDs[l.ID],
+			AlreadyLiked: isAdded,
 		})
 	}
 	a.enrichDiscoverPosters(results, maxPosterFetch)
 	return results, nil
+}
+
+// AddOfficialList adds an official MDBList playlist (All, Movies, or Shows scoped) directly
+// into CachedLists and Rules with a deterministic non-colliding ID for direct Silo syncing.
+func (a *App) AddOfficialList(ctx context.Context, reqMeta MDBListMeta, mediaScope string) (int, error) {
+	scope := normalizeMediaScope(mediaScope)
+	slug := strings.TrimSpace(reqMeta.Slug)
+	if slug == "" {
+		return 0, fmt.Errorf("official list slug is required")
+	}
+
+	canonical := reqMeta
+	if officialPool, err := a.getOfficialDiscoverPool(ctx); err == nil {
+		for _, o := range officialPool {
+			if strings.EqualFold(strings.TrimSpace(o.Slug), slug) {
+				canonical = o
+				break
+			}
+		}
+	}
+
+	synthID := officialSyntheticListID(canonical.ID, slug, scope)
+	title := strings.TrimSpace(canonical.Name)
+	if title == "" {
+		title = slug
+	}
+	mtVal := "mixed"
+	itemCount := canonical.Items
+	switch scope {
+	case "movie":
+		mtVal = "movie"
+		title += " (Movies)"
+		if canonical.Movies > 0 {
+			itemCount = canonical.Movies
+		}
+	case "show":
+		mtVal = "show"
+		title += " (TV Shows)"
+		if canonical.Shows > 0 {
+			itemCount = canonical.Shows
+		}
+	}
+
+	entry := MDBListMeta{
+		ID:          synthID,
+		Name:        title,
+		Slug:        slug,
+		UserName:    "official",
+		Description: canonical.Description,
+		MediaType:   &mtVal,
+		Items:       itemCount,
+		Movies:      canonical.Movies,
+		Shows:       canonical.Shows,
+		Source:      "official",
+		Type:        "official",
+		Category:    "official",
+		Private:     false,
+	}
+
+	a.discoverPosterMu.RLock()
+	if cached, ok := a.discoverPosterCache[synthID]; ok && len(cached) > 0 {
+		entry.PreviewPosters = cached
+	}
+	a.discoverPosterMu.RUnlock()
+
+	if len(entry.PreviewPosters) == 0 {
+		if fetched, total, fErr := a.fetchListPreviewPostersForMeta(ctx, entry, 5, scope); fErr == nil {
+			if len(fetched) > 0 {
+				entry.PreviewPosters = fetched
+				a.discoverPosterMu.Lock()
+				if a.discoverPosterCache == nil {
+					a.discoverPosterCache = make(map[int][]string)
+				}
+				a.discoverPosterCache[synthID] = fetched
+				a.discoverPosterMu.Unlock()
+			}
+			if entry.Items == 0 && total > 0 {
+				entry.Items = total
+			}
+		}
+	}
+
+	libs, _ := a.FetchSiloLibraries(ctx)
+	var defaultLibIDs []string
+	var matchingLibIDs []string
+	for _, lib := range libs {
+		if !lib.Enabled {
+			continue
+		}
+		defaultLibIDs = append(defaultLibIDs, lib.ID)
+		if (scope == "movie" && lib.Type == "movies") || (scope == "show" && lib.Type == "series") {
+			matchingLibIDs = append(matchingLibIDs, lib.ID)
+		}
+	}
+	if len(matchingLibIDs) > 0 {
+		defaultLibIDs = matchingLibIDs
+	}
+
+	a.mu.Lock()
+	replaced := false
+	for i := range a.state.CachedLists {
+		if a.state.CachedLists[i].ID == synthID && a.state.CachedLists[i].Category == "official" {
+			if len(entry.PreviewPosters) == 0 {
+				entry.PreviewPosters = a.state.CachedLists[i].PreviewPosters
+			}
+			a.state.CachedLists[i] = entry
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		a.state.CachedLists = append(a.state.CachedLists, entry)
+	}
+	if _, exists := a.state.Rules[synthID]; !exists {
+		a.state.Rules[synthID] = &ListSyncRule{
+			ListID:         synthID,
+			Enabled:        false,
+			LibraryIDs:     defaultLibIDs,
+			PreserveOrder:  true,
+			HideWhenEmpty:  false,
+			MaxItems:       0,
+			LastTotalCount: entry.Items,
+		}
+	} else {
+		a.state.Rules[synthID].LastTotalCount = entry.Items
+	}
+	saveErr := a.saveStateLocked()
+	a.mu.Unlock()
+
+	if saveErr == nil {
+		a.writeLog("INFO", "REFRESH", fmt.Sprintf("Added Official MDBList '%s' (%s) as #%d", title, slug, synthID), "")
+	}
+	return synthID, saveErr
 }
 
 // LikeMDBList likes a list on MDBList and immediately refreshes the cached liked lists.
@@ -1351,26 +2106,43 @@ func (a *App) LikeMDBList(ctx context.Context, listID int) error {
 	return saveErr
 }
 
-// UnlikeMDBList unlikes a list on MDBList, removes it from cached liked lists, and disables its rule if unused elsewhere.
+// UnlikeMDBList unlikes a list on MDBList (or removes a local Official list), clears cached entries, and disables its rule if unused elsewhere.
 func (a *App) UnlikeMDBList(ctx context.Context, listID int) error {
-	if _, err := a.mdblistRequest(ctx, http.MethodDelete, fmt.Sprintf("/lists/%d/like", listID), nil); err != nil {
-		return err
+	a.mu.RLock()
+	isOfficial := false
+	for _, cl := range a.state.CachedLists {
+		if cl.ID == listID && cl.Category == "official" {
+			isOfficial = true
+			break
+		}
+	}
+	a.mu.RUnlock()
+
+	if !isOfficial {
+		if _, err := a.mdblistRequest(ctx, http.MethodDelete, fmt.Sprintf("/lists/%d/like", listID), nil); err != nil {
+			return err
+		}
+	}
+
+	removeCategory := "liked"
+	if isOfficial {
+		removeCategory = "official"
 	}
 
 	a.mu.Lock()
 	filtered := make([]MDBListMeta, 0, len(a.state.CachedLists))
-	hasNonLikedSameID := false
+	hasSameID := false
 	for _, cl := range a.state.CachedLists {
-		if cl.Category == "liked" && cl.ID == listID {
+		if cl.Category == removeCategory && cl.ID == listID {
 			continue
 		}
-		if cl.Category != "liked" && cl.ID == listID {
-			hasNonLikedSameID = true
+		if cl.ID == listID {
+			hasSameID = true
 		}
 		filtered = append(filtered, cl)
 	}
 	a.state.CachedLists = filtered
-	if !hasNonLikedSameID {
+	if !hasSameID {
 		if r, exists := a.state.Rules[listID]; exists && r != nil {
 			r.Enabled = false
 		}
@@ -1378,6 +2150,10 @@ func (a *App) UnlikeMDBList(ctx context.Context, listID int) error {
 	saveErr := a.saveStateLocked()
 	a.mu.Unlock()
 
-	a.writeLog("INFO", "REFRESH", fmt.Sprintf("Unliked MDBList #%d", listID), "")
+	if isOfficial {
+		a.writeLog("INFO", "REFRESH", fmt.Sprintf("Removed Official MDBList #%d", listID), "")
+	} else {
+		a.writeLog("INFO", "REFRESH", fmt.Sprintf("Unliked MDBList #%d", listID), "")
+	}
 	return saveErr
 }
