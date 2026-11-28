@@ -4,7 +4,7 @@
 
 A community plugin for [Silo Server](https://siloserver.org) that synchronizes your private, unlisted, and public [MDBList](https://mdblist.com) lists directly into dedicated Silo collections — automatically, accurately, and without ever touching unrelated collections.
 
-> **MDBList Patron Requirement:** **MDBList Nexus** is built exclusively for **MDBList Patrons / Supporters** (**Basic**, **Standard**, **Plus**, or **VIP** tiers on [MDBList.com](https://mdblist.com/supporter/)).  
+> **MDBList Patron Requirement:** **MDBList Nexus** is built exclusively for **MDBList Patrons / Supporters** (**Basic**, **Standard**, **Plus**, or **VIP** tiers on [MDBList.com](https://docs.mdblist.com/docs/supporter)).  
 > *Disclaimer: The developers of MDBList Nexus have no affiliation with MDBList.com.*
 
 ---

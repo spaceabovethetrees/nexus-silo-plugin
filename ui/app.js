@@ -672,7 +672,7 @@ function renderSupporterGate() {
 function renderFooter() {
   const footer = document.getElementById("pluginFooter");
   if (!footer) return;
-  const supporterUrl = "https://mdblist.com/supporter/";
+  const supporterUrl = "https://docs.mdblist.com/docs/supporter";
   footer.innerHTML = `
     <span>${escapeHtml(t("notAffiliatedNotice"))}</span>
     <span>·</span>
