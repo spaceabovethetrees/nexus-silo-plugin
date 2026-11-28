@@ -1433,6 +1433,141 @@ func parsePosterIDList(raw string, maxIDs int) []int {
 	return ids
 }
 
+func matchesMediaScope(item MDBListMeta, mediaScope string) bool {
+	scope := normalizeMediaScope(mediaScope)
+	if scope == "" {
+		return true
+	}
+	mt := ""
+	if item.MediaType != nil {
+		mt = normalizeMediaScope(*item.MediaType)
+	}
+	if mt != "" {
+		return mt == scope
+	}
+	tokens := tokenizeSearchText(item.Name)
+	hasMovie, hasShow := false, false
+	for _, tok := range tokens {
+		switch tok {
+		case "movie", "movies", "film", "films", "cinema":
+			hasMovie = true
+		case "show", "shows", "series", "tv", "television", "anime", "kdrama", "kdramas", "miniseries", "sitcom", "sitcoms":
+			hasShow = true
+		}
+	}
+	if scope == "movie" {
+		return hasMovie && !hasShow
+	}
+	return hasShow && !hasMovie
+}
+
+func filterListsByMediaScope(items []MDBListMeta, mediaScope string) []MDBListMeta {
+	scope := normalizeMediaScope(mediaScope)
+	if scope == "" {
+		return items
+	}
+	out := make([]MDBListMeta, 0, len(items))
+	for _, item := range items {
+		if matchesMediaScope(item, scope) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func (a *App) searchAndRankDiscoverLists(ctx context.Context, qStr, mediaScope string) ([]MDBListMeta, error) {
+	var (
+		wg        sync.WaitGroup
+		searchRes []MDBListMeta
+		searchErr error
+		pool      []MDBListMeta
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		qv := url.Values{}
+		qv.Set("query", qStr)
+		qv.Set("limit", "40")
+		raw, err := a.mdblistGET(ctx, "/lists/search", qv)
+		if err != nil {
+			searchErr = err
+			return
+		}
+		searchRes, searchErr = decodeListArrayOrWrapper(raw)
+	}()
+	go func() {
+		defer wg.Done()
+		pool = a.getDiscoverPool(ctx)
+	}()
+	wg.Wait()
+
+	type scoredMeta struct {
+		meta  MDBListMeta
+		score int
+	}
+	byID := make(map[int]scoredMeta)
+	for _, item := range searchRes {
+		sc := scoreQueryMatch(qStr, item.Name)
+		if cu := scoreQueryMatch(qStr, item.UserName); cu > sc {
+			sc = cu
+		}
+		if sc < 70 {
+			sc = 70
+		}
+		byID[item.ID] = scoredMeta{meta: item, score: sc}
+	}
+	for _, item := range pool {
+		sc := scoreQueryMatch(qStr, item.Name)
+		if cu := scoreQueryMatch(qStr, item.UserName); cu > sc {
+			sc = cu
+		}
+		if item.Description != nil && *item.Description != "" {
+			if descNorm := normalizeSearchText(*item.Description); descNorm != "" && strings.Contains(descNorm, normalizeSearchText(qStr)) && sc < 60 {
+				sc = 60
+			}
+		}
+		if sc == 0 {
+			continue
+		}
+		if prev, exists := byID[item.ID]; exists {
+			if sc > prev.score {
+				prev.score = sc
+				byID[item.ID] = prev
+			}
+		} else {
+			byID[item.ID] = scoredMeta{meta: item, score: sc}
+		}
+	}
+	if searchErr != nil && len(byID) == 0 {
+		return nil, searchErr
+	}
+
+	ranked := make([]scoredMeta, 0, len(byID))
+	for _, sm := range byID {
+		if !matchesMediaScope(sm.meta, mediaScope) {
+			continue
+		}
+		ranked = append(ranked, sm)
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].score != ranked[j].score {
+			return ranked[i].score > ranked[j].score
+		}
+		if ranked[i].meta.Likes != ranked[j].meta.Likes {
+			return ranked[i].meta.Likes > ranked[j].meta.Likes
+		}
+		return ranked[i].meta.Items > ranked[j].meta.Items
+	})
+	if len(ranked) > 40 {
+		ranked = ranked[:40]
+	}
+	out := make([]MDBListMeta, 0, len(ranked))
+	for _, sm := range ranked {
+		out = append(out, sm.meta)
+	}
+	return out, nil
+}
+
 // DiscoverMDBList queries MDBList search, creator (with phonetic/fuzzy matching), top, curated,
 // official, franchises, or lazy poster-enrichment lists, annotates liked/added status, and enriches posters.
 func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]DiscoverListResult, error) {
@@ -1491,8 +1626,12 @@ func (a *App) DiscoverMDBListWithMedia(ctx context.Context, mode, query, media s
 			if len(src) == 0 {
 				src = mergedPool
 			}
-			lists := make([]MDBListMeta, len(src))
-			copy(lists, src)
+			lists := make([]MDBListMeta, 0, len(src))
+			for _, item := range src {
+				if matchesMediaScope(item, mediaScope) {
+					lists = append(lists, item)
+				}
+			}
 			sort.SliceStable(lists, func(i, j int) bool {
 				if lists[i].Likes != lists[j].Likes {
 					return lists[i].Likes > lists[j].Likes
@@ -1509,90 +1648,10 @@ func (a *App) DiscoverMDBListWithMedia(ctx context.Context, mode, query, media s
 			candidateLists = lists
 			break
 		}
-		var (
-			wg        sync.WaitGroup
-			searchRes []MDBListMeta
-			searchErr error
-			pool      []MDBListMeta
-		)
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			qv := url.Values{}
-			qv.Set("query", qStr)
-			qv.Set("limit", "40")
-			raw, err := a.mdblistGET(ctx, "/lists/search", qv)
-			if err != nil {
-				searchErr = err
-				return
-			}
-			searchRes, searchErr = decodeListArrayOrWrapper(raw)
-		}()
-		go func() {
-			defer wg.Done()
-			pool = a.getDiscoverPool(ctx)
-		}()
-		wg.Wait()
-
-		type scoredMeta struct {
-			meta  MDBListMeta
-			score int
-		}
-		byID := make(map[int]scoredMeta)
-		for _, item := range searchRes {
-			sc := scoreQueryMatch(qStr, item.Name)
-			if cu := scoreQueryMatch(qStr, item.UserName); cu > sc {
-				sc = cu
-			}
-			if sc < 70 {
-				sc = 70
-			}
-			byID[item.ID] = scoredMeta{meta: item, score: sc}
-		}
-		for _, item := range pool {
-			sc := scoreQueryMatch(qStr, item.Name)
-			if cu := scoreQueryMatch(qStr, item.UserName); cu > sc {
-				sc = cu
-			}
-			if item.Description != nil && *item.Description != "" {
-				if descNorm := normalizeSearchText(*item.Description); descNorm != "" && strings.Contains(descNorm, normalizeSearchText(qStr)) && sc < 60 {
-					sc = 60
-				}
-			}
-			if sc == 0 {
-				continue
-			}
-			if prev, exists := byID[item.ID]; exists {
-				if sc > prev.score {
-					prev.score = sc
-					byID[item.ID] = prev
-				}
-			} else {
-				byID[item.ID] = scoredMeta{meta: item, score: sc}
-			}
-		}
-		if searchErr != nil && len(byID) == 0 {
-			return nil, searchErr
-		}
-
-		ranked := make([]scoredMeta, 0, len(byID))
-		for _, sm := range byID {
-			ranked = append(ranked, sm)
-		}
-		sort.SliceStable(ranked, func(i, j int) bool {
-			if ranked[i].score != ranked[j].score {
-				return ranked[i].score > ranked[j].score
-			}
-			if ranked[i].meta.Likes != ranked[j].meta.Likes {
-				return ranked[i].meta.Likes > ranked[j].meta.Likes
-			}
-			return ranked[i].meta.Items > ranked[j].meta.Items
-		})
-		if len(ranked) > 40 {
-			ranked = ranked[:40]
-		}
-		for _, sm := range ranked {
-			candidateLists = append(candidateLists, sm.meta)
+		var err error
+		candidateLists, err = a.searchAndRankDiscoverLists(ctx, qStr, mediaScope)
+		if err != nil {
+			return nil, err
 		}
 
 	case "user":
@@ -1610,6 +1669,9 @@ func (a *App) DiscoverMDBListWithMedia(ctx context.Context, mode, query, media s
 			}
 			creatorCount := make(map[string]int)
 			for _, item := range pool {
+				if !matchesMediaScope(item, mediaScope) {
+					continue
+				}
 				uname := strings.ToLower(strings.TrimSpace(item.UserName))
 				if uname == "" {
 					continue
@@ -1664,7 +1726,7 @@ func (a *App) DiscoverMDBListWithMedia(ctx context.Context, mode, query, media s
 		}
 		byID := make(map[int]scoredMeta)
 		consider := func(item MDBListMeta, minScore int) {
-			if item.ID <= 0 {
+			if item.ID <= 0 || !matchesMediaScope(item, mediaScope) {
 				return
 			}
 			sc := scoreQueryMatch(qStr, item.UserName)
@@ -1722,18 +1784,20 @@ func (a *App) DiscoverMDBListWithMedia(ctx context.Context, mode, query, media s
 
 	case "top":
 		topPool, _, _ := a.getDiscoverPools(ctx)
+		filteredTop := filterListsByMediaScope(topPool, mediaScope)
 		if len([]rune(qStr)) >= 2 {
-			candidateLists = scoreDiscoverPoolItems(topPool, qStr)
+			candidateLists = scoreDiscoverPoolItems(filteredTop, qStr)
 		} else {
-			candidateLists = topPool
+			candidateLists = filteredTop
 		}
 
 	case "curated":
 		_, curatedPool, _ := a.getDiscoverPools(ctx)
+		filteredCurated := filterListsByMediaScope(curatedPool, mediaScope)
 		if len([]rune(qStr)) >= 2 {
-			candidateLists = scoreDiscoverPoolItems(curatedPool, qStr)
+			candidateLists = scoreDiscoverPoolItems(filteredCurated, qStr)
 		} else {
-			candidateLists = curatedPool
+			candidateLists = filteredCurated
 		}
 
 	case "official":
@@ -1766,7 +1830,7 @@ func (a *App) DiscoverMDBListWithMedia(ctx context.Context, mode, query, media s
 
 	case "franchises":
 		if qStr == "" {
-			fPool := a.getFranchiseDiscoverPool(ctx)
+			fPool := filterListsByMediaScope(a.getFranchiseDiscoverPool(ctx), mediaScope)
 			maxFranchises := 20
 			if isSupporter {
 				maxFranchises = 40
@@ -1777,90 +1841,10 @@ func (a *App) DiscoverMDBListWithMedia(ctx context.Context, mode, query, media s
 			candidateLists = fPool
 			break
 		}
-		var (
-			wg        sync.WaitGroup
-			searchRes []MDBListMeta
-			searchErr error
-			pool      []MDBListMeta
-		)
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			qv := url.Values{}
-			qv.Set("query", qStr)
-			qv.Set("limit", "40")
-			raw, err := a.mdblistGET(ctx, "/lists/search", qv)
-			if err != nil {
-				searchErr = err
-				return
-			}
-			searchRes, searchErr = decodeListArrayOrWrapper(raw)
-		}()
-		go func() {
-			defer wg.Done()
-			pool = a.getDiscoverPool(ctx)
-		}()
-		wg.Wait()
-
-		type scoredMeta struct {
-			meta  MDBListMeta
-			score int
-		}
-		byID := make(map[int]scoredMeta)
-		for _, item := range searchRes {
-			sc := scoreQueryMatch(qStr, item.Name)
-			if cu := scoreQueryMatch(qStr, item.UserName); cu > sc {
-				sc = cu
-			}
-			if sc < 70 {
-				sc = 70
-			}
-			byID[item.ID] = scoredMeta{meta: item, score: sc}
-		}
-		for _, item := range pool {
-			sc := scoreQueryMatch(qStr, item.Name)
-			if cu := scoreQueryMatch(qStr, item.UserName); cu > sc {
-				sc = cu
-			}
-			if item.Description != nil && *item.Description != "" {
-				if descNorm := normalizeSearchText(*item.Description); descNorm != "" && strings.Contains(descNorm, normalizeSearchText(qStr)) && sc < 60 {
-					sc = 60
-				}
-			}
-			if sc == 0 {
-				continue
-			}
-			if prev, exists := byID[item.ID]; exists {
-				if sc > prev.score {
-					prev.score = sc
-					byID[item.ID] = prev
-				}
-			} else {
-				byID[item.ID] = scoredMeta{meta: item, score: sc}
-			}
-		}
-		if searchErr != nil && len(byID) == 0 {
-			return nil, searchErr
-		}
-
-		ranked := make([]scoredMeta, 0, len(byID))
-		for _, sm := range byID {
-			ranked = append(ranked, sm)
-		}
-		sort.SliceStable(ranked, func(i, j int) bool {
-			if ranked[i].score != ranked[j].score {
-				return ranked[i].score > ranked[j].score
-			}
-			if ranked[i].meta.Likes != ranked[j].meta.Likes {
-				return ranked[i].meta.Likes > ranked[j].meta.Likes
-			}
-			return ranked[i].meta.Items > ranked[j].meta.Items
-		})
-		if len(ranked) > 40 {
-			ranked = ranked[:40]
-		}
-		for _, sm := range ranked {
-			candidateLists = append(candidateLists, sm.meta)
+		var err error
+		candidateLists, err = a.searchAndRankDiscoverLists(ctx, qStr, mediaScope)
+		if err != nil {
+			return nil, err
 		}
 
 	default:

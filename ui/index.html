@@ -81,13 +81,13 @@
       </div>
     </div>
 
-    <!-- Search, Discover & Like Lists Section (with live popover) -->
-    <section id="discoverSection" class="discover-section" aria-labelledby="discoverTitle">
+    <!-- Search & Explore Section (with persistent fixed-height popover) -->
+    <section id="discoverSection" class="discover-section" aria-labelledby="discoverTitle" onclick="event.stopPropagation()">
       <div class="card discover-card">
         <div class="discover-head">
           <div>
-            <h2 id="discoverTitle" class="discover-title"></h2>
-            <p id="discoverSubtitle" class="discover-subtitle"></p>
+            <h2 id="discoverTitle" class="discover-title">Search &amp; Explore</h2>
+            <p id="discoverSubtitle" class="discover-subtitle">Search or browse by list title, creator, Top Lists, Curated, Official Lists, or Franchises across Movies and Shows to like or add to sync.</p>
           </div>
           <div class="discover-controls-bar">
             <div class="tabs" id="discoverModeTabs"></div>
@@ -96,11 +96,11 @@
         </div>
         <div class="discover-input-row">
           <span class="discover-search-icon" aria-hidden="true">⌕</span>
-          <input type="text" id="discoverQueryInput" class="discover-query-input" onfocus="onDiscoverFocus()" oninput="onDiscoverInput()" onkeydown="onDiscoverKeydown(event)" autocomplete="off" />
-          <button type="button" id="btnDiscoverClear" class="discover-clear-btn" aria-label="Clear" onclick="clearDiscoverInput()" style="display:none;">✕</button>
+          <input type="text" id="discoverQueryInput" class="discover-query-input" onfocus="onDiscoverFocus(event)" onclick="onDiscoverFocus(event)" oninput="onDiscoverInput()" onkeydown="onDiscoverKeydown(event)" autocomplete="off" />
+          <button type="button" id="btnDiscoverClear" class="discover-clear-btn" aria-label="Clear" onclick="clearDiscoverInput(event)" style="display:none;">✕</button>
         </div>
       </div>
-      <div id="discoverPopover" class="card discover-popover" style="display:none;">
+      <div id="discoverPopover" class="card discover-popover" style="display:none;" onclick="event.stopPropagation()">
         <div class="discover-pop-head">
           <span id="discoverCountLabel" class="discover-count-label"></span>
           <button type="button" id="btnDiscoverPopClose" class="sm" onclick="closeDiscoverPopover()">✕</button>

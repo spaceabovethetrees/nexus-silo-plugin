@@ -1133,11 +1133,12 @@ function render() {
 function closeAllDropdowns(event) {
   document.querySelectorAll(".lib-menu.open").forEach(el => el.classList.remove("open"));
   if (event && event.target) {
+    if (!event.target.isConnected) return;
     const pop = document.getElementById("orderInfoPopover");
     if (pop && !pop.contains(event.target) && !event.target.closest("[data-order-info]")) {
       closeOrderPopover();
     }
-    if (!event.target.closest("#discoverSection")) {
+    if (!event.target.closest("#discoverSection") && !event.target.closest("#discoverPopover")) {
       closeDiscoverPopover();
     }
   } else {
@@ -1671,10 +1672,7 @@ function getDiscoverQueryParam() {
 
 function getDiscoverLoadKey() {
   const qParam = getDiscoverQueryParam();
-  if (discoverMode === "official") {
-    return `official::${discoverMedia}`;
-  }
-  return `${discoverMode}:${qParam}`;
+  return `${discoverMode}:${discoverMedia}:${qParam}`;
 }
 
 function isOfficialAddedForMedia(item, mediaScope) {
@@ -1704,7 +1702,7 @@ function renderDiscoverControls() {
     ["franchises", t("discoverModeFranchises")]
   ];
   tabsEl.innerHTML = modes.map(([k, lbl]) =>
-    `<div class="tab ${discoverMode === k ? "active" : ""}" onclick="setDiscoverMode('${k}')">${escapeHtml(lbl)}</div>`
+    `<div class="tab ${discoverMode === k ? "active" : ""}" onclick="setDiscoverMode('${k}', event)">${escapeHtml(lbl)}</div>`
   ).join("");
 
   if (mediaEl) {
@@ -1714,7 +1712,7 @@ function renderDiscoverControls() {
       ["show", t("discoverMediaShows")]
     ];
     mediaEl.innerHTML = mediaOpts.map(([k, lbl]) =>
-      `<div class="tab ${discoverMedia === k ? "active" : ""}" onclick="setDiscoverMedia('${k}')">${escapeHtml(lbl)}</div>`
+      `<div class="tab ${discoverMedia === k ? "active" : ""}" onclick="setDiscoverMedia('${k}', event)">${escapeHtml(lbl)}</div>`
     ).join("");
   }
 
@@ -1738,7 +1736,8 @@ function closeDiscoverPopover() {
   hideDescTooltip();
 }
 
-function clearDiscoverInput() {
+function clearDiscoverInput(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
   const inputEl = document.getElementById("discoverQueryInput");
   if (!inputEl) return;
   inputEl.value = "";
@@ -1757,7 +1756,8 @@ function clearDiscoverInput() {
   inputEl.focus();
 }
 
-function onDiscoverFocus() {
+function onDiscoverFocus(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
   if (discoverPopoverOpen) return;
   openDiscoverPopover();
   const expectedKey = getDiscoverLoadKey();
@@ -1824,21 +1824,16 @@ function onDiscoverInput() {
   }, 320);
 }
 
-function setDiscoverMedia(media) {
-  if (discoverMedia === media && discoverPopoverOpen) return;
+function setDiscoverMedia(media, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
   discoverMedia = media;
   renderDiscoverControls();
   openDiscoverPopover();
-  if (discoverMode === "official") {
-    runDiscoverSearch();
-  } else if (discoverLoadedKey === getDiscoverLoadKey()) {
-    renderDiscoverResults();
-  } else {
-    runDiscoverSearch();
-  }
+  runDiscoverSearch();
 }
 
-function setDiscoverMode(mode) {
+function setDiscoverMode(mode, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
   const switched = discoverMode !== mode;
   discoverMode = mode;
   if (discoverDebounceTimer) {
@@ -1911,10 +1906,7 @@ async function runDiscoverSearch() {
   if (resEl) resEl.innerHTML = "";
 
   try {
-    let url = `api/mdblist/discover?mode=${encodeURIComponent(discoverMode)}&q=${encodeURIComponent(queryParam)}`;
-    if (discoverMode === "official" && discoverMedia !== "all") {
-      url += `&media=${encodeURIComponent(discoverMedia)}`;
-    }
+    const url = `api/mdblist/discover?mode=${encodeURIComponent(discoverMode)}&q=${encodeURIComponent(queryParam)}&media=${encodeURIComponent(discoverMedia)}`;
     const res = await apiFetch(url);
     if (reqSeq !== discoverReqSeq) return;
     if (!res.ok) {
@@ -1983,28 +1975,21 @@ function renderDiscoverResults() {
     ? (document.getElementById("discoverQueryInput")?.value || "").trim().toLowerCase()
     : "";
 
-  const visible = discoverResultsData.filter(item => {
-    if (filterQ) {
-      const matchesText = (item.name || "").toLowerCase().includes(filterQ) ||
+  const visible = filterQ
+    ? discoverResultsData.filter(item =>
+        (item.name || "").toLowerCase().includes(filterQ) ||
         (item.user_name || "").toLowerCase().includes(filterQ) ||
-        (item.description || "").toLowerCase().includes(filterQ);
-      if (!matchesText) return false;
-    }
-    if (discoverMedia !== "all" && discoverMode !== "official") {
-      if (normalizeDiscoverMediaScope(item.mediatype) !== discoverMedia) {
-        return false;
-      }
-    }
-    return true;
-  });
+        (item.description || "").toLowerCase().includes(filterQ)
+      )
+    : discoverResultsData;
 
   if (countEl) {
     countEl.textContent = t("discoverResultsCount", { count: visible.length.toLocaleString(currentLang) });
   }
 
   if (visible.length === 0) {
-    if (statusEl) statusEl.textContent = t("discoverEmpty");
-    resEl.innerHTML = "";
+    if (statusEl) statusEl.textContent = "";
+    resEl.innerHTML = `<div class="discover-empty-state">${escapeHtml(t("discoverEmpty"))}</div>`;
     resEl.scrollTop = 0;
     return;
   }

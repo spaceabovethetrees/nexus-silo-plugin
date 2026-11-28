@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -698,6 +699,98 @@ func TestOfficialListsAndFranchisesDiscoverAndSync(t *testing.T) {
 	}
 	if officialSlugItemCalls.Load() == 0 {
 		t.Fatal("expected official slug items endpoint to be called")
+	}
+}
+
+func TestMediaScopePreSliceFilteringAndCreatorPool(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/lists/top":
+			// 30 high-like shows first + 35 lower-like movies + empty-mediatype curated/movie titles.
+			var entries []map[string]any
+			for i := 1; i <= 30; i++ {
+				entries = append(entries, map[string]any{
+					"id":        1000 + i,
+					"name":      "Popular Show",
+					"user_name": "showcreator" + strconv.Itoa(i),
+					"mediatype": "show",
+					"likes":     1000 - i,
+					"items":     20,
+				})
+			}
+			for i := 1; i <= 35; i++ {
+				entries = append(entries, map[string]any{
+					"id":        2000 + i,
+					"name":      "Great Cinema",
+					"user_name": "moviecreator" + strconv.Itoa(i),
+					"mediatype": "movie",
+					"likes":     500 - i,
+					"items":     25,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(entries)
+		case "/lists/curated":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 3001, "name": "Best Thriller Films", "user_name": "cur1", "mediatype": "", "likes": 450, "items": 50},
+				{"id": 3002, "name": "Top TV Series", "user_name": "cur2", "mediatype": "", "likes": 440, "items": 30},
+				{"id": 3003, "name": "Best Movies & Shows Mix", "user_name": "cur3", "mediatype": "", "likes": 430, "items": 80},
+			})
+		default:
+			_, _ = w.Write([]byte(`{"movies":[{"id":1,"rank":1,"poster":"/p.jpg"}],"shows":[],"pagination":{"total":1,"has_more":false}}`))
+		}
+	})
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:             filepath.Join(tmpDir, "state.json"),
+		logPath:               filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:        "https://mock.mdblist.local",
+		httpCli:               cli,
+		siloCli:               cli,
+		logger:                hclog.NewNullLogger(),
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 4),
+		discoverPosterCache:   make(map[int][]string),
+		discoverPosterEmptyAt: make(map[int]time.Time),
+		state: PluginState{
+			MDBListAPIKey: "sup-key",
+			Profile:       &MDBListProfile{Username: "sup", Plan: "Supporter", IsSupporter: true},
+			RateLimit:     RateLimitInfo{Plan: "Supporter", Limit: 10000, Remaining: 9900},
+			Rules:         make(map[int]*ListSyncRule),
+		},
+	}
+
+	// Movie filter in By Creator must pre-filter before capping, yielding > 30 movie lists (up to 40)
+	// even though 30 high-like show lists sit above them in discoverPool.
+	userMovies, err := app.DiscoverMDBListWithMedia(context.Background(), "user", "", "movie")
+	if err != nil {
+		t.Fatalf("user movie discover failed: %v", err)
+	}
+	if len(userMovies) != 36 {
+		t.Fatalf("expected 36 movie-scoped creator lists (35 typed + 1 curated 'Films'), got %d", len(userMovies))
+	}
+	for _, r := range userMovies {
+		if r.ID == 3002 || r.ID == 3003 || (r.MediaType != nil && *r.MediaType == "show") {
+			t.Fatalf("unexpected non-movie entry in movie-scoped By Creator results: %+v", r)
+		}
+	}
+
+	// Curated with Show filter includes empty-mediatype "Top TV Series" and excludes "Best Thriller Films" & "Movies & Shows".
+	curShows, err := app.DiscoverMDBListWithMedia(context.Background(), "curated", "", "show")
+	if err != nil {
+		t.Fatalf("curated show discover failed: %v", err)
+	}
+	if len(curShows) != 1 || curShows[0].ID != 3002 {
+		t.Fatalf("expected only list 3002 ('Top TV Series') for curated+show, got %+v", curShows)
 	}
 }
 

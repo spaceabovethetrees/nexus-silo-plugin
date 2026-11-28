@@ -2011,8 +2011,14 @@ html.light .badge.likes {
   gap: 8px;
 }
 
+.discover-controls-bar #discoverMediaTabs {
+  border-left: 1px solid var(--border);
+  padding-left: 10px;
+  margin-left: 4px;
+}
+
 .discover-media-tabs {
-  background: color-mix(in srgb, var(--secondary) 72%, transparent);
+  background: transparent;
 }
 
 .discover-title {
@@ -2074,7 +2080,8 @@ html.light .badge.likes {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5);
-  max-height: min(78vh, 860px);
+  height: min(72vh, 760px);
+  max-height: min(72vh, 760px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2108,12 +2115,26 @@ html.light .badge.likes {
 
 .discover-results {
   flex: 1;
-  max-height: calc(min(78vh, 860px) - 52px);
+  height: calc(min(72vh, 760px) - 52px);
+  max-height: calc(min(72vh, 760px) - 52px);
   overflow-y: auto;
+  scroll-behavior: smooth;
   padding: 10px 14px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.discover-empty-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 100%;
+  padding: 24px 16px;
+  color: var(--muted-foreground);
+  font-size: 13px;
 }
 
 .discover-item {
