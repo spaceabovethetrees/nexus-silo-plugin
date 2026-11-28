@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Patīk",
   "discoverLikedBtn": "♥ Patīk ✓",
   "discoverErr": "Neizdevās iegūt sarakstus: {msg}",
-  "discoverResultsCount": "{count} saraksti"
+  "discoverResultsCount": "{count} saraksti",
+  "freeTierWarningTitle": "BRĪDINĀJUMS — Konstatēts bezmaksas MDBList API līmenis",
+  "freeTierWarningBody": "Jūs neesat MDBList Supporter un izmantojat bezmaksas, ierobežotu API atslēgu ({used} / {limit} pieprasījumi/dienā). Intensīvi lietojot spraudni, dienas limiti var beigties.",
+  "freeTierWarningLink": "Lasiet vairāk par MDBList Supporter un API ierobežojumiem ↗",
+  "notAffiliatedNotice": "Šī spraudņa izstrādātāji nekādā veidā nav saistīti ar MDBList.com."
 }

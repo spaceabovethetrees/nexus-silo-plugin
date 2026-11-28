@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Gilla",
   "discoverLikedBtn": "♥ Gillad ✓",
   "discoverErr": "Kunde inte hämta listor: {msg}",
-  "discoverResultsCount": "{count} listor"
+  "discoverResultsCount": "{count} listor",
+  "freeTierWarningTitle": "VARNING — Gratis MDBList API-nivå upptäckt",
+  "freeTierWarningBody": "Du är inte en MDBList Supporter och använder en gratis, begränsad API-nyckel ({used} / {limit} förfrågningar/dag). Dina krediter kan ta slut om du använder detta tillägg flitigt.",
+  "freeTierWarningLink": "Läs mer om MDBList Supporter & API-gränser ↗",
+  "notAffiliatedNotice": "Utvecklarna av detta tillägg är inte på något sätt knutna till MDBList.com."
 }

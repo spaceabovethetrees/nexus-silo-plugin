@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Líbí se",
   "discoverLikedBtn": "♥ Oblíbeno ✓",
   "discoverErr": "Nepodařilo se načíst seznamy: {msg}",
-  "discoverResultsCount": "{count} seznamů"
+  "discoverResultsCount": "{count} seznamů",
+  "freeTierWarningTitle": "VAROVÁNÍ — Zjištěn bezplatný tarif API MDBList",
+  "freeTierWarningBody": "Nejste MDBList Supporter a používáte bezplatný, omezený klíč API ({used} / {limit} požadavků/den). Při intenzivním používání tohoto pluginu můžete vyčerpat denní kredity.",
+  "freeTierWarningLink": "Více o MDBList Supporter a limitech API ↗",
+  "notAffiliatedNotice": "Vývojáři tohoto pluginu nejsou nijak spojeni s MDBList.com."
 }

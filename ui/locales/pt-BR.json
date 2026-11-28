@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Curtir",
   "discoverLikedBtn": "♥ Curtida ✓",
   "discoverErr": "Não foi possível carregar as listas: {msg}",
-  "discoverResultsCount": "{count} listas"
+  "discoverResultsCount": "{count} listas",
+  "freeTierWarningTitle": "AVISO — Plano gratuito da API MDBList detectado",
+  "freeTierWarningBody": "Você não é um MDBList Supporter e está usando uma chave API gratuita e limitada ({used} / {limit} solicitações/dia). Seus créditos podem acabar se você usar este plugin intensivamente.",
+  "freeTierWarningLink": "Saiba mais sobre MDBList Supporter e limites da API ↗",
+  "notAffiliatedNotice": "Os desenvolvedores deste plugin não têm nenhum vínculo com MDBList.com."
 }

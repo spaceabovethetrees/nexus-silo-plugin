@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Beğen",
   "discoverLikedBtn": "♥ Beğenildi ✓",
   "discoverErr": "Listeler alınamadı: {msg}",
-  "discoverResultsCount": "{count} liste"
+  "discoverResultsCount": "{count} liste",
+  "freeTierWarningTitle": "UYARI — Ücretsiz MDBList API Düzeyi Algılandı",
+  "freeTierWarningBody": "MDBList Supporter değilsiniz ve ücretsiz, sınırlı bir API anahtarı ({used} / {limit} istek/gün) kullanıyorsunuz. Bu eklentiyi yoğun kullanırsanız günlük krediniz tükenebilir.",
+  "freeTierWarningLink": "MDBList Supporter ve API sınırları hakkında daha fazla bilgi ↗",
+  "notAffiliatedNotice": "Bu eklentinin geliştiricileri hiçbir şekilde MDBList.com ile bağlantılı değildir."
 }

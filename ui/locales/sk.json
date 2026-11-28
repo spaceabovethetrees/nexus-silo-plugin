@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Páči sa",
   "discoverLikedBtn": "♥ Obľúbené ✓",
   "discoverErr": "Nepodarilo sa načítať zoznamy: {msg}",
-  "discoverResultsCount": "{count} zoznamov"
+  "discoverResultsCount": "{count} zoznamov",
+  "freeTierWarningTitle": "UPOZORNENIE — Zistená bezplatná úroveň API MDBList",
+  "freeTierWarningBody": "Nie ste MDBList Supporter a používate bezplatný, obmedzený kľúč API ({used} / {limit} požiadaviek/deň). Pri intenzívnom používaní tohto doplnku môžete vyčerpať denný limit.",
+  "freeTierWarningLink": "Viac o MDBList Supporter a limitoch API ↗",
+  "notAffiliatedNotice": "Vývojári tohto doplnku nie sú nijako spojení s MDBList.com."
 }

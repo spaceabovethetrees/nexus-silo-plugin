@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Лайк",
   "discoverLikedBtn": "♥ Нравится ✓",
   "discoverErr": "Не удалось загрузить списки: {msg}",
-  "discoverResultsCount": "{count} списков"
+  "discoverResultsCount": "{count} списков",
+  "freeTierWarningTitle": "ПРЕДУПРЕЖДЕНИЕ — Обнаружен бесплатный тариф MDBList API",
+  "freeTierWarningBody": "Вы не являетесь MDBList Supporter и используете бесплатный ограниченный API-ключ ({used} / {limit} запросов/день). При активном использовании плагина дневной лимит может быть исчерпан.",
+  "freeTierWarningLink": "Подробнее о MDBList Supporter и лимитах API ↗",
+  "notAffiliatedNotice": "Разработчики этого плагина никоим образом не связаны с MDBList.com."
 }

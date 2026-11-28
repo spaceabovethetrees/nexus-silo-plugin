@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ いいね",
   "discoverLikedBtn": "♥ いいね済み ✓",
   "discoverErr": "リストを取得できませんでした: {msg}",
-  "discoverResultsCount": "{count} 件のリスト"
+  "discoverResultsCount": "{count} 件のリスト",
+  "freeTierWarningTitle": "警告 — MDBList 無料 API プランを検出",
+  "freeTierWarningBody": "MDBList Supporter ではなく、制限付きの無料 API キー（{used} / {limit} リクエスト/日）を使用しています。プラグインを頻繁に利用するとクレジットを使い切る可能性があります。",
+  "freeTierWarningLink": "MDBList Supporter と API 上限の詳細を見る ↗",
+  "notAffiliatedNotice": "このプラグインの開発者は MDBList.com とは一切関係ありません。"
 }

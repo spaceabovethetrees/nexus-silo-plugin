@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ 按讚",
   "discoverLikedBtn": "♥ 已按讚 ✓",
   "discoverErr": "無法取得清單: {msg}",
-  "discoverResultsCount": "{count} 個清單"
+  "discoverResultsCount": "{count} 個清單",
+  "freeTierWarningTitle": "警告 — 偵測到免費 MDBList API 方案",
+  "freeTierWarningBody": "您目前並非 MDBList Supporter，正使用受限的免費 API 金鑰（{used} / {limit} 次請求/日）。若頻繁使用此外掛，可能會耗盡每日額度。",
+  "freeTierWarningLink": "深入了解 MDBList Supporter 與 API 上限 ↗",
+  "notAffiliatedNotice": "此外掛程式的開發人員與 MDBList.com 並無任何關聯。"
 }

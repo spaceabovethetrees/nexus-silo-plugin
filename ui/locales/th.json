@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ ถูกใจ",
   "discoverLikedBtn": "♥ ถูกใจแล้ว ✓",
   "discoverErr": "ไม่สามารถดึงรายการได้: {msg}",
-  "discoverResultsCount": "{count} รายการ"
+  "discoverResultsCount": "{count} รายการ",
+  "freeTierWarningTitle": "คำเตือน — ตรวจพบการใช้งาน MDBList API แบบฟรี",
+  "freeTierWarningBody": "คุณไม่ได้เป็น MDBList Supporter และกำลังใช้คีย์ API แบบฟรีที่มีข้อจำกัด ({used} / {limit} คำขอ/วัน) คุณอาจใช้โควต้าหมดได้หากใช้งานปลั๊กอินนี้อย่างหนัก",
+  "freeTierWarningLink": "อ่านเพิ่มเติมเกี่ยวกับ MDBList Supporter และขีดจำกัด API ↗",
+  "notAffiliatedNotice": "ผู้พัฒนาปลั๊กอินนี้ไม่มีส่วนเกี่ยวข้องใดๆ กับ MDBList.com"
 }

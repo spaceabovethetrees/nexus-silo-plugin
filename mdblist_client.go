@@ -319,6 +319,19 @@ func (a *App) fetchListPreviewPosters(ctx context.Context, listID int, category 
 	return extractPreviewPosters(entries, 5), total, nil
 }
 
+func (a *App) isSupporterTierLocked() bool {
+	if a.state.Profile != nil {
+		if a.state.Profile.IsSupporter {
+			return true
+		}
+		plan := strings.ToLower(strings.TrimSpace(a.state.Profile.Plan))
+		if plan != "" && plan != "free" {
+			return true
+		}
+	}
+	return a.state.RateLimit.Limit > 1000
+}
+
 func (a *App) hasMissingPostersLocked() bool {
 	for _, cl := range a.state.CachedLists {
 		if cl.Category == "watchlist" || cl.ID == WatchlistListID {
@@ -362,8 +375,12 @@ func (a *App) StartBackgroundPosterBackfill() {
 		for {
 			a.mu.RLock()
 			hasKey := a.state.MDBListAPIKey != ""
+			quotaLowForFree := !a.isSupporterTierLocked() &&
+				a.state.RateLimit.Limit <= 1000 &&
+				a.state.RateLimit.Remaining > 0 &&
+				a.state.RateLimit.Remaining < 350
 			var batch []MDBListMeta
-			if hasKey {
+			if hasKey && !quotaLowForFree {
 				for _, cl := range a.state.CachedLists {
 					if cl.Category == "watchlist" || cl.ID == WatchlistListID {
 						continue
@@ -382,6 +399,10 @@ func (a *App) StartBackgroundPosterBackfill() {
 			}
 			a.mu.RUnlock()
 
+			if quotaLowForFree {
+				a.writeLog("INFO", "REFRESH", "Paused background cover backfill to preserve remaining free-tier MDBList API quota", "")
+				break
+			}
 			if !hasKey || len(batch) == 0 {
 				break
 			}
@@ -872,7 +893,10 @@ func (a *App) getDiscoverPool(ctx context.Context) []MDBListMeta {
 	return cp
 }
 
-func (a *App) enrichDiscoverPosters(results []DiscoverListResult) {
+func (a *App) enrichDiscoverPosters(results []DiscoverListResult, maxFetch int) {
+	if maxFetch <= 0 {
+		maxFetch = 5
+	}
 	a.mu.RLock()
 	cachedPosters := make(map[int][]string)
 	for _, cl := range a.state.CachedLists {
@@ -900,7 +924,7 @@ func (a *App) enrichDiscoverPosters(results []DiscoverListResult) {
 	for i := range results {
 		if len(results[i].PreviewPosters) == 0 && results[i].ID > 0 {
 			missingIdx = append(missingIdx, i)
-			if len(missingIdx) >= 8 {
+			if len(missingIdx) >= maxFetch {
 				break
 			}
 		}
@@ -963,7 +987,27 @@ func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]Discov
 	switch m {
 	case "", "search":
 		if qStr == "" {
-			return []DiscoverListResult{}, nil
+			qv := url.Values{}
+			qv.Set("limit", "30")
+			raw, err := a.mdblistGET(ctx, "/lists/top", qv)
+			if err != nil {
+				return nil, err
+			}
+			topLists, err := decodeListArrayOrWrapper(raw)
+			if err != nil {
+				return nil, err
+			}
+			sort.SliceStable(topLists, func(i, j int) bool {
+				if topLists[i].Likes != topLists[j].Likes {
+					return topLists[i].Likes > topLists[j].Likes
+				}
+				return topLists[i].Items > topLists[j].Items
+			})
+			if len(topLists) > 30 {
+				topLists = topLists[:30]
+			}
+			candidateLists = topLists
+			break
 		}
 		var (
 			wg        sync.WaitGroup
@@ -1053,7 +1097,29 @@ func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]Discov
 
 	case "user":
 		if qStr == "" {
-			return []DiscoverListResult{}, nil
+			pool := a.getDiscoverPool(ctx)
+			sort.SliceStable(pool, func(i, j int) bool {
+				if pool[i].Likes != pool[j].Likes {
+					return pool[i].Likes > pool[j].Likes
+				}
+				return pool[i].Items > pool[j].Items
+			})
+			creatorCount := make(map[string]int)
+			for _, item := range pool {
+				uname := strings.ToLower(strings.TrimSpace(item.UserName))
+				if uname == "" {
+					continue
+				}
+				if creatorCount[uname] >= 2 {
+					continue
+				}
+				creatorCount[uname]++
+				candidateLists = append(candidateLists, item)
+				if len(candidateLists) >= 30 {
+					break
+				}
+			}
+			break
 		}
 		var (
 			wg        sync.WaitGroup
@@ -1152,7 +1218,7 @@ func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]Discov
 
 	case "top":
 		qv := url.Values{}
-		qv.Set("limit", "20")
+		qv.Set("limit", "40")
 		raw, err := a.mdblistGET(ctx, "/lists/top", qv)
 		if err != nil {
 			return nil, err
@@ -1164,7 +1230,7 @@ func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]Discov
 
 	case "curated":
 		qv := url.Values{}
-		qv.Set("limit", "20")
+		qv.Set("limit", "40")
 		raw, err := a.mdblistGET(ctx, "/lists/curated", qv)
 		if err != nil {
 			return nil, err
@@ -1185,6 +1251,10 @@ func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]Discov
 			likedIDs[cl.ID] = true
 		}
 	}
+	maxPosterFetch := 5
+	if a.isSupporterTierLocked() {
+		maxPosterFetch = 20
+	}
 	a.mu.RUnlock()
 
 	results := make([]DiscoverListResult, 0, len(candidateLists))
@@ -1194,7 +1264,7 @@ func (a *App) DiscoverMDBList(ctx context.Context, mode, query string) ([]Discov
 			AlreadyLiked: likedIDs[l.ID],
 		})
 	}
-	a.enrichDiscoverPosters(results)
+	a.enrichDiscoverPosters(results, maxPosterFetch)
 	return results, nil
 }
 

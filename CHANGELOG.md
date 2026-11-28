@@ -8,6 +8,8 @@ All notable changes to **MDBList Sync for Silo Server** are documented in this f
 - **MY LISTS ↗ Quick Action:** Added a direct `MY LISTS ↗` button next to `DASHBOARD ↗` in the personal MDBList account header.
 - **Inline Search, Discover & Like Lists Popover:** Replaced the modal button with a dedicated front-page section featuring live search-as-you-type, phonetic/fuzzy creator and list matching, compact 5-poster coverflows, `👍` popularity counters, and truncated descriptions with full hover tooltips.
 - **Automatic Background Cover Backfill:** Added a non-blocking background worker that progressively fetches missing 5-poster coverflows across all lists on startup, credential save, and list refresh.
+- **Zero-Query Discover & Persistent Multi-Like Popover:** Clicking the search input or switching between `Search Lists`, `By Creator`, `Top Lists`, and `Curated` immediately opens a taller (`78vh`) browse popover with real MDBList data and keeps it open with preserved scroll when liking/unliking multiple lists.
+- **Smart Supporter vs. Free-Tier Detection & Store Positioning:** Added an automatic top warning banner for free-tier API keys (`1,000` requests/day) with quota throttling, expanded coverflow enrichment (up to 20 results) for Supporters, updated plugin catalog presentation details, and added a non-affiliation footer disclaimer.
 
 ## [1.0.7] - 2026-11-27 (Initial Public Release)
 

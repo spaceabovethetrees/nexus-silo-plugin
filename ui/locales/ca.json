@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ M'agrada",
   "discoverLikedBtn": "♥ T'agrada ✓",
   "discoverErr": "No s'han pogut obtenir les llistes: {msg}",
-  "discoverResultsCount": "{count} llistes"
+  "discoverResultsCount": "{count} llistes",
+  "freeTierWarningTitle": "AVÍS — Nivell gratuït d'API MDBList detectat",
+  "freeTierWarningBody": "No ets MDBList Supporter i fas servir una clau API gratuïta i limitada ({used} / {limit} sol·licituds/dia). Pots esgotar els crèdits si utilitzes aquest connector intensivament.",
+  "freeTierWarningLink": "Més informació sobre MDBList Supporter i límits d'API ↗",
+  "notAffiliatedNotice": "Els desenvolupadors d'aquest connector no estan afiliats de cap manera amb MDBList.com."
 }

@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Like",
   "discoverLikedBtn": "♥ Liked ✓",
   "discoverErr": "Kunne ikke hente lister: {msg}",
-  "discoverResultsCount": "{count} lister"
+  "discoverResultsCount": "{count} lister",
+  "freeTierWarningTitle": "ADVARSEL — Gratis MDBList API-niveau registreret",
+  "freeTierWarningBody": "Du er ikke MDBList Supporter og bruger en gratis, begrænset API-nøgle ({used} / {limit} forespørgsler/dag). Du kan løbe tør for kreditter ved intensiv brug af dette plugin.",
+  "freeTierWarningLink": "Læs mere om MDBList Supporter & API-grænser ↗",
+  "notAffiliatedNotice": "Udviklerne af dette plugin er på ingen måde tilknyttet MDBList.com."
 }

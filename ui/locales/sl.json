@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Všečkaj",
   "discoverLikedBtn": "♥ Všečkano ✓",
   "discoverErr": "Seznamov ni bilo mogoče pridobiti: {msg}",
-  "discoverResultsCount": "{count} seznamov"
+  "discoverResultsCount": "{count} seznamov",
+  "freeTierWarningTitle": "OPOZORILO — Zaznana brezplačna raven API MDBList",
+  "freeTierWarningBody": "Niste MDBList Supporter in uporabljate brezplačen, omejen ključ API ({used} / {limit} zahtev/dan). Ob intenzivni uporabi tega vtičnika lahko porabite dnevno kvoto.",
+  "freeTierWarningLink": "Več o MDBList Supporter in omejitvah API ↗",
+  "notAffiliatedNotice": "Razvijalci tega vtičnika niso na noben način povezani z MDBList.com."
 }

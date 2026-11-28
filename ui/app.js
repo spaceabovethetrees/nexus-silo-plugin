@@ -13,6 +13,7 @@ let pendingSaves = new Map();
 let pendingDeleteListId = null;
 let discoverMode = "search";
 let discoverResultsData = [];
+let discoverLoadedKey = "";
 let discoverPendingIds = new Set();
 let discoverDebounceTimer = null;
 let discoverReqSeq = 0;
@@ -181,7 +182,9 @@ function applyStaticTranslations() {
   document.getElementById("discoverSubtitle").textContent = t("discoverSubtitle");
   document.getElementById("btnDiscoverPopClose").title = t("discoverClose");
   renderDiscoverControls();
+  renderFreeTierWarning();
   renderPersonalOverview();
+  renderFooter();
 
   renderStatusFilter();
 
@@ -553,6 +556,51 @@ function scheduleBackfillPoll() {
   }, 2200);
 }
 
+function isSupporterAccount(profile, rateLimit) {
+  if (!profile) return false;
+  if (profile.is_supporter === true) return true;
+  const plan = String(profile.plan || "").trim().toLowerCase();
+  if (plan && plan !== "free") return true;
+  if (rateLimit && Number(rateLimit.limit || 0) > 1000) return true;
+  return false;
+}
+
+function renderFreeTierWarning() {
+  const el = document.getElementById("freeTierWarning");
+  if (!el) return;
+  const profile = state.profile;
+  const q = state.rate_limit || {};
+  if (!profile || isSupporterAccount(profile, q)) {
+    el.style.display = "none";
+    el.innerHTML = "";
+    return;
+  }
+  const usedStr = Number(q.used || 0).toLocaleString(currentLang);
+  const limitStr = Number(q.limit > 0 ? q.limit : 1000).toLocaleString(currentLang);
+  const supporterUrl = "https://docs.mdblist.com/docs/supporter";
+  el.style.display = "flex";
+  el.innerHTML = `
+    <div class="free-tier-warning-title">⚠ ${escapeHtml(t("freeTierWarningTitle"))}</div>
+    <div>${escapeHtml(t("freeTierWarningBody", { used: usedStr, limit: limitStr }))}</div>
+    <div class="free-tier-warning-meta">
+      <a href="${supporterUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("freeTierWarningLink"))}</a>
+      <span>·</span>
+      <span>${escapeHtml(t("notAffiliatedNotice"))}</span>
+    </div>
+  `;
+}
+
+function renderFooter() {
+  const footer = document.getElementById("pluginFooter");
+  if (!footer) return;
+  const supporterUrl = "https://docs.mdblist.com/docs/supporter";
+  footer.innerHTML = `
+    <span>${escapeHtml(t("notAffiliatedNotice"))}</span>
+    <span>·</span>
+    <a href="${supporterUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("freeTierWarningLink"))}</a>
+  `;
+}
+
 function renderPersonalOverview() {
   const container = document.getElementById("personalOverview");
   if (!container) return;
@@ -721,6 +769,7 @@ function renderPersonalOverview() {
 }
 
 function renderKPIs() {
+  renderFreeTierWarning();
   renderPersonalOverview();
   const lists = state.lists || [];
   const rules = Object.values(state.rules || {});
@@ -1630,17 +1679,29 @@ function clearDiscoverInput() {
   inputEl.value = "";
   const clearBtn = document.getElementById("btnDiscoverClear");
   if (clearBtn) clearBtn.style.display = "none";
-  if (discoverMode === "top" || discoverMode === "curated") {
+  if (discoverDebounceTimer) {
+    clearTimeout(discoverDebounceTimer);
+    discoverDebounceTimer = null;
+  }
+  openDiscoverPopover();
+  if ((discoverMode === "top" || discoverMode === "curated") && discoverLoadedKey === `${discoverMode}:`) {
     renderDiscoverResults();
   } else {
-    if (discoverDebounceTimer) {
-      clearTimeout(discoverDebounceTimer);
-      discoverDebounceTimer = null;
-    }
-    discoverResultsData = [];
-    closeDiscoverPopover();
+    runDiscoverSearch();
   }
   inputEl.focus();
+}
+
+function onDiscoverFocus() {
+  if (discoverPopoverOpen) return;
+  openDiscoverPopover();
+  const q = (document.getElementById("discoverQueryInput")?.value || "").trim();
+  const expectedKey = (discoverMode === "top" || discoverMode === "curated") ? `${discoverMode}:` : `${discoverMode}:${q.length >= 2 ? q : ""}`;
+  if (discoverLoadedKey === expectedKey && discoverResultsData.length > 0) {
+    renderDiscoverResults();
+  } else {
+    runDiscoverSearch();
+  }
 }
 
 function onDiscoverKeydown(ev) {
@@ -1654,8 +1715,8 @@ function onDiscoverKeydown(ev) {
       clearTimeout(discoverDebounceTimer);
       discoverDebounceTimer = null;
     }
-    if (discoverMode === "top" || discoverMode === "curated") {
-      openDiscoverPopover();
+    openDiscoverPopover();
+    if ((discoverMode === "top" || discoverMode === "curated") && discoverLoadedKey === `${discoverMode}:`) {
       renderDiscoverResults();
     } else {
       runDiscoverSearch();
@@ -1671,9 +1732,9 @@ function onDiscoverInput() {
     clearBtn.style.display = rawVal.length > 0 ? "inline-flex" : "none";
   }
 
+  openDiscoverPopover();
   if (discoverMode === "top" || discoverMode === "curated") {
-    if (discoverResultsData.length > 0) {
-      openDiscoverPopover();
+    if (discoverLoadedKey === `${discoverMode}:` && discoverResultsData.length > 0) {
       renderDiscoverResults();
     } else {
       runDiscoverSearch();
@@ -1686,10 +1747,11 @@ function onDiscoverInput() {
     discoverDebounceTimer = null;
   }
   const q = rawVal.trim();
+  if (q.length === 0) {
+    runDiscoverSearch();
+    return;
+  }
   if (q.length < 2) {
-    discoverReqSeq++;
-    discoverResultsData = [];
-    closeDiscoverPopover();
     return;
   }
   discoverDebounceTimer = setTimeout(() => {
@@ -1699,30 +1761,24 @@ function onDiscoverInput() {
 }
 
 function setDiscoverMode(mode) {
+  const switched = discoverMode !== mode;
   discoverMode = mode;
   discoverResultsData = [];
+  discoverLoadedKey = "";
   if (discoverDebounceTimer) {
     clearTimeout(discoverDebounceTimer);
     discoverDebounceTimer = null;
+  }
+  const inputEl = document.getElementById("discoverQueryInput");
+  if (switched && inputEl) {
+    inputEl.value = "";
   }
   renderDiscoverControls();
   const statusEl = document.getElementById("discoverStatus");
   if (statusEl) statusEl.textContent = "";
 
-  if (mode === "top" || mode === "curated") {
-    openDiscoverPopover();
-    runDiscoverSearch();
-  } else {
-    const q = (document.getElementById("discoverQueryInput")?.value || "").trim();
-    if (q.length >= 2) {
-      openDiscoverPopover();
-      runDiscoverSearch();
-    } else {
-      closeDiscoverPopover();
-    }
-    const inputEl = document.getElementById("discoverQueryInput");
-    if (inputEl) inputEl.focus();
-  }
+  openDiscoverPopover();
+  runDiscoverSearch();
 }
 
 async function runDiscoverSearch() {
@@ -1730,14 +1786,9 @@ async function runDiscoverSearch() {
   const statusEl = document.getElementById("discoverStatus");
   const resEl = document.getElementById("discoverResults");
   const countEl = document.getElementById("discoverCountLabel");
-  const q = inputEl ? inputEl.value.trim() : "";
-
-  if ((discoverMode === "search" || discoverMode === "user") && q.length < 2) {
-    discoverResultsData = [];
-    if (statusEl) statusEl.textContent = "";
-    closeDiscoverPopover();
-    return;
-  }
+  const rawQ = inputEl ? inputEl.value.trim() : "";
+  const queryParam = (discoverMode === "top" || discoverMode === "curated") ? "" : (rawQ.length >= 2 ? rawQ : "");
+  const loadKey = `${discoverMode}:${queryParam}`;
 
   const reqSeq = ++discoverReqSeq;
   openDiscoverPopover();
@@ -1746,7 +1797,6 @@ async function runDiscoverSearch() {
   if (resEl) resEl.innerHTML = "";
 
   try {
-    const queryParam = (discoverMode === "top" || discoverMode === "curated") ? "" : q;
     const res = await apiFetch(`api/mdblist/discover?mode=${encodeURIComponent(discoverMode)}&q=${encodeURIComponent(queryParam)}`);
     if (reqSeq !== discoverReqSeq) return;
     if (!res.ok) {
@@ -1757,6 +1807,7 @@ async function runDiscoverSearch() {
     const data = await res.json();
     if (reqSeq !== discoverReqSeq) return;
     discoverResultsData = (data && Array.isArray(data.results)) ? data.results : [];
+    discoverLoadedKey = loadKey;
     renderDiscoverResults();
   } catch (e) {
     if (reqSeq !== discoverReqSeq) return;
@@ -1807,6 +1858,8 @@ function renderDiscoverResults() {
   const countEl = document.getElementById("discoverCountLabel");
   if (!resEl) return;
 
+  const prevScrollTop = resEl.scrollTop;
+
   const filterQ = (discoverMode === "top" || discoverMode === "curated")
     ? (document.getElementById("discoverQueryInput")?.value || "").trim().toLowerCase()
     : "";
@@ -1826,6 +1879,7 @@ function renderDiscoverResults() {
   if (visible.length === 0) {
     if (statusEl) statusEl.textContent = t("discoverEmpty");
     resEl.innerHTML = "";
+    resEl.scrollTop = 0;
     return;
   }
 
@@ -1833,7 +1887,7 @@ function renderDiscoverResults() {
   const likedIds = new Set((state.lists || []).filter(l => l.category === "liked").map(l => l.id));
 
   resEl.innerHTML = visible.map(item => {
-    const isLiked = likedIds.has(item.id) || Boolean(item.already_liked);
+    const isLiked = typeof item.already_liked === "boolean" ? item.already_liked : likedIds.has(item.id);
     const pending = discoverPendingIds.has(item.id);
     const url = buildMDBListURL(item);
     const typeLabel = (item.type || "list").toUpperCase();
@@ -1862,18 +1916,33 @@ function renderDiscoverResults() {
           </div>
         </div>
         <div class="discover-item-actions">
-          <button type="button" class="sm ${isLiked ? "primary" : ""}" ${pending ? "disabled" : ""} onclick="toggleDiscoverLike(${Number(item.id)}, ${isLiked})">
+          <button type="button" class="sm ${isLiked ? "primary" : ""}" ${pending ? "disabled" : ""} onclick="toggleDiscoverLike(event, ${Number(item.id)}, ${isLiked})">
             ${escapeHtml(isLiked ? t("discoverLikedBtn") : t("discoverLikeBtn"))}
           </button>
         </div>
       </div>
     `;
   }).join("");
+
+  resEl.scrollTop = prevScrollTop;
 }
 
-async function toggleDiscoverLike(listId, currentlyLiked) {
+async function toggleDiscoverLike(ev, listId, currentlyLiked) {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  const item = discoverResultsData.find(x => x.id === listId);
+  const prevLiked = item ? item.already_liked : currentlyLiked;
+  const prevLikes = item ? Number(item.likes || 0) : 0;
+
   discoverPendingIds.add(listId);
+  if (item) {
+    item.already_liked = !currentlyLiked;
+    item.likes = Math.max(0, prevLikes + (currentlyLiked ? -1 : 1));
+  }
   renderDiscoverResults();
+
   const endpoint = currentlyLiked ? "api/mdblist/unlike" : "api/mdblist/like";
   try {
     const res = await apiFetch(endpoint, {
@@ -1882,19 +1951,27 @@ async function toggleDiscoverLike(listId, currentlyLiked) {
       body: JSON.stringify({ list_id: listId })
     });
     if (!res.ok) {
+      if (item) {
+        item.already_liked = prevLiked;
+        item.likes = prevLikes;
+      }
       setActionStatus(await res.text(), "err", false);
       return;
     }
     const data = await res.json();
     if (data.lists) state.lists = data.lists;
     if (data.rules) state.rules = data.rules;
-    const item = discoverResultsData.find(x => x.id === listId);
-    if (item) item.already_liked = !currentlyLiked;
     renderKPIs();
     renderTabs();
     renderStatusFilter();
     render();
     setActionStatus(`✓ ${t(currentlyLiked ? "unlikedToast" : "likedToast", { name: item ? item.name : "#" + listId })}`, "ok", false);
+  } catch (e) {
+    if (item) {
+      item.already_liked = prevLiked;
+      item.likes = prevLikes;
+    }
+    setActionStatus(e.message || "Request failed", "err", false);
   } finally {
     discoverPendingIds.delete(listId);
     renderDiscoverResults();
@@ -1917,10 +1994,18 @@ async function unlikeListFromCard(ev, listId) {
   const data = await res.json();
   if (data.lists) state.lists = data.lists;
   if (data.rules) state.rules = data.rules;
+  const item = discoverResultsData.find(x => x.id === listId);
+  if (item) {
+    item.already_liked = false;
+    item.likes = Math.max(0, Number(item.likes || 0) - 1);
+  }
   renderKPIs();
   renderTabs();
   renderStatusFilter();
   render();
+  if (discoverPopoverOpen) {
+    renderDiscoverResults();
+  }
   setActionStatus(`✓ ${t("unlikedToast", { name })}`, "ok", false);
 }
 

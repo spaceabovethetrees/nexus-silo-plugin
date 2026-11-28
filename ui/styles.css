@@ -898,6 +898,69 @@ input[type="checkbox"] {
   font-size: 13px;
 }
 
+.free-tier-warning {
+  background: rgba(234, 179, 8, 0.1);
+  border: 1px solid rgba(234, 179, 8, 0.42);
+  color: var(--foreground);
+  padding: 13px 16px;
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+html.light .free-tier-warning {
+  background: rgba(217, 119, 6, 0.08);
+  border-color: rgba(217, 119, 6, 0.4);
+}
+
+.free-tier-warning-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--warning);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.free-tier-warning-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.free-tier-warning a,
+.plugin-footer a {
+  color: var(--info);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.free-tier-warning a:hover,
+.plugin-footer a:hover {
+  text-decoration: underline;
+}
+
+.plugin-footer {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  text-align: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Modals (Confirm, Logs, and GitHub Issue) */
 .modal-backdrop {
   position: fixed;
@@ -1460,35 +1523,22 @@ input[type="checkbox"] {
   gap: 6px;
   padding: 10px 18px;
   border-radius: 9px;
+  background: var(--secondary);
+  color: var(--foreground);
+  border: 1px solid var(--border);
   font-size: 12.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 0.14s, border-color 0.14s, opacity 0.14s, transform 0.14s;
+  transition: background 0.14s, border-color 0.14s, transform 0.14s;
 }
 
-.mylists-cta {
-  background: var(--secondary);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-}
-
-.mylists-cta:hover {
+.mylists-cta:hover,
+.dashboard-cta:hover {
   background: var(--surface-raised);
   border-color: var(--muted-foreground);
-  transform: translateY(-1px);
-}
-
-.dashboard-cta {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border: 1px solid var(--primary);
-}
-
-.dashboard-cta:hover {
-  opacity: 0.9;
   transform: translateY(-1px);
 }
 
@@ -2013,7 +2063,7 @@ html.light .badge.likes {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5);
-  max-height: 520px;
+  max-height: min(78vh, 860px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2047,6 +2097,7 @@ html.light .badge.likes {
 
 .discover-results {
   flex: 1;
+  max-height: calc(min(78vh, 860px) - 52px);
   overflow-y: auto;
   padding: 10px 14px 14px;
   display: flex;

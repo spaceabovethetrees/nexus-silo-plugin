@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Tykkää",
   "discoverLikedBtn": "♥ Tykätty ✓",
   "discoverErr": "Listojen haku epäonnistui: {msg}",
-  "discoverResultsCount": "{count} listaa"
+  "discoverResultsCount": "{count} listaa",
+  "freeTierWarningTitle": "VAROITUS — Ilmainen MDBList API -taso havaittu",
+  "freeTierWarningBody": "Et ole MDBList Supporter ja käytät ilmaista, rajoitettua API-avainta ({used} / {limit} pyyntöä/päivä). Krediittisi voivat loppua, jos käytät tätä lisäosaa runsaasti.",
+  "freeTierWarningLink": "Lue lisää MDBList Supporterista ja API-rajoista ↗",
+  "notAffiliatedNotice": "Tämän lisäosan kehittäjät eivät ole millään tavalla sidoksissa MDBList.comiin."
 }

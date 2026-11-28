@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Вподобати",
   "discoverLikedBtn": "♥ Вподобано ✓",
   "discoverErr": "Не вдалося отримати списки: {msg}",
-  "discoverResultsCount": "{count} списків"
+  "discoverResultsCount": "{count} списків",
+  "freeTierWarningTitle": "ПОПЕРЕДЖЕННЯ — Виявлено безкоштовний рівень MDBList API",
+  "freeTierWarningBody": "Ви не є MDBList Supporter і використовуєте безкоштовний обмежений API-ключ ({used} / {limit} запитів/день). За інтенсивного використання плагіна денні кредити можуть вичерпатися.",
+  "freeTierWarningLink": "Докладніше про MDBList Supporter та ліміти API ↗",
+  "notAffiliatedNotice": "Розробники цього плагіна жодним чином не пов'язані з MDBList.com."
 }

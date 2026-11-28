@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Sukai",
   "discoverLikedBtn": "♥ Disukai ✓",
   "discoverErr": "Gagal mengambil daftar: {msg}",
-  "discoverResultsCount": "{count} daftar"
+  "discoverResultsCount": "{count} daftar",
+  "freeTierWarningTitle": "PERINGATAN — Paket API MDBList Gratis Terdeteksi",
+  "freeTierWarningBody": "Anda bukan MDBList Supporter dan menggunakan kunci API gratis terbatas ({used} / {limit} permintaan/hari). Kredit harian Anda bisa habis jika plugin ini digunakan secara intensif.",
+  "freeTierWarningLink": "Pelajari tentang MDBList Supporter & batas API ↗",
+  "notAffiliatedNotice": "Pengembang plugin ini sama sekali tidak berafiliasi dengan MDBList.com."
 }

@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Meeldib",
   "discoverLikedBtn": "♥ Meeldinud ✓",
   "discoverErr": "Loendite toomine ebaõnnestus: {msg}",
-  "discoverResultsCount": "{count} loendit"
+  "discoverResultsCount": "{count} loendit",
+  "freeTierWarningTitle": "HOIATUS — Tuvastati tasuta MDBListi API tase",
+  "freeTierWarningBody": "Te ei ole MDBList Supporter ja kasutate tasuta piiratud API-võtit ({used} / {limit} päringut päevas). Pistiku intensiivsel kasutamisel võivad päevakrediidid otsa lõppeda.",
+  "freeTierWarningLink": "Loe lähemalt MDBList Supporteri ja API piirangute kohta ↗",
+  "notAffiliatedNotice": "Selle pistikprogrammi arendajad ei ole mingil viisil seotud saidiga MDBList.com."
 }

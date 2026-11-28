@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ 点赞",
   "discoverLikedBtn": "♥ 已点赞 ✓",
   "discoverErr": "无法获取列表: {msg}",
-  "discoverResultsCount": "{count} 个列表"
+  "discoverResultsCount": "{count} 个列表",
+  "freeTierWarningTitle": "警告 — 检测到免费 MDBList API 套餐",
+  "freeTierWarningBody": "您当前不是 MDBList Supporter，正在使用受限的免费 API 密钥（{used} / {limit} 次请求/天）。大量使用本插件可能会耗尽每日额度。",
+  "freeTierWarningLink": "了解 MDBList Supporter 与 API 限额详情 ↗",
+  "notAffiliatedNotice": "本插件的开发者与 MDBList.com 没有任何关联。"
 }

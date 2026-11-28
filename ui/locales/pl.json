@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Lubię",
   "discoverLikedBtn": "♥ Polubiona ✓",
   "discoverErr": "Nie udało się pobrać list: {msg}",
-  "discoverResultsCount": "{count} list"
+  "discoverResultsCount": "{count} list",
+  "freeTierWarningTitle": "OSTRZEŻENIE — Wykryto darmowy plan API MDBList",
+  "freeTierWarningBody": "Nie jesteś MDBList Supporterem i korzystasz z darmowego, ograniczonego klucza API ({used} / {limit} żądań/dzień). Intensywne korzystanie z wtyczki może wyczerpać dzienny limit.",
+  "freeTierWarningLink": "Dowiedz się więcej o MDBList Supporter i limitach API ↗",
+  "notAffiliatedNotice": "Twórcy tej wtyczki nie są w żaden sposób powiązani z MDBList.com."
 }

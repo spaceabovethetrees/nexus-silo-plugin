@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Thích",
   "discoverLikedBtn": "♥ Đã thích ✓",
   "discoverErr": "Không thể tải danh sách: {msg}",
-  "discoverResultsCount": "{count} danh sách"
+  "discoverResultsCount": "{count} danh sách",
+  "freeTierWarningTitle": "CẢNH BÁO — Phát hiện gói API MDBList miễn phí",
+  "freeTierWarningBody": "Bạn không phải là MDBList Supporter và đang sử dụng khóa API miễn phí có giới hạn ({used} / {limit} lượt/ngày). Bạn có thể hết hạn mức nếu dùng tiện ích này quá nhiều.",
+  "freeTierWarningLink": "Tìm hiểu thêm về MDBList Supporter & giới hạn API ↗",
+  "notAffiliatedNotice": "Nhà phát triển tiện ích này hoàn toàn không liên kết với MDBList.com."
 }

@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Харесай",
   "discoverLikedBtn": "♥ Харесан ✓",
   "discoverErr": "Списъците не можаха да бъдат заредени: {msg}",
-  "discoverResultsCount": "{count} списъка"
+  "discoverResultsCount": "{count} списъка",
+  "freeTierWarningTitle": "ПРЕДУПРЕЖДЕНИЕ — Открит е безплатен план на MDBList API",
+  "freeTierWarningBody": "Не сте MDBList Supporter и използвате безплатен, ограничен API ключ ({used} / {limit} заявки/ден). При интензивно използване на приставката кредитите ви може да се изчерпят.",
+  "freeTierWarningLink": "Научете повече за MDBList Supporter и API ограниченията ↗",
+  "notAffiliatedNotice": "Разработчиците на тази приставка по никакъв начин не са свързани с MDBList.com."
 }

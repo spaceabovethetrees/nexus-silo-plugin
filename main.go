@@ -27,7 +27,7 @@ var embeddedChangelog string
 
 const (
 	pluginID        = "community.mdblist-sync"
-	pluginVersion   = "1.0.8-beta.5"
+	pluginVersion   = "1.0.8-beta.6"
 	mdblistBase     = "https://api.mdblist.com"
 	logRetention    = 7 * 24 * time.Hour
 	maxLogFileBytes = 2 * 1024 * 1024

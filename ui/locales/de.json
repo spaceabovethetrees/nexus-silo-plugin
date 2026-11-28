@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Liken",
   "discoverLikedBtn": "♥ Geliked ✓",
   "discoverErr": "Listen konnten nicht geladen werden: {msg}",
-  "discoverResultsCount": "{count} Listen"
+  "discoverResultsCount": "{count} Listen",
+  "freeTierWarningTitle": "WARNUNG — Kostenlose MDBList-API-Stufe erkannt",
+  "freeTierWarningBody": "Du bist kein MDBList Supporter und verwendest einen kostenlosen, begrenzten API-Schlüssel ({used} / {limit} Anfragen/Tag). Bei intensiver Nutzung dieses Plugins kann dein Tageskontingent aufgebraucht werden.",
+  "freeTierWarningLink": "Mehr über MDBList Supporter & API-Limits lesen ↗",
+  "notAffiliatedNotice": "Die Entwickler dieses Plugins stehen in keinerlei Verbindung zu MDBList.com."
 }

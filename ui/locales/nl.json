@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Liken",
   "discoverLikedBtn": "♥ Geliked ✓",
   "discoverErr": "Kon lijsten niet ophalen: {msg}",
-  "discoverResultsCount": "{count} lijsten"
+  "discoverResultsCount": "{count} lijsten",
+  "freeTierWarningTitle": "WAARSCHUWING — Gratis MDBList API-niveau gedetecteerd",
+  "freeTierWarningBody": "Je bent geen MDBList Supporter en gebruikt een gratis, beperkte API-sleutel ({used} / {limit} verzoeken/dag). Je credits kunnen opraken bij intensief gebruik van deze plug-in.",
+  "freeTierWarningLink": "Lees meer over MDBList Supporter & API-limieten ↗",
+  "notAffiliatedNotice": "De ontwikkelaars van deze plug-in zijn op geen enkele wijze verbonden aan MDBList.com."
 }

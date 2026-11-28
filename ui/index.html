@@ -44,6 +44,8 @@
 
     <div id="setupNotice" class="notice" style="display:none;"></div>
 
+    <div id="freeTierWarning" class="free-tier-warning" style="display:none;" role="status"></div>
+
     <!-- Personal MDBList Account Overview (Static Always-Visible Dashboard Blocks) -->
     <section id="personalOverview" class="personal-overview" aria-label="MDBList Account Overview"></section>
 
@@ -91,7 +93,7 @@
         </div>
         <div class="discover-input-row">
           <span class="discover-search-icon" aria-hidden="true">⌕</span>
-          <input type="text" id="discoverQueryInput" class="discover-query-input" oninput="onDiscoverInput()" onkeydown="onDiscoverKeydown(event)" autocomplete="off" />
+          <input type="text" id="discoverQueryInput" class="discover-query-input" onfocus="onDiscoverFocus()" oninput="onDiscoverInput()" onkeydown="onDiscoverKeydown(event)" autocomplete="off" />
           <button type="button" id="btnDiscoverClear" class="discover-clear-btn" aria-label="Clear" onclick="clearDiscoverInput()" style="display:none;">✕</button>
         </div>
       </div>
@@ -115,6 +117,8 @@
     </div>
 
     <div class="list-grid" id="listsContainer"></div>
+
+    <footer id="pluginFooter" class="plugin-footer"></footer>
   </div>
 
   <!-- Dark Silo Confirmation Dialog -->

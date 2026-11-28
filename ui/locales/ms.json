@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Suka",
   "discoverLikedBtn": "♥ Disukai ✓",
   "discoverErr": "Tidak dapat mengambil senarai: {msg}",
-  "discoverResultsCount": "{count} senarai"
+  "discoverResultsCount": "{count} senarai",
+  "freeTierWarningTitle": "AMARAN — Peringkat API MDBList Percuma Dikesan",
+  "freeTierWarningBody": "Anda bukan MDBList Supporter dan sedang menggunakan kunci API percuma yang terhad ({used} / {limit} permintaan/hari). Kredit harian anda mungkin kehabisan jika anda menggunakan pemalam ini secara intensif.",
+  "freeTierWarningLink": "Baca lebih lanjut mengenai MDBList Supporter & had API ↗",
+  "notAffiliatedNotice": "Pembangun pemalam ini sama sekali tidak mempunyai kaitan dengan MDBList.com."
 }

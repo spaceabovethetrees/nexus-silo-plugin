@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Like",
   "discoverLikedBtn": "♥ Liked ✓",
   "discoverErr": "Αδυναμία ανάκτησης λιστών: {msg}",
-  "discoverResultsCount": "{count} λίστες"
+  "discoverResultsCount": "{count} λίστες",
+  "freeTierWarningTitle": "ΠΡΟΕΙΔΟΠΟΙΗΣΗ — Εντοπίστηκε δωρεάν επίπεδο API MDBList",
+  "freeTierWarningBody": "Δεν είστε MDBList Supporter και χρησιμοποιείτε ένα δωρεάν, περιορισμένο κλειδί API ({used} / {limit} αιτήματα/ημέρα). Ενδέχεται να εξαντλήσετε τις μονάδες σας με εντατική χρήση αυτού του πρόσθετου.",
+  "freeTierWarningLink": "Διαβάστε περισσότερα για το MDBList Supporter & τα όρια API ↗",
+  "notAffiliatedNotice": "Οι προγραμματιστές αυτού του πρόσθετου δεν συνδέονται με κανέναν τρόπο με το MDBList.com."
 }

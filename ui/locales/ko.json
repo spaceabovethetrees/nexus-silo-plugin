@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ 좋아요",
   "discoverLikedBtn": "♥ 좋아요 ✓",
   "discoverErr": "목록을 가져올 수 없습니다: {msg}",
-  "discoverResultsCount": "{count}개 목록"
+  "discoverResultsCount": "{count}개 목록",
+  "freeTierWarningTitle": "경고 — 무료 MDBList API 등급이 감지됨",
+  "freeTierWarningBody": "MDBList Supporter가 아니며 제한된 무료 API 키({used} / {limit} 요청/일)를 사용하고 있습니다. 플러그인을 집중적으로 사용하면 일일 크레딧이 소진될 수 있습니다.",
+  "freeTierWarningLink": "MDBList Supporter 및 API 제한 자세히 보기 ↗",
+  "notAffiliatedNotice": "이 플러그인의 개발자는 MDBList.com과 어떠한 제휴 관계도 없습니다."
 }

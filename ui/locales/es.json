@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Me gusta",
   "discoverLikedBtn": "♥ Te gusta ✓",
   "discoverErr": "No se pudieron obtener las listas: {msg}",
-  "discoverResultsCount": "{count} listas"
+  "discoverResultsCount": "{count} listas",
+  "freeTierWarningTitle": "ADVERTENCIA — Nivel gratuito de API de MDBList detectado",
+  "freeTierWarningBody": "No eres MDBList Supporter y estás usando una clave API gratuita y limitada ({used} / {limit} solicitudes/día). Podrías agotar tus créditos si usas este plugin de forma intensiva.",
+  "freeTierWarningLink": "Más información sobre MDBList Supporter y los límites de API ↗",
+  "notAffiliatedNotice": "Los desarrolladores de este plugin no están afiliados de ninguna manera con MDBList.com."
 }

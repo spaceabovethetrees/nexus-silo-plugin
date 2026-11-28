@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ أعجبني",
   "discoverLikedBtn": "♥ معجب بها ✓",
   "discoverErr": "تعذر جلب القوائم: {msg}",
-  "discoverResultsCount": "{count} قائمة"
+  "discoverResultsCount": "{count} قائمة",
+  "freeTierWarningTitle": "تحذير — تم اكتشاف باقة MDBList API المجانية",
+  "freeTierWarningBody": "أنت لست مشتركاً في MDBList Supporter وتستخدم مفتاح API مجانياً محدوداً ({used} / {limit} طلب/يوم). قد ينفد رصيدك اليومي إذا استخدمت هذه الإضافة بكثافة.",
+  "freeTierWarningLink": "اقرأ المزيد عن MDBList Supporter وحدود API ↗",
+  "notAffiliatedNotice": "لا يرتبط مطوّرو هذه الإضافة بأي شكل من الأشكال بموقع MDBList.com."
 }

@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Patinka",
   "discoverLikedBtn": "♥ Patiko ✓",
   "discoverErr": "Nepavyko gauti sąrašų: {msg}",
-  "discoverResultsCount": "{count} sąrašai"
+  "discoverResultsCount": "{count} sąrašai",
+  "freeTierWarningTitle": "ĮSPĖJIMAS — Aptiktas nemokamas „MDBList“ API lygis",
+  "freeTierWarningBody": "Nesate „MDBList Supporter“ ir naudojate nemokamą, ribotą API raktą ({used} / {limit} užklausų per dieną). Intensyviai naudojant įskiepį gali pritrūkti kreditų.",
+  "freeTierWarningLink": "Skaityti daugiau apie „MDBList Supporter“ ir API limitus ↗",
+  "notAffiliatedNotice": "Šio įskiepio kūrėjai niekaip nesusiję su MDBList.com."
 }

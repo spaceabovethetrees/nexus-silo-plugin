@@ -180,5 +180,9 @@
   "discoverLikeBtn": "♡ Sviđa mi se",
   "discoverLikedBtn": "♥ Sviđa se ✓",
   "discoverErr": "Nije moguće dohvatiti popise: {msg}",
-  "discoverResultsCount": "{count} popisa"
+  "discoverResultsCount": "{count} popisa",
+  "freeTierWarningTitle": "UPOZORENJE — Otkrivena besplatna razina MDBList API-ja",
+  "freeTierWarningBody": "Niste MDBList Supporter i koristite besplatan, ograničen API ključ ({used} / {limit} zahtjeva/dan). Možete potrošiti kredite ako intenzivno koristite ovaj dodatak.",
+  "freeTierWarningLink": "Pročitajte više o MDBList Supporteru i API ograničenjima ↗",
+  "notAffiliatedNotice": "Razvojni programeri ovog dodatka nisu ni na koji način povezani s MDBList.com."
 }
