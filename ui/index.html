@@ -79,13 +79,38 @@
       </div>
     </div>
 
+    <!-- Search, Discover & Like Lists Section (with live popover) -->
+    <section id="discoverSection" class="discover-section" aria-labelledby="discoverTitle">
+      <div class="card discover-card">
+        <div class="discover-head">
+          <div>
+            <h2 id="discoverTitle" class="discover-title"></h2>
+            <p id="discoverSubtitle" class="discover-subtitle"></p>
+          </div>
+          <div class="tabs" id="discoverModeTabs"></div>
+        </div>
+        <div class="discover-input-row">
+          <span class="discover-search-icon" aria-hidden="true">⌕</span>
+          <input type="text" id="discoverQueryInput" class="discover-query-input" oninput="onDiscoverInput()" onkeydown="onDiscoverKeydown(event)" autocomplete="off" />
+          <button type="button" id="btnDiscoverClear" class="discover-clear-btn" aria-label="Clear" onclick="clearDiscoverInput()" style="display:none;">✕</button>
+        </div>
+      </div>
+      <div id="discoverPopover" class="card discover-popover" style="display:none;">
+        <div class="discover-pop-head">
+          <span id="discoverCountLabel" class="discover-count-label"></span>
+          <button type="button" id="btnDiscoverPopClose" class="sm" onclick="closeDiscoverPopover()">✕</button>
+        </div>
+        <div id="discoverStatus" class="discover-status"></div>
+        <div id="discoverResults" class="discover-results"></div>
+      </div>
+    </section>
+
     <div class="toolbar">
       <div class="tabs" id="typeTabs"></div>
       <div class="filters">
         <select id="statusFilter" onchange="render()"></select>
         <select id="privacyFilter" onchange="render()"></select>
         <input type="text" id="searchInput" oninput="render()" />
-        <button id="btnDiscoverLists" type="button" class="sm discover-open-btn" onclick="openDiscoverModal()"></button>
       </div>
     </div>
 
@@ -234,29 +259,8 @@
     </div>
   </div>
 
-  <!-- Discover & Like MDBList Lists Modal -->
-  <div id="discoverModal" class="modal-backdrop" onclick="if(event.target===this) closeDiscoverModal()">
-    <div class="modal-box discover-box" role="dialog" aria-modal="true" aria-labelledby="discoverModalTitle">
-      <div class="modal-head">
-        <div>
-          <h2 id="discoverModalTitle"></h2>
-          <p id="discoverModalSubtitle"></p>
-        </div>
-        <div class="modal-head-actions">
-          <button type="button" class="sm primary" id="btnDiscoverClose" onclick="closeDiscoverModal()"></button>
-        </div>
-      </div>
-      <div class="modal-tools discover-tools">
-        <div class="tabs" id="discoverModeTabs"></div>
-        <form class="discover-search-row" onsubmit="event.preventDefault(); runDiscoverSearch();">
-          <input type="text" id="discoverQueryInput" class="discover-query-input" />
-          <button type="submit" class="sm primary" id="btnDiscoverRun"></button>
-        </form>
-      </div>
-      <div id="discoverStatus" class="discover-status"></div>
-      <div id="discoverResults" class="discover-results"></div>
-    </div>
-  </div>
+  <!-- Floating Full-Description Tooltip for Discover Cards -->
+  <div id="descTooltip" class="desc-tooltip" role="tooltip" aria-hidden="true"></div>
 
   <script src="./app.js"></script>
 </body>

@@ -17,40 +17,49 @@ import (
 
 // App coordinates plugin state, background jobs, event debouncing, and Silo/MDBList syncing.
 type App struct {
-	mu           sync.RWMutex
-	logMu        sync.Mutex
-	eventMu      sync.Mutex
-	jobMu        sync.RWMutex
-	syncRunMu    sync.Mutex
-	statePath    string
-	logPath      string
-	state        PluginState
-	httpCli      *http.Client
-	siloCli      *http.Client
-	logger       hclog.Logger
-	seenEvents   map[string]time.Time
-	debounceStop chan struct{}
-	jobQueue     chan JobRequest
-	jobStatus    JobStatus
-	cachedHost   string
-	cachedPublic string
-	cachedLang   string
-	cachedLibs   []SiloLibrary
-	cachedSched  SchedulerInfo
-	metaSyncing  bool
+	mu                    sync.RWMutex
+	logMu                 sync.Mutex
+	eventMu               sync.Mutex
+	jobMu                 sync.RWMutex
+	syncRunMu             sync.Mutex
+	backfillMu            sync.Mutex
+	discoverMu            sync.RWMutex
+	discoverPosterMu      sync.RWMutex
+	statePath             string
+	logPath               string
+	mdblistBaseURL        string
+	state                 PluginState
+	httpCli               *http.Client
+	siloCli               *http.Client
+	logger                hclog.Logger
+	seenEvents            map[string]time.Time
+	debounceStop          chan struct{}
+	jobQueue              chan JobRequest
+	jobStatus             JobStatus
+	cachedHost            string
+	cachedPublic          string
+	cachedLang            string
+	cachedLibs            []SiloLibrary
+	cachedSched           SchedulerInfo
+	metaSyncing           bool
+	posterBackfillRunning bool
+	discoverPool          []MDBListMeta
+	discoverPoolAt        time.Time
+	discoverPosterCache   map[int][]string
 }
 
 // NewApp initializes plugin state, background job worker, and startup log entry.
 func NewApp(logger hclog.Logger) *App {
 	dir := resolveStateDir()
 	app := &App{
-		statePath:  filepath.Join(dir, "state.json"),
-		logPath:    filepath.Join(dir, "sync.log"),
-		httpCli:    &http.Client{Timeout: 12 * time.Second},
-		siloCli:    &http.Client{Timeout: 10 * time.Second},
-		logger:     logger,
-		seenEvents: make(map[string]time.Time),
-		jobQueue:   make(chan JobRequest, 32),
+		statePath:           filepath.Join(dir, "state.json"),
+		logPath:             filepath.Join(dir, "sync.log"),
+		httpCli:             &http.Client{Timeout: 12 * time.Second},
+		siloCli:             &http.Client{Timeout: 10 * time.Second},
+		logger:              logger,
+		seenEvents:          make(map[string]time.Time),
+		jobQueue:            make(chan JobRequest, 32),
+		discoverPosterCache: make(map[int][]string),
 		state: PluginState{
 			SiloBaseURL:     "http://127.0.0.1:8091",
 			AutoSyncOnEvent: boolPtr(true),
@@ -59,6 +68,14 @@ func NewApp(logger hclog.Logger) *App {
 	}
 	app.loadState()
 	go app.runJobWorker()
+
+	app.mu.RLock()
+	shouldBackfill := app.state.MDBListAPIKey != "" && app.hasMissingPostersLocked()
+	app.mu.RUnlock()
+	if shouldBackfill {
+		go app.StartBackgroundPosterBackfill()
+	}
+
 	app.writeLog("INFO", "SYSTEM", "MDBList Sync plugin initialized", "version="+pluginVersion)
 	return app
 }

@@ -31,6 +31,7 @@ type MDBListMeta struct {
 	Description    *string  `json:"description"`
 	MediaType      *string  `json:"mediatype"` // "movie", "show", "mixed", or nil
 	Items          int      `json:"items"`
+	Likes          int      `json:"likes"`
 	Type           string   `json:"type"`     // "dynamic", "static", "ai", "feed", "watchlist"
 	Category       string   `json:"category"` // "own", "liked", "external", "watchlist"
 	Private        bool     `json:"private"`

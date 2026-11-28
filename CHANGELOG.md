@@ -4,6 +4,11 @@ All notable changes to **MDBList Sync for Silo Server** are documented in this f
 
 ## [Unreleased]
 
+### Added
+- **MY LISTS ↗ Quick Action:** Added a direct `MY LISTS ↗` button next to `DASHBOARD ↗` in the personal MDBList account header.
+- **Inline Search, Discover & Like Lists Popover:** Replaced the modal button with a dedicated front-page section featuring live search-as-you-type, phonetic/fuzzy creator and list matching, compact 5-poster coverflows, `👍` popularity counters, and truncated descriptions with full hover tooltips.
+- **Automatic Background Cover Backfill:** Added a non-blocking background worker that progressively fetches missing 5-poster coverflows across all lists on startup, credential save, and list refresh.
+
 ## [1.0.7] - 2026-11-27 (Initial Public Release)
 
 Initial public release of **MDBList Sync** for Silo Server, bringing automated, non-destructive collection synchronization from [MDBList](https://mdblist.com) into your local Silo libraries.

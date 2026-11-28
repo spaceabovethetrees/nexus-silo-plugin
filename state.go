@@ -129,6 +129,7 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 	}
 	_ = a.saveStateLocked()
 	shouldFetch := a.state.MDBListAPIKey != "" && len(a.state.CachedLists) == 0
+	shouldBackfill := a.state.MDBListAPIKey != "" && len(a.state.CachedLists) > 0 && a.hasMissingPostersLocked()
 	a.mu.Unlock()
 
 	go a.refreshHostCache()
@@ -136,6 +137,8 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 
 	if shouldFetch {
 		a.enqueueJob(JobRequest{Kind: "refresh"})
+	} else if shouldBackfill {
+		go a.StartBackgroundPosterBackfill()
 	}
 }
 
