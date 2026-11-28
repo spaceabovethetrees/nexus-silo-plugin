@@ -83,11 +83,10 @@ body {
 }
 
 .hero-backdrop {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 480px;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100vh;
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
@@ -97,7 +96,7 @@ body {
   position: absolute;
   inset: 0;
   background-size: cover;
-  background-position: center 22%;
+  background-position: center center;
   opacity: 0;
   transition: opacity 0.6s ease;
 }
@@ -114,13 +113,13 @@ html.light .hero-backdrop.active .hero-backdrop-img {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(180deg, rgba(11, 13, 18, 0.15) 0%, rgba(11, 13, 18, 0.55) 48%, var(--bg) 96%),
+    linear-gradient(0deg, var(--bg) 0%, rgba(11, 13, 18, 0.90) 35%, rgba(11, 13, 18, 0.58) 70%, rgba(11, 13, 18, 0.28) 100%),
     linear-gradient(90deg, var(--bg) 0%, transparent 18%, transparent 82%, var(--bg) 100%);
 }
 
 html.light .hero-backdrop-fade {
   background:
-    linear-gradient(180deg, rgba(248, 250, 252, 0.25) 0%, rgba(248, 250, 252, 0.62) 48%, var(--bg) 96%),
+    linear-gradient(0deg, var(--bg) 0%, rgba(248, 250, 252, 0.90) 35%, rgba(248, 250, 252, 0.62) 70%, rgba(248, 250, 252, 0.34) 100%),
     linear-gradient(90deg, var(--bg) 0%, transparent 18%, transparent 82%, var(--bg) 100%);
 }
 

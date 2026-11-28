@@ -1248,11 +1248,11 @@ func TestParseUserAchievementsNumericTierAndStatsNullSafety(t *testing.T) {
 		t.Fatalf("expected nil *MDBListStats when JSON stats is null, got %+v", nullStats)
 	}
 
-	// 2. Populated /user/stats payload decodes pace, genres, and watch_activity cleanly.
+	// 2. Populated /user/stats payload decodes string years ("2026"/"2025"), pace, genres, and watch_activity cleanly.
 	fullStatsRaw := []byte(`{
 		"stats": {
-			"current_year": 2026,
-			"last_year": 2025,
+			"current_year": "2026",
+			"last_year": "2025",
 			"summary": {"year_runtime_hours": 140, "year_movies": 42, "year_shows": 8, "year_episodes": 110, "top_genre": {"name": "Sci-Fi", "count": 64, "pct": 38.5}},
 			"movies": {"year": 42, "last_year": 30, "all_time": 420, "runtime_hours": 840, "avg_rating": 8.2, "rated": 210, "pace": {"projection": 50, "direction": "up", "label": "+12% pace"}},
 			"shows": {"year": 8, "last_year": 6, "all_time": 55, "watched": 55, "completed": 40, "in_progress": 15, "avg_rating": 8.6, "rated": 48},
@@ -1266,23 +1266,23 @@ func TestParseUserAchievementsNumericTierAndStatsNullSafety(t *testing.T) {
 	if err != nil || st == nil {
 		t.Fatalf("parseUserStats(full) failed: err=%v st=%v", err, st)
 	}
-	if st.WatchActivity.Summary.Total.CurrentStreak != 12 || len(st.Genres.Items) != 2 || st.Movies.Pace == nil || st.Movies.Pace.Direction != "up" {
+	if int(st.CurrentYear) != 2026 || int(st.LastYear) != 2025 || st.WatchActivity.Summary.Total.CurrentStreak != 12 || len(st.Genres.Items) != 2 || st.Movies.Pace == nil || st.Movies.Pace.Direction != "up" {
 		t.Fatalf("unexpected decoded rich stats fields: %+v", st)
 	}
 
-	// 3. Achievements JSON with numeric tier (1..5), family deduplication & Up Next milestones.
+	// 3. Achievements JSON with numeric tier (1..5), boolean earned_this_year, null starts_at/ends_at/unlocked_at, family deduplication & Up Next milestones.
 	achRaw := []byte(`{
 		"summary": {"unlocked": 3, "total": 135},
 		"pinned": [
-			{"code": "cinephile.silver", "family": "cinephile", "tier": 2, "tier_name": "silver", "title": "Cinephile", "description": "Watch 100 movies", "icon": "film", "threshold": 100, "rarity_pct": 7.26, "unlocked": true, "unlocked_at": "2026-01-10T00:00:00Z", "progress": 120}
+			{"code": "cinephile.silver", "family": "cinephile", "tier": 2, "tier_name": "silver", "title": "Cinephile", "description": "Watch 100 movies", "icon": "film", "threshold": 100, "rarity_pct": 7.26, "unlocked": true, "unlocked_at": "2026-01-10T00:00:00Z", "progress": 120, "times_earned": 1, "earned_this_year": true}
 		],
 		"achievements": [
-			{"code": "cinephile.bronze", "family": "cinephile", "tier": 1, "tier_name": "bronze", "title": "Cinephile", "icon": "film", "threshold": 10, "rarity_pct": 18.43, "unlocked": true, "unlocked_at": "2025-11-01T00:00:00Z", "progress": 120},
-			{"code": "cinephile.silver", "family": "cinephile", "tier": 2, "tier_name": "silver", "title": "Cinephile", "icon": "film", "threshold": 100, "rarity_pct": 7.26, "unlocked": true, "unlocked_at": "2026-01-10T00:00:00Z", "progress": 120},
-			{"code": "cinephile.gold", "family": "cinephile", "tier": 3, "tier_name": "gold", "title": "Cinephile", "description": "Watch 500 movies", "icon": "film", "threshold": 500, "rarity_pct": 2.54, "unlocked": false, "unlocked_at": null, "progress": 250},
-			{"code": "binge.gold", "family": "binge", "tier": 3, "tier_name": "gold", "title": "Binge Master", "description": "Watch 1000 episodes", "icon": "tv", "threshold": 1000, "rarity_pct": 3.1, "unlocked": true, "unlocked_at": "2026-03-01T00:00:00Z", "progress": 1100},
-			{"code": "explorer.bronze", "family": "explorer", "tier": 1, "tier_name": "bronze", "title": "Globe Trotter", "description": "Watch 10 countries", "icon": "globe", "threshold": 10, "rarity_pct": 12.0, "unlocked": false, "unlocked_at": null, "progress": 9},
-			{"code": "explorer.silver", "family": "explorer", "tier": 2, "tier_name": "silver", "title": "Globe Trotter", "description": "Watch 25 countries", "icon": "globe", "threshold": 25, "rarity_pct": 4.0, "unlocked": false, "unlocked_at": null, "progress": 9}
+			{"code": "cinephile.bronze", "family": "cinephile", "tier": 1, "tier_name": "bronze", "title": "Cinephile", "icon": "film", "threshold": 10, "rarity_pct": 18.43, "unlocked": true, "unlocked_at": "2025-11-01T00:00:00Z", "progress": 120, "times_earned": 1, "earned_this_year": false},
+			{"code": "cinephile.silver", "family": "cinephile", "tier": 2, "tier_name": "silver", "title": "Cinephile", "icon": "film", "threshold": 100, "rarity_pct": 7.26, "unlocked": true, "unlocked_at": "2026-01-10T00:00:00Z", "progress": 120, "times_earned": 1, "earned_this_year": true},
+			{"code": "cinephile.gold", "family": "cinephile", "tier": 3, "tier_name": "gold", "title": "Cinephile", "description": "Watch 500 movies", "icon": "film", "threshold": 500, "rarity_pct": 2.54, "unlocked": false, "unlocked_at": null, "progress": 250, "times_earned": 0, "earned_this_year": false},
+			{"code": "binge.gold", "family": "binge", "tier": 3, "tier_name": "gold", "title": "Binge Master", "description": "Watch 1000 episodes", "icon": "tv", "threshold": 1000, "rarity_pct": 3.1, "unlocked": true, "unlocked_at": "2026-03-01T00:00:00Z", "progress": 1100, "times_earned": 1, "earned_this_year": true},
+			{"code": "explorer.bronze", "family": "explorer", "tier": 1, "tier_name": "bronze", "title": "Globe Trotter", "description": "Watch 10 countries", "icon": "globe", "threshold": 10, "rarity_pct": 12.0, "unlocked": false, "unlocked_at": null, "progress": 9, "times_earned": 0, "earned_this_year": false},
+			{"code": "explorer.silver", "family": "explorer", "tier": 2, "tier_name": "silver", "title": "Globe Trotter", "description": "Watch 25 countries", "icon": "globe", "threshold": 25, "rarity_pct": 4.0, "unlocked": false, "unlocked_at": null, "progress": 9, "times_earned": 0, "earned_this_year": false}
 		]
 	}`)
 	ach, err := parseUserAchievements(achRaw)
@@ -1299,5 +1299,80 @@ func TestParseUserAchievementsNumericTierAndStatsNullSafety(t *testing.T) {
 	// Up Next picks closest family percentage first (explorer.bronze at 9/10 = 90%, avoiding explorer.silver, then cinephile.gold at 250/500 = 50%).
 	if len(ach.UpNext) != 2 || ach.UpNext[0].Code != "explorer.bronze" || ach.UpNext[1].Code != "cinephile.gold" {
 		t.Fatalf("unexpected UpNext milestones slice: %+v", ach.UpNext)
+	}
+}
+
+func TestRefreshUserAndListsPopulatesStatsAndAchievements(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/user":
+			_, _ = w.Write([]byte(`{"user_id":42,"username":"supporter","name":"Supporter User","is_supporter":true,"patron_status":"active_patron","plan":"Standard","rate_limit":25000,"rate_limit_remaining":24900,"limits":{"lists":30,"external_lists":10,"ai_lists":5}}`))
+		case "/lists/user/":
+			_, _ = w.Write([]byte(`[{"id":201,"name":"Favorites","items":12,"type":"static"}]`))
+		case "/lists/liked", "/external/lists/user":
+			_, _ = w.Write([]byte(`[]`))
+		case "/watchlist/items":
+			_, _ = w.Write([]byte(`{"movies":[],"shows":[],"pagination":{"total":0,"has_more":false}}`))
+		case "/user/stats":
+			_, _ = w.Write([]byte(`{"stats":{"current_year":"2026","last_year":"2025","summary":{"year_runtime_hours":180,"year_movies":40,"year_shows":12,"year_episodes":220,"top_genre":{"name":"Crime","count":90,"pct":24.5}},"movies":{"year":40,"last_year":30,"all_time":400,"runtime_hours":780,"avg_rating":8.5},"shows":{"year":12,"last_year":10,"all_time":120,"completed":80,"in_progress":40,"avg_rating":8.9},"episodes":{"all_time":1500,"runtime_hours":1100},"runtime":{"year_hours":180,"year_days":7.5,"last_year_hours":150,"all_time_hours":1880,"all_time_days":78.3,"movie_hours":780,"episode_hours":1100},"genres":{"total":360,"items":[{"name":"Crime","count":90,"pct":24.5}]},"watch_activity":{"summary":{"total":{"active_days":65,"current_streak":6,"longest_streak":12}}}}}`))
+		case "/user/achievements":
+			_, _ = w.Write([]byte(`{"summary":{"unlocked":2,"total":135},"pinned":[],"achievements":[{"code":"cinephile.silver","family":"cinephile","tier":2,"tier_name":"silver","title":"Cinephile","description":"Watch 100 movies","icon":"film","threshold":100,"rarity_pct":7.26,"unlocked":true,"unlocked_at":"2026-01-10T00:00:00Z","pinned_order":null,"progress":100,"times_earned":1,"earned_this_year":false},{"code":"binge.bronze","family":"binge","tier":1,"tier_name":"bronze","title":"Binge Watcher","description":"Watch 100 episodes","icon":"tv","threshold":100,"rarity_pct":12.0,"unlocked":false,"unlocked_at":null,"pinned_order":null,"progress":80,"times_earned":0,"earned_this_year":true}]}`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	})
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:             filepath.Join(tmpDir, "state.json"),
+		logPath:               filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:        "https://mock.mdblist.local",
+		httpCli:               cli,
+		siloCli:               cli,
+		logger:                hclog.NewNullLogger(),
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 4),
+		discoverPosterCache:   make(map[int][]string),
+		discoverPosterEmptyAt: make(map[int]time.Time),
+		probedEmptyCount:      make(map[string]int),
+		state: PluginState{
+			MDBListAPIKey: "sup-key",
+			Rules:         make(map[int]*ListSyncRule),
+		},
+	}
+
+	if err := app.RefreshUserAndLists(context.Background()); err != nil {
+		t.Fatalf("RefreshUserAndLists failed: %v", err)
+	}
+	// Drain async poster backfill so TempDir cleanup succeeds cleanly.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && app.isPosterBackfillRunning() {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	app.mu.RLock()
+	prof := app.state.Profile
+	st := app.state.Stats
+	ach := app.state.Achievements
+	listCount := len(app.state.CachedLists)
+	app.mu.RUnlock()
+
+	if prof == nil || !prof.IsSupporter || listCount != 2 {
+		t.Fatalf("expected Supporter profile & 2 lists (Watchlist + own), got prof=%+v lists=%d", prof, listCount)
+	}
+	if st == nil || int(st.CurrentYear) != 2026 || int(st.LastYear) != 2025 || st.Runtime.AllTimeHours <= 0 || st.Summary.TopGenre.Name != "Crime" || st.Shows.Completed != 80 {
+		t.Fatalf("expected populated Stats from string current_year/last_year payload, got %+v", st)
+	}
+	if ach == nil || ach.Unlocked != 2 || len(ach.Badges) != 1 || !bool(ach.UpNext[0].EarnedThisYear) {
+		t.Fatalf("expected populated Achievements from boolean earned_this_year payload, got %+v", ach)
 	}
 }

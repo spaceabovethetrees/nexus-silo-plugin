@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -266,6 +267,14 @@ func achievementTierRank(ach MDBListAchievement) int {
 	default:
 		return 0
 	}
+}
+
+func truncateDiagnosticString(raw []byte, maxLen int) string {
+	s := strings.TrimSpace(string(raw))
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
 }
 
 func parseUserStats(raw []byte) (*MDBListStats, error) {
@@ -773,8 +782,14 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 	if statsErr != nil {
 		a.writeLog("WARN", "REFRESH", "Failed fetching MDBList watch stats", statsErr.Error())
 		statsPtr = prevStats
+	} else if len(bytes.TrimSpace(statsRaw)) == 0 {
+		a.writeLog("WARN", "REFRESH", "Empty MDBList watch stats response", "GET /user/stats returned 200 with empty body")
+		statsPtr = prevStats
 	} else if parsed, err := parseUserStats(statsRaw); err != nil {
-		a.writeLog("WARN", "REFRESH", "Failed parsing MDBList watch stats", err.Error())
+		a.writeLog("WARN", "REFRESH", "Failed parsing MDBList watch stats", fmt.Sprintf("%s (body=%s)", err.Error(), truncateDiagnosticString(statsRaw, 180)))
+		statsPtr = prevStats
+	} else if parsed == nil {
+		a.writeLog("WARN", "REFRESH", "MDBList watch stats returned null stats object", truncateDiagnosticString(statsRaw, 180))
 		statsPtr = prevStats
 	} else {
 		statsPtr = parsed
@@ -784,8 +799,11 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 	if achErr != nil {
 		a.writeLog("WARN", "REFRESH", "Failed fetching MDBList achievements", achErr.Error())
 		achPtr = prevAch
+	} else if len(bytes.TrimSpace(achRaw)) == 0 {
+		a.writeLog("WARN", "REFRESH", "Empty MDBList achievements response", "GET /user/achievements returned 200 with empty body")
+		achPtr = prevAch
 	} else if parsed, err := parseUserAchievements(achRaw); err != nil {
-		a.writeLog("WARN", "REFRESH", "Failed parsing MDBList achievements", err.Error())
+		a.writeLog("WARN", "REFRESH", "Failed parsing MDBList achievements", fmt.Sprintf("%s (body=%s)", err.Error(), truncateDiagnosticString(achRaw, 180)))
 		achPtr = prevAch
 	} else {
 		achPtr = parsed

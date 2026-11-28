@@ -1,6 +1,90 @@
 package main
 
-import "time"
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// FlexInt decodes JSON integers, quoted integer strings (e.g. "2026"), or null into int.
+type FlexInt int
+
+// UnmarshalJSON accepts integer literals, numeric strings, empty strings, or null.
+func (f *FlexInt) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*f = 0
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return err
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			*f = 0
+			return nil
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return err
+		}
+		*f = FlexInt(n)
+		return nil
+	}
+	var n int
+	if err := json.Unmarshal(trimmed, &n); err != nil {
+		return err
+	}
+	*f = FlexInt(n)
+	return nil
+}
+
+// FlexBool decodes JSON booleans, 0/1 integers, boolean strings, or null into bool.
+type FlexBool bool
+
+// UnmarshalJSON accepts boolean literals, 0/1 integers, string forms, or null.
+func (f *FlexBool) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*f = false
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return err
+		}
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "", "0", "false", "no":
+			*f = false
+			return nil
+		case "1", "true", "yes":
+			*f = true
+			return nil
+		default:
+			b, err := strconv.ParseBool(s)
+			if err != nil {
+				return err
+			}
+			*f = FlexBool(b)
+			return nil
+		}
+	}
+	if bytes.Equal(trimmed, []byte("true")) || bytes.Equal(trimmed, []byte("false")) {
+		*f = FlexBool(bytes.Equal(trimmed, []byte("true")))
+		return nil
+	}
+	var n int
+	if err := json.Unmarshal(trimmed, &n); err == nil {
+		*f = FlexBool(n != 0)
+		return nil
+	}
+	return json.Unmarshal(trimmed, (*bool)(f))
+}
 
 // WatchlistListID is the reserved sentinel ID used for the user's personal MDBList Watchlist.
 const WatchlistListID = -1
@@ -187,8 +271,8 @@ type MDBListWatchActivity struct {
 
 // MDBListStats captures the user's watch history statistics from GET /user/stats.
 type MDBListStats struct {
-	CurrentYear    int                  `json:"current_year"`
-	LastYear       int                  `json:"last_year"`
+	CurrentYear    FlexInt              `json:"current_year"`
+	LastYear       FlexInt              `json:"last_year"`
 	FirstWatchedAt string               `json:"first_watched_at"`
 	LastWatchedAt  string               `json:"last_watched_at"`
 	Summary        MDBListStatsSummary  `json:"summary"`
@@ -202,23 +286,23 @@ type MDBListStats struct {
 
 // MDBListAchievement represents a single badge or in-progress milestone from GET /user/achievements.
 type MDBListAchievement struct {
-	Code           string  `json:"code"`
-	Period         string  `json:"period"`
-	Family         string  `json:"family"`
-	Category       string  `json:"category"`
-	Tier           int     `json:"tier"`
-	TierName       string  `json:"tier_name"`
-	Title          string  `json:"title"`
-	Description    string  `json:"description"`
-	Icon           string  `json:"icon"`
-	Threshold      float64 `json:"threshold"`
-	RarityPct      float64 `json:"rarity_pct"`
-	Unlocked       bool    `json:"unlocked"`
-	UnlockedAt     string  `json:"unlocked_at"`
-	PinnedOrder    *int    `json:"pinned_order"`
-	Progress       float64 `json:"progress"`
-	TimesEarned    int     `json:"times_earned,omitempty"`
-	EarnedThisYear int     `json:"earned_this_year,omitempty"`
+	Code           string   `json:"code"`
+	Period         string   `json:"period"`
+	Family         string   `json:"family"`
+	Category       string   `json:"category"`
+	Tier           int      `json:"tier"`
+	TierName       string   `json:"tier_name"`
+	Title          string   `json:"title"`
+	Description    string   `json:"description"`
+	Icon           string   `json:"icon"`
+	Threshold      float64  `json:"threshold"`
+	RarityPct      float64  `json:"rarity_pct"`
+	Unlocked       bool     `json:"unlocked"`
+	UnlockedAt     string   `json:"unlocked_at"`
+	PinnedOrder    *int     `json:"pinned_order"`
+	Progress       float64  `json:"progress"`
+	TimesEarned    int      `json:"times_earned,omitempty"`
+	EarnedThisYear FlexBool `json:"earned_this_year,omitempty"`
 }
 
 // MDBListAchievementsSummary holds unlocked totals, top earned badges, and closest in-progress achievements.
