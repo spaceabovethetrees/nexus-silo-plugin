@@ -1033,6 +1033,7 @@ const (
 	posterServiceWorkers   = 8
 	posterServiceTimeout   = 9 * time.Second
 	discoverZeroCap        = 300
+	discoverScopedZeroCap  = 150
 	discoverQueryCap       = 150
 )
 
@@ -1124,36 +1125,119 @@ func cloneMDBListMeta(m MDBListMeta) MDBListMeta {
 	return cp
 }
 
+func cloneCatalogEntry(e CatalogEntry) CatalogEntry {
+	e.MDBListMeta = cloneMDBListMeta(e.MDBListMeta)
+	if len(e.Tags) > 0 {
+		tags := make(map[string]bool, len(e.Tags))
+		for k, v := range e.Tags {
+			tags[k] = v
+		}
+		e.Tags = tags
+	}
+	return e
+}
+
+func cloneCatalogEntries(src []CatalogEntry) []CatalogEntry {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]CatalogEntry, len(src))
+	for i := range src {
+		out[i] = cloneCatalogEntry(src[i])
+	}
+	return out
+}
+
 func cloneDiscoverIndex(src *DiscoverIndex) *DiscoverIndex {
 	if src == nil {
 		return nil
 	}
 	cp := &DiscoverIndex{
 		BuiltAt:        src.BuiltAt,
-		Entries:        make([]CatalogEntry, len(src.Entries)),
+		Entries:        cloneCatalogEntries(src.Entries),
+		TopPool:        cloneCatalogEntries(src.TopPool),
+		CuratedPool:    cloneCatalogEntries(src.CuratedPool),
 		ByID:           make(map[int]*CatalogEntry, len(src.Entries)),
 		ByOfficialSlug: make(map[string]*CatalogEntry, len(src.ByOfficialSlug)),
 	}
-	for i := range src.Entries {
-		e := src.Entries[i]
-		e.MDBListMeta = cloneMDBListMeta(e.MDBListMeta)
-		if len(e.Tags) > 0 {
-			tags := make(map[string]bool, len(e.Tags))
-			for k, v := range e.Tags {
-				tags[k] = v
-			}
-			e.Tags = tags
-		}
-		cp.Entries[i] = e
+	for i := range cp.Entries {
+		e := &cp.Entries[i]
 		if e.Tags["official"] {
 			if slug := strings.ToLower(strings.TrimSpace(e.Slug)); slug != "" {
-				cp.ByOfficialSlug[slug] = &cp.Entries[i]
+				cp.ByOfficialSlug[slug] = e
 			}
 		} else if e.ID > 0 {
-			cp.ByID[e.ID] = &cp.Entries[i]
+			cp.ByID[e.ID] = e
 		}
 	}
 	return cp
+}
+
+func buildZeroDiscoverPool(entries []CatalogEntry, byID map[int]*CatalogEntry, primaryRaw []MDBListMeta, mode string) []CatalogEntry {
+	seen := make(map[string]bool, len(entries))
+	pool := make([]CatalogEntry, 0, len(entries))
+
+	// Keep the direct /lists/top or /lists/curated slice at the front in exact upstream order.
+	for _, raw := range primaryRaw {
+		if raw.ID <= 0 {
+			continue
+		}
+		key := "id:" + strconv.Itoa(raw.ID)
+		if seen[key] {
+			continue
+		}
+		if e, ok := byID[raw.ID]; ok && e != nil {
+			seen[key] = true
+			pool = append(pool, *e)
+		}
+	}
+
+	// Supplement remaining slots from the unified DiscoverIndex pool (community + official lists), strictly deduplicated.
+	supp := make([]CatalogEntry, 0, len(entries))
+	for _, e := range entries {
+		var key string
+		if e.Tags["official"] {
+			slug := strings.ToLower(strings.TrimSpace(e.Slug))
+			if slug == "" {
+				continue
+			}
+			key = "official:" + slug
+		} else {
+			if e.ID <= 0 {
+				continue
+			}
+			key = "id:" + strconv.Itoa(e.ID)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		supp = append(supp, e)
+	}
+
+	hasDesc := func(m MDBListMeta) bool {
+		return m.Description != nil && strings.TrimSpace(*m.Description) != ""
+	}
+	sort.SliceStable(supp, func(i, j int) bool {
+		if mode == "curated" {
+			di, dj := hasDesc(supp[i].MDBListMeta), hasDesc(supp[j].MDBListMeta)
+			if di != dj {
+				return di
+			}
+		}
+		if supp[i].Likes != supp[j].Likes {
+			return supp[i].Likes > supp[j].Likes
+		}
+		if supp[i].Items != supp[j].Items {
+			return supp[i].Items > supp[j].Items
+		}
+		if supp[i].Name != supp[j].Name {
+			return supp[i].Name < supp[j].Name
+		}
+		return supp[i].ID < supp[j].ID
+	})
+
+	return append(pool, supp...)
 }
 
 func (a *App) getDiscoverIndex(ctx context.Context) *DiscoverIndex {
@@ -1374,6 +1458,8 @@ func (a *App) getDiscoverIndex(ctx context.Context) *DiscoverIndex {
 			idx.ByID[idx.Entries[i].ID] = &idx.Entries[i]
 		}
 	}
+	idx.TopPool = buildZeroDiscoverPool(idx.Entries, idx.ByID, topLists, "top")
+	idx.CuratedPool = buildZeroDiscoverPool(idx.Entries, idx.ByID, curLists, "curated")
 
 	if decodeOK || len(idx.Entries) > 0 {
 		a.discoverMu.Lock()
@@ -2073,16 +2159,21 @@ func (a *App) DiscoverMDBListWithMedia(ctx context.Context, mode, query, media s
 			break
 		}
 		idx := a.getDiscoverIndex(ctx)
-		lists := make([]MDBListMeta, 0)
-		for _, entry := range idx.Entries {
-			if entry.Tags["official"] || !entry.Tags[m] {
-				continue
-			}
+		pool := idx.TopPool
+		if m == "curated" {
+			pool = idx.CuratedPool
+		}
+		capLimit := discoverZeroCap
+		if mediaScope == "movie" || mediaScope == "show" {
+			capLimit = discoverScopedZeroCap
+		}
+		lists := make([]MDBListMeta, 0, min(capLimit, len(pool)))
+		for _, entry := range pool {
 			if matchesMediaScope(entry.MDBListMeta, mediaScope) {
 				lists = append(lists, entry.MDBListMeta)
-			}
-			if len(lists) >= discoverZeroCap {
-				break
+				if len(lists) >= capLimit {
+					break
+				}
 			}
 		}
 		candidateLists = lists

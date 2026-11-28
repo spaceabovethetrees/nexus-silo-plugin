@@ -152,7 +152,6 @@
   "achTitle": "Prestationer & märken",
   "achUnlockedRatio": "{unlocked} / {total} upplåsta",
   "achUpNext": "Nästa mål",
-  "achRarity": "{pct}% sällsynthet",
   "badgePinned": "Fäst",
   "badgeWatchlist": "Bevakningslista",
   "badgeOfficial": "OFFICIELL",
@@ -180,9 +179,6 @@
   "discoverErr": "Kunde inte hämta listor: {msg}",
   "requestFailed": "Begäran misslyckades",
   "discoverResultsCount": "{count} listor",
-  "freeTierWarningTitle": "Du använder den kostnadsfria MDBList API-nivån",
-  "freeTierWarningBody": "Begränsad till {used} / {limit} förfrågningar/dag — Du kan få slut på krediter om du använder detta plugin flitigt.",
-  "freeTierWarningLink": "Läs mer om hur du stöttar MDBList och blir supporter med högre API-gränser ↗",
   "notAffiliatedNotice": "Utvecklarna av detta tillägg är inte på något sätt knutna till MDBList.com.",
   "heroToggleTitle": "Växla bakgrundsbild",
   "heroCycleTitle": "Bakgrund: {title} — Nästa",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} pågående",
   "achRarityUsers": "{pct}% av användare",
   "achUnlockedOn": "Upplåst {date}",
-  "kpiHoursShort": "{hours}h"
+  "kpiHoursShort": "{hours}h",
+  "supporterGateTitle": "Du är inte Patron på MDBList",
+  "supporterGateBody": "MDBList Nexus är exklusivt för Basic-, Standard-, Plus- eller VIP-patrons på MDBList.com.",
+  "supporterGateCta": "Bli Patron på MDBList.com ↗",
+  "supporterGateDisclaimer": "Ansvarsfriskrivning: Utvecklarna av MDBList Nexus har ingen koppling till MDBList.com."
 }

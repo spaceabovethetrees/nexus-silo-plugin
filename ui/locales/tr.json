@@ -152,7 +152,6 @@
   "achTitle": "Başarımlar ve Rozetler",
   "achUnlockedRatio": "{unlocked} / {total} açıldı",
   "achUpNext": "Sıradakiler",
-  "achRarity": "%{pct} nadirlik",
   "badgePinned": "Sabitlendi",
   "badgeWatchlist": "İzleme Listesi",
   "badgeOfficial": "RESMÎ",
@@ -180,9 +179,6 @@
   "discoverErr": "Listeler alınamadı: {msg}",
   "requestFailed": "İstek başarısız oldu",
   "discoverResultsCount": "{count} liste",
-  "freeTierWarningTitle": "Ücretsiz MDBList API kullanıyorsunuz",
-  "freeTierWarningBody": "Günde {used} / {limit} istekle sınırlıdır — Bu eklentiyi yoğun kullanırsanız kredileriniz tükenebilir.",
-  "freeTierWarningLink": "MDBList'i nasıl destekleyeceğiniz ve daha yüksek API limitleriyle destekçi olacağınız hakkında daha fazla bilgi edinin ↗",
   "notAffiliatedNotice": "Bu eklentinin geliştiricileri hiçbir şekilde MDBList.com ile bağlantılı değildir.",
   "heroToggleTitle": "Arka plan görselini aç/kapat",
   "heroCycleTitle": "Arka plan: {title} — Sonraki",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} devam ediyor",
   "achRarityUsers": "Kullanıcıların %{pct}'i",
   "achUnlockedOn": "Kazanıldı: {date}",
-  "kpiHoursShort": "{hours}sa"
+  "kpiHoursShort": "{hours}sa",
+  "supporterGateTitle": "MDBList üzerinde Patron değilsiniz",
+  "supporterGateBody": "MDBList Nexus yalnızca MDBList.com Basic, Standard, Plus veya VIP patronları içindir.",
+  "supporterGateCta": "MDBList.com'da Patron Olun ↗",
+  "supporterGateDisclaimer": "Sorumluluk Reddi: MDBList Nexus geliştiricilerinin MDBList.com ile hiçbir bağlantısı yoktur."
 }

@@ -152,7 +152,6 @@
   "achTitle": "Pasiekimai ir ženkleliai",
   "achUnlockedRatio": "Atrakinta {unlocked} / {total}",
   "achUpNext": "Kiti tikslai",
-  "achRarity": "{pct}% retumas",
   "badgePinned": "Prisegta",
   "badgeWatchlist": "Norimų sąrašas",
   "badgeOfficial": "OFICIALUS",
@@ -180,9 +179,6 @@
   "discoverErr": "Nepavyko gauti sąrašų: {msg}",
   "requestFailed": "Užklausa nepavyko",
   "discoverResultsCount": "{count} sąrašai",
-  "freeTierWarningTitle": "Naudojate nemokamą MDBList API",
-  "freeTierWarningBody": "Ribojama iki {used} / {limit} užklausų per dieną — Intensyviai naudojant šį įskiepį kreditai gali baigtis.",
-  "freeTierWarningLink": "Sužinokite daugiau, kaip paremti MDBList ir tapti rėmėju su didesniais API limitais ↗",
   "notAffiliatedNotice": "Šio įskiepio kūrėjai niekaip nesusiję su MDBList.com.",
   "heroToggleTitle": "Įjungti / išjungti fono vaizdą",
   "heroCycleTitle": "Fonas: {title} — Kitas",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} žiūrima",
   "achRarityUsers": "{pct}% naudotojų",
   "achUnlockedOn": "Atrakinta {date}",
-  "kpiHoursShort": "{hours}val"
+  "kpiHoursShort": "{hours}val",
+  "supporterGateTitle": "Nesate MDBList Patron",
+  "supporterGateBody": "MDBList Nexus skirtas tik MDBList.com Basic, Standard, Plus arba VIP lygio Patron nariams.",
+  "supporterGateCta": "Tapti Patron svetainėje MDBList.com ↗",
+  "supporterGateDisclaimer": "Atsakomybės apribojimas: MDBList Nexus kūrėjai nėra susiję su MDBList.com."
 }

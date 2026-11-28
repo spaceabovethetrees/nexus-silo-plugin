@@ -152,7 +152,6 @@
   "achTitle": "Sasniegumi un nozīmītes",
   "achUnlockedRatio": "Atbloķēti {unlocked} / {total}",
   "achUpNext": "Nākamie mērķi",
-  "achRarity": "{pct}% retums",
   "badgePinned": "Piesprausts",
   "badgeWatchlist": "Skatīšanās saraksts",
   "badgeOfficial": "OFICIĀLS",
@@ -180,9 +179,6 @@
   "discoverErr": "Neizdevās iegūt sarakstus: {msg}",
   "requestFailed": "Pieprasījums neizdevās",
   "discoverResultsCount": "{count} saraksti",
-  "freeTierWarningTitle": "Jūs izmantojat bezmaksas MDBList API",
-  "freeTierWarningBody": "Ierobežots līdz {used} / {limit} pieprasījumiem/dienā — Intensīvi lietojot šo spraudni, pieejamais limits var beigties.",
-  "freeTierWarningLink": "Uzziniet vairāk par to, kā atbalstīt MDBList un kļūt par atbalstītāju ar augstākiem API limitiem ↗",
   "notAffiliatedNotice": "Šī spraudņa izstrādātāji nekādā veidā nav saistīti ar MDBList.com.",
   "heroToggleTitle": "Ieslēgt/izslēgt fona attēlu",
   "heroCycleTitle": "Fons: {title} — Nākamais",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} procesā",
   "achRarityUsers": "{pct}% lietotāju",
   "achUnlockedOn": "Atbloķēts {date}",
-  "kpiHoursShort": "{hours}h"
+  "kpiHoursShort": "{hours}h",
+  "supporterGateTitle": "Jūs neesat MDBList Patron",
+  "supporterGateBody": "MDBList Nexus ir paredzēts tikai MDBList.com Basic, Standard, Plus vai VIP līmeņa Patron lietotājiem.",
+  "supporterGateCta": "Kļūt par Patron vietnē MDBList.com ↗",
+  "supporterGateDisclaimer": "Atruna: MDBList Nexus izstrādātāji nav nekādā veidā saistīti ar MDBList.com."
 }

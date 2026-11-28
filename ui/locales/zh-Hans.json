@@ -152,7 +152,6 @@
   "achTitle": "成就与徽章",
   "achUnlockedRatio": "已解锁 {unlocked} / {total}",
   "achUpNext": "即将达成",
-  "achRarity": "{pct}% 稀有度",
   "badgePinned": "已置顶",
   "badgeWatchlist": "想看清单",
   "badgeOfficial": "官方",
@@ -180,9 +179,6 @@
   "discoverErr": "无法获取列表: {msg}",
   "requestFailed": "请求失败",
   "discoverResultsCount": "{count} 个列表",
-  "freeTierWarningTitle": "您正在使用免费的 MDBList API",
-  "freeTierWarningBody": "每日限额为 {used} / {limit} 次请求 — 如果频繁使用此插件，额度可能会耗尽。",
-  "freeTierWarningLink": "了解如何支持 MDBList 并成为拥有更高 API 限额的支持者 ↗",
   "notAffiliatedNotice": "本插件的开发者与 MDBList.com 没有任何关联。",
   "heroToggleTitle": "切换背景图像",
   "heroCycleTitle": "背景: {title} — 下一个",
@@ -195,5 +191,9 @@
   "statInProgressShows": "在看 {count}",
   "achRarityUsers": "{pct}% 的用户",
   "achUnlockedOn": "{date} 解锁",
-  "kpiHoursShort": "{hours}小时"
+  "kpiHoursShort": "{hours}小时",
+  "supporterGateTitle": "您不是 MDBList Patron 会员",
+  "supporterGateBody": "MDBList Nexus 专供 MDBList.com 的 Basic、Standard、Plus 或 VIP 赞助会员使用。",
+  "supporterGateCta": "前往 MDBList.com 成为 Patron ↗",
+  "supporterGateDisclaimer": "免责声明：MDBList Nexus 的开发者与 MDBList.com 没有任何关联。"
 }

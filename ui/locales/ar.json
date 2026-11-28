@@ -152,7 +152,6 @@
   "achTitle": "الإنجازات والشارات",
   "achUnlockedRatio": "تم فتح {unlocked} / {total}",
   "achUpNext": "التالي",
-  "achRarity": "ندرة {pct}%",
   "badgePinned": "مثبتة",
   "badgeWatchlist": "قائمة المشاهدة",
   "badgeOfficial": "رسمي",
@@ -180,9 +179,6 @@
   "discoverErr": "تعذر جلب القوائم: {msg}",
   "requestFailed": "فشل الطلب",
   "discoverResultsCount": "{count} قائمة",
-  "freeTierWarningTitle": "أنت تستخدم واجهة MDBList API المجانية",
-  "freeTierWarningBody": "محدود بـ {used} / {limit} طلبًا/يوم — قد تنفد حصتك عند استخدام هذه الإضافة بكثافة.",
-  "freeTierWarningLink": "اقرأ المزيد حول كيفية دعم MDBList والحصول على حدود API أعلى كداعم ↗",
   "notAffiliatedNotice": "لا يرتبط مطوّرو هذه الإضافة بأي شكل من الأشكال بموقع MDBList.com.",
   "heroToggleTitle": "تبديل صورة الخلفية",
   "heroCycleTitle": "الخلفية: {title} — التالي",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} قيد المشاهدة",
   "achRarityUsers": "{pct}% من المستخدمين",
   "achUnlockedOn": "فُتح {date}",
-  "kpiHoursShort": "{hours}س"
+  "kpiHoursShort": "{hours}س",
+  "supporterGateTitle": "أنت لست Patron على MDBList",
+  "supporterGateBody": "تطبيق MDBList Nexus مخصص حصريًا لمشتركي Patron من فئة Basic أو Standard أو Plus أو VIP على MDBList.com.",
+  "supporterGateCta": "كن Patron على MDBList.com ↗",
+  "supporterGateDisclaimer": "إخلاء مسؤولية: مطورو MDBList Nexus لا تربطهم أي صلة بموقع MDBList.com."
 }

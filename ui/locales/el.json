@@ -152,7 +152,6 @@
   "achTitle": "Επιτεύγματα & σήματα",
   "achUnlockedRatio": "{unlocked} / {total} ξεκλειδωμένα",
   "achUpNext": "Επόμενα",
-  "achRarity": "{pct}% σπανιότητα",
   "badgePinned": "Καρφιτσωμένη",
   "badgeWatchlist": "Λίστα παρακολούθησης",
   "badgeOfficial": "ΕΠΙΣΗΜΟ",
@@ -180,9 +179,6 @@
   "discoverErr": "Αδυναμία ανάκτησης λιστών: {msg}",
   "requestFailed": "Το αίτημα απέτυχε",
   "discoverResultsCount": "{count} λίστες",
-  "freeTierWarningTitle": "Χρησιμοποιείτε το δωρεάν MDBList API",
-  "freeTierWarningBody": "Περιορισμός σε {used} / {limit} αιτήματα/ημέρα — Ενδέχεται να εξαντλήσετε τις μονάδες σας αν χρησιμοποιείτε εντατικά αυτό το πρόσθετο.",
-  "freeTierWarningLink": "Διαβάστε περισσότερα για το πώς να υποστηρίξετε το MDBList και να γίνετε supporter με υψηλότερα όρια API ↗",
   "notAffiliatedNotice": "Οι προγραμματιστές αυτού του πρόσθετου δεν συνδέονται με κανέναν τρόπο με το MDBList.com.",
   "heroToggleTitle": "Εναλλαγή εικόνας φόντου",
   "heroCycleTitle": "Φόντο: {title} — Επόμενο",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} σε εξέλιξη",
   "achRarityUsers": "{pct}% των χρηστών",
   "achUnlockedOn": "Ξεκλειδώθηκε {date}",
-  "kpiHoursShort": "{hours}ω"
+  "kpiHoursShort": "{hours}ω",
+  "supporterGateTitle": "Δεν είστε Patron στο MDBList",
+  "supporterGateBody": "Το MDBList Nexus προορίζεται αποκλειστικά για Basic, Standard, Plus ή VIP patrons του MDBList.com.",
+  "supporterGateCta": "Γίνετε Patron στο MDBList.com ↗",
+  "supporterGateDisclaimer": "Αποποίηση ευθύνης: Οι προγραμματιστές του MDBList Nexus δεν έχουν καμία σχέση με το MDBList.com."
 }

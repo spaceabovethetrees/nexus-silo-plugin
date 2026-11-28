@@ -152,7 +152,6 @@
   "achTitle": "Dosežki in značke",
   "achUnlockedRatio": "Odklenjeno {unlocked} / {total}",
   "achUpNext": "Naslednji cilji",
-  "achRarity": "{pct}% redkost",
   "badgePinned": "Pripeto",
   "badgeWatchlist": "Seznam za ogled",
   "badgeOfficial": "URADNO",
@@ -180,9 +179,6 @@
   "discoverErr": "Seznamov ni bilo mogoče pridobiti: {msg}",
   "requestFailed": "Zahteva ni uspela",
   "discoverResultsCount": "{count} seznamov",
-  "freeTierWarningTitle": "Uporabljate brezplačni API MDBList",
-  "freeTierWarningBody": "Omejeno na {used} / {limit} zahtevkov/dan — Pri intenzivni uporabi tega vtičnika vam lahko zmanjka kreditov.",
-  "freeTierWarningLink": "Preberite več o tem, kako podpreti MDBList in postati podpornik z višjimi omejitvami API ↗",
   "notAffiliatedNotice": "Razvijalci tega vtičnika niso na noben način povezani z MDBList.com.",
   "heroToggleTitle": "Preklopi sliko v ozadju",
   "heroCycleTitle": "Ozadje: {title} — Naslednje",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} v teku",
   "achRarityUsers": "{pct}% uporabnikov",
   "achUnlockedOn": "Odklenjeno {date}",
-  "kpiHoursShort": "{hours}u"
+  "kpiHoursShort": "{hours}u",
+  "supporterGateTitle": "Niste Patron na MDBList",
+  "supporterGateBody": "MDBList Nexus je namenjen izključno podpornikom Basic, Standard, Plus ali VIP na MDBList.com.",
+  "supporterGateCta": "Postanite Patron na MDBList.com ↗",
+  "supporterGateDisclaimer": "Omejitev odgovornosti: Razvijalci vtičnika MDBList Nexus niso povezani z MDBList.com."
 }

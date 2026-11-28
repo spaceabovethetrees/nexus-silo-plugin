@@ -152,7 +152,6 @@
   "achTitle": "ความสำเร็จและเหรียญตรา",
   "achUnlockedRatio": "ปลดล็อก {unlocked} / {total}",
   "achUpNext": "เป้าหมายถัดไป",
-  "achRarity": "หายาก {pct}%",
   "badgePinned": "ปักหมุด",
   "badgeWatchlist": "รายการเฝ้าดู",
   "badgeOfficial": "ทางการ",
@@ -180,9 +179,6 @@
   "discoverErr": "ไม่สามารถดึงรายการได้: {msg}",
   "requestFailed": "คำขอล้มเหลว",
   "discoverResultsCount": "{count} รายการ",
-  "freeTierWarningTitle": "คุณกำลังใช้ MDBList API แบบฟรี",
-  "freeTierWarningBody": "จำกัดที่ {used} / {limit} คำขอ/วัน — เครดิตของคุณอาจหมดหากใช้งานปลั๊กอินนี้บ่อยครั้ง",
-  "freeTierWarningLink": "อ่านเพิ่มเติมเกี่ยวกับวิธีสนับสนุน MDBList และเป็น Supporter เพื่อรับลิมิต API ที่สูงขึ้น ↗",
   "notAffiliatedNotice": "ผู้พัฒนาปลั๊กอินนี้ไม่มีส่วนเกี่ยวข้องใดๆ กับ MDBList.com",
   "heroToggleTitle": "เปิด/ปิดภาพพื้นหลัง",
   "heroCycleTitle": "พื้นหลัง: {title} — ถัดไป",
@@ -195,5 +191,9 @@
   "statInProgressShows": "กำลังดู {count}",
   "achRarityUsers": "{pct}% ของผู้ใช้",
   "achUnlockedOn": "ปลดล็อกเมื่อ {date}",
-  "kpiHoursShort": "{hours}ชม."
+  "kpiHoursShort": "{hours}ชม.",
+  "supporterGateTitle": "คุณยังไม่ได้เป็น Patron บน MDBList",
+  "supporterGateBody": "MDBList Nexus มีไว้สำหรับสมาชิก Patron ระดับ Basic, Standard, Plus หรือ VIP ของ MDBList.com เท่านั้น",
+  "supporterGateCta": "สมัครเป็น Patron บน MDBList.com ↗",
+  "supporterGateDisclaimer": "ข้อจำกัดความรับผิดชอบ: ผู้พัฒนา MDBList Nexus ไม่มีความเกี่ยวข้องใด ๆ กับ MDBList.com"
 }

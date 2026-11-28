@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -227,8 +228,8 @@ func TestZeroQueryDiscoverBrowse(t *testing.T) {
 	}
 
 	curatedZero, err := app.DiscoverMDBList(context.Background(), "curated", "")
-	if err != nil || len(curatedZero) != 1 || curatedZero[0].ID != 705 {
-		t.Fatalf("expected curated results, got err=%v results=%+v", err, curatedZero)
+	if err != nil || len(curatedZero) != 5 || curatedZero[0].ID != 705 {
+		t.Fatalf("expected curated list 705 first with deduplicated supplement up to 5 items, got err=%v results=%+v", err, curatedZero)
 	}
 }
 
@@ -310,8 +311,8 @@ func TestTierDetectionStillMarksFreeAndUnlocksFullEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("discover failed: %v", err)
 	}
-	if len(freeRes) != 35 || posterCalls.Load() != 30 {
-		t.Fatalf("expected unthrottled discover to return 35 items with 30 poster fetches, got %d items and %d fetches", len(freeRes), posterCalls.Load())
+	if len(freeRes) != 36 || posterCalls.Load() != 30 {
+		t.Fatalf("expected unthrottled discover to return 36 items (35 top + 1 cached public list) with 30 poster fetches, got %d items and %d fetches", len(freeRes), posterCalls.Load())
 	}
 
 	posterCalls.Store(0)
@@ -418,8 +419,8 @@ func TestUnifiedDiscoverPoolInModeSearchPostersAndNegativeCache(t *testing.T) {
 
 	// All 4 zero-query browse modes + in-mode searches reuse a single pooled fetch.
 	topAll, err := app.DiscoverMDBList(context.Background(), "top", "")
-	if err != nil || len(topAll) != 3 {
-		t.Fatalf("expected 3 top items, got err=%v len=%d", err, len(topAll))
+	if err != nil || len(topAll) != 4 || topAll[0].ID != 901 || topAll[1].ID != 902 || topAll[2].ID != 903 {
+		t.Fatalf("expected 3 primary top items + 1 curated supplement (4 total), got err=%v len=%d", err, len(topAll))
 	}
 	if _, err := app.DiscoverMDBList(context.Background(), "curated", ""); err != nil {
 		t.Fatalf("curated failed: %v", err)
@@ -798,13 +799,18 @@ func TestMediaScopePreSliceFilteringAndCreatorPool(t *testing.T) {
 		}
 	}
 
-	// Curated with Show filter includes empty-mediatype "Top TV Series" and excludes "Best Thriller Films" & "Movies & Shows".
+	// Curated with Show filter places curated "Top TV Series" (3002) first, supplements with show lists, and excludes movie & mixed lists.
 	curShows, err := app.DiscoverMDBListWithMedia(context.Background(), "curated", "", "show")
 	if err != nil {
 		t.Fatalf("curated show discover failed: %v", err)
 	}
-	if len(curShows) != 1 || curShows[0].ID != 3002 {
-		t.Fatalf("expected only list 3002 ('Top TV Series') for curated+show, got %+v", curShows)
+	if len(curShows) != 31 || curShows[0].ID != 3002 {
+		t.Fatalf("expected curated list 3002 first + 30 show supplements (31 total) for curated+show, got len=%d first=%+v", len(curShows), curShows)
+	}
+	for _, r := range curShows {
+		if r.ID == 3001 || r.ID == 3003 || (r.MediaType != nil && *r.MediaType == "movie") {
+			t.Fatalf("unexpected non-show entry in curated+show results: %+v", r)
+		}
 	}
 }
 
@@ -1374,5 +1380,195 @@ func TestRefreshUserAndListsPopulatesStatsAndAchievements(t *testing.T) {
 	}
 	if ach == nil || ach.Unlocked != 2 || len(ach.Badges) != 1 || !bool(ach.UpNext[0].EarnedThisYear) {
 		t.Fatalf("expected populated Achievements from boolean earned_this_year payload, got %+v", ach)
+	}
+}
+
+func TestTopAndCuratedExpandTo300WithPreSliceMediaFilter(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/lists/top":
+			entries := make([]map[string]any, 0, 50)
+			for i := 1; i <= 50; i++ {
+				mt := "movie"
+				if i%2 == 0 {
+					mt = "show"
+				}
+				entries = append(entries, map[string]any{
+					"id":        10000 + i,
+					"name":      fmt.Sprintf("Official Top %d", i),
+					"user_name": fmt.Sprintf("topuser%d", i),
+					"mediatype": mt,
+					"likes":     10000 - i,
+					"items":     40,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(entries)
+		case "/lists/curated":
+			entries := make([]map[string]any, 0, 50)
+			for i := 1; i <= 50; i++ {
+				mt := "movie"
+				if i%2 == 0 {
+					mt = "show"
+				}
+				entries = append(entries, map[string]any{
+					"id":          20000 + i,
+					"name":        fmt.Sprintf("Official Curated %d", i),
+					"user_name":   fmt.Sprintf("curuser%d", i),
+					"description": "Staff selection",
+					"mediatype":   mt,
+					"likes":       9000 - i,
+					"items":       35,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(entries)
+		case "/lists/official":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 1, "slug": "latest-movies", "name": "Latest Movies", "user_name": "official", "category": "official", "type": "official", "description": "Latest releases", "mediatype": "mixed", "items": 100, "movies": 60, "shows": 40},
+				{"id": 2, "slug": "trending-shows", "name": "Trending TV", "user_name": "official", "category": "official", "type": "official", "description": "Trending TV", "mediatype": "mixed", "items": 80, "movies": 40, "shows": 40},
+			})
+		case "/lists/search":
+			q := r.URL.Query().Get("query")
+			entries := make([]map[string]any, 0, 50)
+			// Return deterministic pools across seed queries with intentional ID overlap to test strict deduplication.
+			base := 30000
+			switch q {
+			case "movies":
+				base = 30000
+			case "tv shows":
+				base = 30040 // overlaps 30041..30050 intentionally
+			case "series":
+				base = 30100
+			case "anime":
+				base = 30200
+			case "franchise":
+				base = 30300
+			case "saga":
+				base = 30400
+			case "universe":
+				base = 30500
+			case "trilogy":
+				base = 30600
+			default:
+				_ = json.NewEncoder(w).Encode([]any{})
+				return
+			}
+			for i := 1; i <= 50; i++ {
+				id := base + i
+				mt := "movie"
+				if id%2 == 0 {
+					mt = "show"
+				}
+				entry := map[string]any{
+					"id":        id,
+					"name":      fmt.Sprintf("Pool List %d", id),
+					"user_name": fmt.Sprintf("pooluser%d", id%40),
+					"mediatype": mt,
+					"likes":     1000 + (id % 500),
+					"items":     25,
+				}
+				// Mark a subset of high-signal lists with rich descriptions for Curated ranking checks.
+				if i <= 10 {
+					entry["description"] = fmt.Sprintf("Editor pick notes for %d", id)
+				}
+				entries = append(entries, entry)
+			}
+			_ = json.NewEncoder(w).Encode(entries)
+		default:
+			_, _ = w.Write([]byte(`{"movies":[{"id":1,"rank":1,"poster":"/p.jpg"}],"shows":[],"pagination":{"total":1,"has_more":false}}`))
+		}
+	})
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:             filepath.Join(tmpDir, "state.json"),
+		logPath:               filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:        "https://mock.mdblist.local",
+		httpCli:               cli,
+		siloCli:               cli,
+		logger:                hclog.NewNullLogger(),
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 4),
+		discoverPosterCache:   make(map[int][]string),
+		discoverPosterEmptyAt: make(map[int]time.Time),
+		state: PluginState{
+			MDBListAPIKey: "sup-key",
+			Rules:         make(map[int]*ListSyncRule),
+		},
+	}
+
+	// Zero-query Top Lists & Curated (All) both expand to 300 deduplicated results with primary 50 in front.
+	for _, mode := range []string{"top", "curated"} {
+		resAll, err := app.DiscoverMDBListWithMedia(context.Background(), mode, "", "all")
+		if err != nil {
+			t.Fatalf("%s(all) failed: %v", mode, err)
+		}
+		if len(resAll) != 300 {
+			t.Fatalf("expected 300 deduplicated items for %s(all), got %d", mode, len(resAll))
+		}
+		seenIDs := make(map[string]bool, len(resAll))
+		for _, item := range resAll {
+			key := fmt.Sprintf("id:%d", item.ID)
+			if isOfficialMeta(item.MDBListMeta) {
+				key = "official:" + strings.ToLower(item.Slug)
+			}
+			if seenIDs[key] {
+				t.Fatalf("duplicate entry %s in %s(all)", key, mode)
+			}
+			seenIDs[key] = true
+		}
+
+		wantPrefix := 10000
+		if mode == "curated" {
+			wantPrefix = 20000
+		}
+		for i := 0; i < 50; i++ {
+			if resAll[i].ID != wantPrefix+i+1 {
+				t.Fatalf("%s[%d] expected upstream order ID %d, got %d", mode, i, wantPrefix+i+1, resAll[i].ID)
+			}
+		}
+
+		// Top Lists supplements sort by Likes desc; Curated supplements rank description-bearing lists ahead of blank ones.
+		if mode == "top" {
+			for i := 51; i < len(resAll); i++ {
+				if resAll[i].Likes > resAll[i-1].Likes {
+					t.Fatalf("expected top supplements sorted by Likes desc at [%d]=%d > [%d]=%d", i, resAll[i].Likes, i-1, resAll[i-1].Likes)
+				}
+			}
+		} else {
+			seenBlankDesc := false
+			for i := 50; i < len(resAll); i++ {
+				hasDesc := resAll[i].Description != nil && strings.TrimSpace(*resAll[i].Description) != ""
+				if !hasDesc {
+					seenBlankDesc = true
+				} else if seenBlankDesc {
+					t.Fatalf("expected curated high-signal (description) supplements grouped before blank-description entries at index %d", i)
+				}
+			}
+		}
+
+		// Movies and TV Shows pre-filter before slicing and each return 150 matching results.
+		for _, scope := range []string{"movie", "show"} {
+			scoped, err := app.DiscoverMDBListWithMedia(context.Background(), mode, "", scope)
+			if err != nil {
+				t.Fatalf("%s(%s) failed: %v", mode, scope, err)
+			}
+			if len(scoped) != 150 {
+				t.Fatalf("expected 150 pre-filtered items for %s(%s), got %d", mode, scope, len(scoped))
+			}
+			for _, item := range scoped {
+				if !matchesMediaScope(item.MDBListMeta, scope) {
+					t.Fatalf("non-%s item leaked into %s(%s): %+v", scope, mode, scope, item.MDBListMeta)
+				}
+			}
+		}
 	}
 }

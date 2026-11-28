@@ -192,7 +192,7 @@ function applyStaticTranslations() {
   document.getElementById("discoverSubtitle").textContent = t("discoverSubtitle");
   document.getElementById("btnDiscoverPopClose").title = t("discoverClose");
   renderDiscoverControls();
-  renderFreeTierWarning();
+  renderSupporterGate();
   renderPersonalOverview();
   renderHeroBackdrop();
   renderFooter();
@@ -554,6 +554,7 @@ async function loadState(captureInitialOrder = false) {
   renderAutoEventSwitch();
   renderStatusFilter();
   renderHeroBackdrop();
+  renderSupporterGate();
   if (state.has_mdblist_key && (!Array.isArray(state.hero_backdrops) || state.hero_backdrops.length === 0) && !heroRetryScheduled) {
     heroRetryScheduled = true;
     setTimeout(() => { loadState(false).catch(() => {}); }, 2500);
@@ -584,15 +585,6 @@ function scheduleBackfillPoll() {
     renderKPIs();
     render();
   }, 2200);
-}
-
-function isSupporterAccount(profile, rateLimit) {
-  if (!profile) return false;
-  if (profile.is_supporter === true) return true;
-  const plan = String(profile.plan || "").trim().toLowerCase();
-  if (plan && plan !== "free") return true;
-  if (rateLimit && Number(rateLimit.limit || 0) > 1000) return true;
-  return false;
 }
 
 function renderHeroBackdrop() {
@@ -650,24 +642,31 @@ function cycleHeroBackdrop() {
   renderHeroBackdrop();
 }
 
-function renderFreeTierWarning() {
-  const el = document.getElementById("freeTierWarning");
-  if (!el) return;
+function renderSupporterGate() {
+  const overlay = document.getElementById("supporterGateOverlay");
+  const workspace = document.getElementById("mainWorkspace");
+  if (!overlay) return;
+
+  const titleEl = document.getElementById("supporterGateTitle");
+  const bodyEl = document.getElementById("supporterGateBody");
+  const ctaEl = document.getElementById("supporterGateCta");
+  const discEl = document.getElementById("supporterGateDisclaimer");
+  if (titleEl) titleEl.textContent = t("supporterGateTitle");
+  if (bodyEl) bodyEl.textContent = t("supporterGateBody");
+  if (ctaEl) ctaEl.textContent = t("supporterGateCta");
+  if (discEl) discEl.textContent = t("supporterGateDisclaimer");
+
   const profile = state.profile;
-  const q = state.rate_limit || {};
-  if (!profile || isSupporterAccount(profile, q)) {
-    el.style.display = "none";
-    el.innerHTML = "";
-    return;
+  const plan = profile ? String(profile.plan || "").trim().toLowerCase() : "";
+  const isFree = Boolean(profile) && !profile.is_supporter && (!plan || plan === "free");
+
+  overlay.classList.toggle("hidden", !isFree);
+  document.body.classList.toggle("supporter-gated", isFree);
+  if (workspace) {
+    workspace.inert = isFree;
+    if (isFree) workspace.setAttribute("aria-hidden", "true");
+    else workspace.removeAttribute("aria-hidden");
   }
-  const usedStr = Number(q.used || 0).toLocaleString(currentLang);
-  const limitStr = Number(q.limit > 0 ? q.limit : 1000).toLocaleString(currentLang);
-  const supporterUrl = "https://mdblist.com/supporter/";
-  el.style.display = "flex";
-  el.innerHTML = `
-    <div class="free-tier-warning-title">${escapeHtml(t("freeTierWarningTitle"))}</div>
-    <div class="free-tier-warning-line">${escapeHtml(t("freeTierWarningBody", { used: usedStr, limit: limitStr }))} <a href="${supporterUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("freeTierWarningLink"))}</a></div>
-  `;
 }
 
 function renderFooter() {
@@ -677,7 +676,7 @@ function renderFooter() {
   footer.innerHTML = `
     <span>${escapeHtml(t("notAffiliatedNotice"))}</span>
     <span>·</span>
-    <a href="${supporterUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("freeTierWarningLink"))}</a>
+    <a href="${supporterUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("supporterGateCta"))}</a>
   `;
 }
 
@@ -731,9 +730,9 @@ const ACH_ICON_PATHS = {
   gem: '<polygon points="6 4 18 4 22 9 12 20 2 9 6 4"/><path d="M2 9h20M12 4l-2 5 2 11 2-11-2-5"/>'
 };
 
-function achIconSVG(iconName) {
+function achIconSVG(iconName, size = 14) {
   const inner = ACH_ICON_PATHS[String(iconName || "").toLowerCase()] || ACH_ICON_PATHS.star;
-  return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 }
 
 let currentAchMap = new Map();
@@ -745,17 +744,24 @@ function showAchTooltip(el) {
   const b = currentAchMap.get(code);
   if (!b) return;
 
-  const tierTxt = String(b.tier_name || "").trim();
+  const tierTxt = String(b.tier_name || "").trim() || ({ 5: "diamond", 4: "platinum", 3: "gold", 2: "silver", 1: "bronze" }[Number(b.tier)] || "");
   const capTier = tierTxt ? tierTxt.charAt(0).toUpperCase() + tierTxt.slice(1) : "";
+  const pinStar = b.pinned_order !== null && b.pinned_order !== undefined ? "★ " : "";
   const unlockedDate = b.unlocked_at ? formatDateTime(b.unlocked_at) : "";
+  const rarityText = b.rarity_pct > 0 ? t("achRarityUsers", { pct: Number(b.rarity_pct).toFixed(1) }) : "";
+  const footText = unlockedDate
+    ? t("achUnlockedOn", { date: unlockedDate })
+    : (b.threshold > 0 ? `${Number(b.progress || 0).toLocaleString(currentLang)} / ${Number(b.threshold || 0).toLocaleString(currentLang)}` : "");
 
   tip.innerHTML = `
-    <div class="ach-tooltip-head">${escapeHtml(b.title)}${capTier ? ` · ${escapeHtml(capTier)}` : ""}</div>
+    <div class="ach-tooltip-head">${pinStar}${escapeHtml(b.title)}${capTier ? ` · ${escapeHtml(capTier)}` : ""}</div>
     ${b.description ? `<div class="ach-tooltip-desc">${escapeHtml(b.description)}</div>` : ""}
-    <div class="ach-tooltip-meta">
-      <span>${b.rarity_pct > 0 ? escapeHtml(t("achRarityUsers", { pct: Number(b.rarity_pct).toFixed(1) })) : ""}</span>
-      <span>${unlockedDate ? escapeHtml(t("achUnlockedOn", { date: unlockedDate })) : (b.threshold > 0 ? `${Number(b.progress || 0).toLocaleString(currentLang)} / ${Number(b.threshold || 0).toLocaleString(currentLang)}` : "")}</span>
-    </div>
+    ${(rarityText || footText) ? `
+      <div class="ach-tooltip-meta">
+        <span>${rarityText ? escapeHtml(rarityText) : ""}</span>
+        <span>${footText ? escapeHtml(footText) : ""}</span>
+      </div>
+    ` : ""}
   `;
   tip.style.display = "block";
   tip.setAttribute("aria-hidden", "false");
@@ -768,8 +774,8 @@ function showAchTooltip(el) {
     top = rect.top - 8 - tipRect.height;
   }
   top = Math.max(pad, Math.min(top, window.innerHeight - tipRect.height - pad));
-  let left = rect.left;
-  left = Math.max(pad, Math.min(left, window.innerWidth - tipRect.width - pad));
+  let left = rect.left + (rect.width - tipRect.width) / 2;
+  left = Math.max(12, Math.min(left, window.innerWidth - tipRect.width - 12));
 
   tip.style.top = `${Math.round(top)}px`;
   tip.style.left = `${Math.round(left)}px`;
@@ -999,19 +1005,18 @@ function renderPersonalOverview() {
       const tierStr = String(b.tier_name || "").toLowerCase() || ({ 5: "diamond", 4: "platinum", 3: "gold", 2: "silver", 1: "bronze" }[Number(b.tier)] || "");
       const tierClass = ["diamond", "platinum", "gold", "silver", "bronze"].includes(tierStr) ? `tier-${tierStr}` : "";
       const tierTxt = tierStr ? tierStr.charAt(0).toUpperCase() + tierStr.slice(1) : "";
-      const pinStar = b.pinned_order !== null && b.pinned_order !== undefined ? "★ " : "";
+      const ariaHead = tierTxt ? `${b.title} (${tierTxt})` : b.title;
+      const ariaLabel = b.description ? `${ariaHead} — ${b.description}` : ariaHead;
       return `
         <button type="button"
-          class="ach-ribbon ${tierClass}"
+          class="ach-medal ${tierClass}"
           data-ach-code="${escapeHtml(code)}"
+          aria-label="${escapeHtml(ariaLabel)}"
           onmouseenter="showAchTooltip(this)"
           onmouseleave="hideAchTooltip()"
           onfocus="showAchTooltip(this)"
           onblur="hideAchTooltip()">
-          <span class="ach-ribbon-shield">${achIconSVG(b.icon)}</span>
-          <span class="ach-badge-title">${pinStar}${escapeHtml(b.title)}</span>
-          ${tierTxt ? `<span class="ach-badge-meta">${escapeHtml(tierTxt)}</span>` : ""}
-          ${b.rarity_pct > 0 ? `<span class="ach-badge-meta">· ${escapeHtml(t("achRarity", { pct: Number(b.rarity_pct).toFixed(1) }))}</span>` : ""}
+          ${achIconSVG(b.icon, 22)}
         </button>
       `;
     }).join("");
@@ -1060,7 +1065,7 @@ function renderPersonalOverview() {
 }
 
 function renderKPIs() {
-  renderFreeTierWarning();
+  renderSupporterGate();
   renderPersonalOverview();
   const lists = state.lists || [];
   const rules = Object.values(state.rules || {});

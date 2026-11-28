@@ -152,7 +152,6 @@
   "achTitle": "Pencapaian & Lencana",
   "achUnlockedRatio": "{unlocked} / {total} terbuka",
   "achUpNext": "Berikutnya",
-  "achRarity": "{pct}% kelangkaan",
   "badgePinned": "Disematkan",
   "badgeWatchlist": "Daftar Tonton",
   "badgeOfficial": "RESMI",
@@ -180,9 +179,6 @@
   "discoverErr": "Gagal mengambil daftar: {msg}",
   "requestFailed": "Permintaan gagal",
   "discoverResultsCount": "{count} daftar",
-  "freeTierWarningTitle": "Anda menggunakan MDBList API Gratis",
-  "freeTierWarningBody": "Dibatasi {used} / {limit} permintaan/hari — Kredit Anda dapat habis jika menggunakan plugin ini secara intensif.",
-  "freeTierWarningLink": "Pelajari cara mendukung MDBList dan menjadi supporter dengan batas API lebih tinggi ↗",
   "notAffiliatedNotice": "Pengembang plugin ini sama sekali tidak berafiliasi dengan MDBList.com.",
   "heroToggleTitle": "Aktifkan/nonaktifkan gambar latar",
   "heroCycleTitle": "Latar belakang: {title} — Berikutnya",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} berjalan",
   "achRarityUsers": "{pct}% pengguna",
   "achUnlockedOn": "Terbuka {date}",
-  "kpiHoursShort": "{hours}j"
+  "kpiHoursShort": "{hours}j",
+  "supporterGateTitle": "Anda bukan Patron di MDBList",
+  "supporterGateBody": "MDBList Nexus eksklusif untuk patron Basic, Standard, Plus, atau VIP di MDBList.com.",
+  "supporterGateCta": "Jadi Patron di MDBList.com ↗",
+  "supporterGateDisclaimer": "Penafian: Pengembang MDBList Nexus tidak memiliki afiliasi dengan MDBList.com."
 }

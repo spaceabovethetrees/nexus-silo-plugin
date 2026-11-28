@@ -152,7 +152,6 @@
   "achTitle": "実績 & バッジ",
   "achUnlockedRatio": "{unlocked} / {total} 獲得",
   "achUpNext": "次の目標",
-  "achRarity": "希少度 {pct}%",
   "badgePinned": "ピン留め",
   "badgeWatchlist": "ウォッチリスト",
   "badgeOfficial": "公式",
@@ -180,9 +179,6 @@
   "discoverErr": "リストを取得できませんでした: {msg}",
   "requestFailed": "リクエストに失敗しました",
   "discoverResultsCount": "{count} 件のリスト",
-  "freeTierWarningTitle": "無料版の MDBList API を使用しています",
-  "freeTierWarningBody": "1日あたり {used} / {limit} リクエストに制限されています — このプラグインを頻繁に使用するとクレジットが不足する場合があります。",
-  "freeTierWarningLink": "MDBList を支援してより高い API 上限を持つサポーターになる方法を見る ↗",
   "notAffiliatedNotice": "このプラグインの開発者は MDBList.com とは一切関係ありません。",
   "heroToggleTitle": "背景アートワークの切り替え",
   "heroCycleTitle": "背景: {title} — 次へ",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} 視聴中",
   "achRarityUsers": "ユーザーの {pct}%",
   "achUnlockedOn": "解除日: {date}",
-  "kpiHoursShort": "{hours}時間"
+  "kpiHoursShort": "{hours}時間",
+  "supporterGateTitle": "MDBList の Patron ではありません",
+  "supporterGateBody": "MDBList Nexus は MDBList.com の Basic、Standard、Plus、または VIP の Patron 会員専用です。",
+  "supporterGateCta": "MDBList.com で Patron になる ↗",
+  "supporterGateDisclaimer": "免責事項: MDBList Nexus の開発者は MDBList.com とは一切関係ありません。"
 }

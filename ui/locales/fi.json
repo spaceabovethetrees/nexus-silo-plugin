@@ -152,7 +152,6 @@
   "achTitle": "Saavutukset ja merkit",
   "achUnlockedRatio": "{unlocked} / {total} avattu",
   "achUpNext": "Seuraavaksi",
-  "achRarity": "{pct}% harvinaisuus",
   "badgePinned": "Kiinnitetty",
   "badgeWatchlist": "Katselulista",
   "badgeOfficial": "VIRALLINEN",
@@ -180,9 +179,6 @@
   "discoverErr": "Listojen haku epäonnistui: {msg}",
   "requestFailed": "Pyyntö epäonnistui",
   "discoverResultsCount": "{count} listaa",
-  "freeTierWarningTitle": "Käytät ilmaista MDBList-rajapintaa",
-  "freeTierWarningBody": "Rajoitettu {used} / {limit} pyyntöön/päivä — Kiintiösi voi loppua, jos käytät tätä lisäosaa runsaasti.",
-  "freeTierWarningLink": "Lue lisää siitä, miten voit tukea MDBListiä ja ryhtyä tukijaksi suuremmilla API-rajoilla ↗",
   "notAffiliatedNotice": "Tämän lisäosan kehittäjät eivät ole millään tavalla sidoksissa MDBList.comiin.",
   "heroToggleTitle": "Näytä/piilota taustakuva",
   "heroCycleTitle": "Tausta: {title} — Seuraava",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} kesken",
   "achRarityUsers": "{pct}% käyttäjistä",
   "achUnlockedOn": "Avattu {date}",
-  "kpiHoursShort": "{hours}t"
+  "kpiHoursShort": "{hours}t",
+  "supporterGateTitle": "Et ole Patron MDBListissä",
+  "supporterGateBody": "MDBList Nexus on tarkoitettu yksinomaan MDBList.comin Basic-, Standard-, Plus- tai VIP-patroneille.",
+  "supporterGateCta": "Ryhdy Patroniksi MDBList.comissa ↗",
+  "supporterGateDisclaimer": "Vastuuvapauslauseke: MDBList Nexus -laajennuksen kehittäjillä ei ole yhteyttä MDBList.comiin."
 }

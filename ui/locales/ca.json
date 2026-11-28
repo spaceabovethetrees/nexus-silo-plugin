@@ -152,7 +152,6 @@
   "achTitle": "Assoliments i insígnies",
   "achUnlockedRatio": "{unlocked} / {total} desblocats",
   "achUpNext": "Propers",
-  "achRarity": "{pct}% raresa",
   "badgePinned": "Fixada",
   "badgeWatchlist": "Llista de seguiment",
   "badgeOfficial": "OFICIAL",
@@ -180,9 +179,6 @@
   "discoverErr": "No s'han pogut obtenir les llistes: {msg}",
   "requestFailed": "La sol·licitud ha fallat",
   "discoverResultsCount": "{count} llistes",
-  "freeTierWarningTitle": "Estàs utilitzant l'API gratuïta de MDBList",
-  "freeTierWarningBody": "Limitat a {used} / {limit} sol·licituds/dia — Pots quedar-te sense crèdits si utilitzes aquest connector intensivament.",
-  "freeTierWarningLink": "Més informació sobre com donar suport a MDBList i fer-te supporter amb límits d'API més alts ↗",
   "notAffiliatedNotice": "Els desenvolupadors d'aquest connector no estan afiliats de cap manera amb MDBList.com.",
   "heroToggleTitle": "Mostra/amaga la imatge de fons",
   "heroCycleTitle": "Fons: {title} — Següent",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} en curs",
   "achRarityUsers": "{pct}% d'usuaris",
   "achUnlockedOn": "Desbloquejat {date}",
-  "kpiHoursShort": "{hours}h"
+  "kpiHoursShort": "{hours}h",
+  "supporterGateTitle": "No ets Patron a MDBList",
+  "supporterGateBody": "MDBList Nexus és exclusiu per a Patrons Basic, Standard, Plus o VIP de MDBList.com.",
+  "supporterGateCta": "Fes-te Patron a MDBList.com ↗",
+  "supporterGateDisclaimer": "Avís: els desenvolupadors de MDBList Nexus no tenen cap afiliació amb MDBList.com."
 }

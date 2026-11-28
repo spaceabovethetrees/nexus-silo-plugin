@@ -152,7 +152,6 @@
   "achTitle": "Prestaties & badges",
   "achUnlockedRatio": "{unlocked} / {total} ontgrendeld",
   "achUpNext": "Volgende doelen",
-  "achRarity": "{pct}% zeldzaamheid",
   "badgePinned": "Vastgezet",
   "badgeWatchlist": "Kijklijst",
   "badgeOfficial": "OFFICIEEL",
@@ -180,9 +179,6 @@
   "discoverErr": "Kon lijsten niet ophalen: {msg}",
   "requestFailed": "Aanvraag mislukt",
   "discoverResultsCount": "{count} lijsten",
-  "freeTierWarningTitle": "Je gebruikt de gratis MDBList API",
-  "freeTierWarningBody": "Beperkt tot {used} / {limit} verzoeken/dag — Je credits kunnen opraken als je deze plug-in intensief gebruikt.",
-  "freeTierWarningLink": "Lees meer over hoe je MDBList kunt steunen en supporter kunt worden met hogere API-limieten ↗",
   "notAffiliatedNotice": "De ontwikkelaars van deze plug-in zijn op geen enkele wijze verbonden aan MDBList.com.",
   "heroToggleTitle": "Achtergrondafbeelding aan/uit",
   "heroCycleTitle": "Achtergrond: {title} — Volgende",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} bezig",
   "achRarityUsers": "{pct}% van gebruikers",
   "achUnlockedOn": "Ontgrendeld {date}",
-  "kpiHoursShort": "{hours}u"
+  "kpiHoursShort": "{hours}u",
+  "supporterGateTitle": "Je bent geen Patron op MDBList",
+  "supporterGateBody": "MDBList Nexus is exclusief voor Basic-, Standard-, Plus- of VIP-patrons van MDBList.com.",
+  "supporterGateCta": "Word Patron op MDBList.com ↗",
+  "supporterGateDisclaimer": "Disclaimer: De ontwikkelaars van MDBList Nexus zijn op geen enkele wijze verbonden met MDBList.com."
 }

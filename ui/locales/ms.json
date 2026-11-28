@@ -152,7 +152,6 @@
   "achTitle": "Pencapaian & Lencana",
   "achUnlockedRatio": "{unlocked} / {total} dibuka",
   "achUpNext": "Seterusnya",
-  "achRarity": "{pct}% jarang",
   "badgePinned": "Disematkan",
   "badgeWatchlist": "Senarai Tontonan",
   "badgeOfficial": "RASMI",
@@ -180,9 +179,6 @@
   "discoverErr": "Tidak dapat mengambil senarai: {msg}",
   "requestFailed": "Permintaan gagal",
   "discoverResultsCount": "{count} senarai",
-  "freeTierWarningTitle": "Anda menggunakan API MDBList Percuma",
-  "freeTierWarningBody": "Terhad kepada {used} / {limit} permintaan/hari — Kredit anda mungkin habis jika menggunakan pemalam ini secara intensif.",
-  "freeTierWarningLink": "Ketahui cara menyokong MDBList dan menjadi penyokong dengan had API yang lebih tinggi ↗",
   "notAffiliatedNotice": "Pembangun pemalam ini sama sekali tidak mempunyai kaitan dengan MDBList.com.",
   "heroToggleTitle": "Togol karya seni latar belakang",
   "heroCycleTitle": "Latar belakang: {title} — Seterusnya",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} sedang ditonton",
   "achRarityUsers": "{pct}% pengguna",
   "achUnlockedOn": "Dibuka {date}",
-  "kpiHoursShort": "{hours}j"
+  "kpiHoursShort": "{hours}j",
+  "supporterGateTitle": "Anda bukan Patron di MDBList",
+  "supporterGateBody": "MDBList Nexus adalah eksklusif untuk patron Basic, Standard, Plus atau VIP di MDBList.com.",
+  "supporterGateCta": "Jadi Patron di MDBList.com ↗",
+  "supporterGateDisclaimer": "Penafian: Pembangun MDBList Nexus tidak mempunyai sebarang kaitan dengan MDBList.com."
 }

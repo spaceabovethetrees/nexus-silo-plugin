@@ -152,7 +152,6 @@
   "achTitle": "Thành tựu & huy hiệu",
   "achUnlockedRatio": "Đã mở khóa {unlocked} / {total}",
   "achUpNext": "Tiếp theo",
-  "achRarity": "Độ hiếm {pct}%",
   "badgePinned": "Đã ghim",
   "badgeWatchlist": "Danh sách theo dõi",
   "badgeOfficial": "CHÍNH THỨC",
@@ -180,9 +179,6 @@
   "discoverErr": "Không thể tải danh sách: {msg}",
   "requestFailed": "Yêu cầu thất bại",
   "discoverResultsCount": "{count} danh sách",
-  "freeTierWarningTitle": "Bạn đang sử dụng MDBList API miễn phí",
-  "freeTierWarningBody": "Giới hạn {used} / {limit} yêu cầu/ngày — Bạn có thể hết lượt nếu sử dụng plugin này thường xuyên.",
-  "freeTierWarningLink": "Tìm hiểu cách ủng hộ MDBList và trở thành Supporter với giới hạn API cao hơn ↗",
   "notAffiliatedNotice": "Nhà phát triển tiện ích này hoàn toàn không liên kết với MDBList.com.",
   "heroToggleTitle": "Bật/tắt ảnh nền",
   "heroCycleTitle": "Ảnh nền: {title} — Tiếp theo",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} đang xem",
   "achRarityUsers": "{pct}% người dùng",
   "achUnlockedOn": "Mở khóa {date}",
-  "kpiHoursShort": "{hours}g"
+  "kpiHoursShort": "{hours}g",
+  "supporterGateTitle": "Bạn chưa phải là Patron trên MDBList",
+  "supporterGateBody": "MDBList Nexus chỉ dành riêng cho các thành viên Patron gói Basic, Standard, Plus hoặc VIP của MDBList.com.",
+  "supporterGateCta": "Trở thành Patron trên MDBList.com ↗",
+  "supporterGateDisclaimer": "Tuyên bố miễn trừ trách nhiệm: Nhà phát triển MDBList Nexus không có bất kỳ liên kết nào với MDBList.com."
 }

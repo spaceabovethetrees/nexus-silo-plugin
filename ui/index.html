@@ -14,7 +14,7 @@
     <div id="heroBackdropImg" class="hero-backdrop-img"></div>
     <div class="hero-backdrop-fade"></div>
   </div>
-  <div class="container">
+  <header class="topbar">
     <div class="top-nav">
       <a id="backLink" class="back-link" href="/admin/plugins">← Back to Silo</a>
       <div class="top-controls">
@@ -32,7 +32,9 @@
         <select id="langSelect" class="lang-select" aria-label="Language" onchange="onSelectLang(this.value)"></select>
       </div>
     </div>
+  </header>
 
+  <div id="mainWorkspace" class="container">
     <div class="header">
       <div>
         <div class="title-group">
@@ -51,8 +53,6 @@
     </div>
 
     <div id="setupNotice" class="notice" style="display:none;"></div>
-
-    <div id="freeTierWarning" class="free-tier-warning" style="display:none;" role="status"></div>
 
     <!-- Personal MDBList Account Overview (Static Always-Visible Dashboard Blocks) -->
     <section id="personalOverview" class="personal-overview" aria-label="MDBList Account Overview"></section>
@@ -140,6 +140,17 @@
     <div class="list-grid" id="listsContainer"></div>
 
     <footer id="pluginFooter" class="plugin-footer"></footer>
+  </div>
+
+  <!-- Full-Screen Blur Patron Gate Overlay (blocks workspace interaction for non-Patron keys) -->
+  <div id="supporterGateOverlay" class="supporter-gate-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="supporterGateTitle">
+    <div class="supporter-gate-card">
+      <h2 id="supporterGateTitle" class="supporter-gate-title">You are not a Patron on MDBList</h2>
+      <p id="supporterGateBody" class="supporter-gate-body">MDBList Nexus is exclusively for Basic, Standard, Plus, or VIP patrons of MDBList.com.</p>
+      <a id="supporterGateCta" class="supporter-gate-cta" href="https://mdblist.com/supporter/" target="_blank" rel="noopener noreferrer">Become a Patron on MDBList.com ↗</a>
+      <div class="supporter-gate-divider"></div>
+      <p id="supporterGateDisclaimer" class="supporter-gate-disclaimer">Disclaimer: The developers of MDBList Nexus have no affiliation with MDBList.com.</p>
+    </div>
   </div>
 
   <!-- Dark Silo Confirmation Dialog -->

@@ -152,7 +152,6 @@
   "achTitle": "Постижения и значки",
   "achUnlockedRatio": "Отключени {unlocked} / {total}",
   "achUpNext": "Предстоящи",
-  "achRarity": "{pct}% рядкост",
   "badgePinned": "Закачен",
   "badgeWatchlist": "Списък за гледане",
   "badgeOfficial": "ОФИЦИАЛЕН",
@@ -180,9 +179,6 @@
   "discoverErr": "Списъците не можаха да бъдат заредени: {msg}",
   "requestFailed": "Заявката бе неуспешна",
   "discoverResultsCount": "{count} списъка",
-  "freeTierWarningTitle": "Използвате безплатния MDBList API",
-  "freeTierWarningBody": "Ограничено до {used} / {limit} заявки/ден — Може да изчерпате кредитите си, ако използвате този плъгин интензивно.",
-  "freeTierWarningLink": "Прочетете повече как да подкрепите MDBList и да станете поддръжник с по-високи API лимити ↗",
   "notAffiliatedNotice": "Разработчиците на тази приставка по никакъв начин не са свързани с MDBList.com.",
   "heroToggleTitle": "Превключване на фоновото изображение",
   "heroCycleTitle": "Фон: {title} — Следващ",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} в ход",
   "achRarityUsers": "{pct}% от потребителите",
   "achUnlockedOn": "Отключено {date}",
-  "kpiHoursShort": "{hours}ч"
+  "kpiHoursShort": "{hours}ч",
+  "supporterGateTitle": "Не сте Patron в MDBList",
+  "supporterGateBody": "MDBList Nexus е предназначен изключително за Basic, Standard, Plus или VIP патрони на MDBList.com.",
+  "supporterGateCta": "Станете Patron в MDBList.com ↗",
+  "supporterGateDisclaimer": "Отказ от отговорност: Разработчиците на MDBList Nexus нямат никаква връзка с MDBList.com."
 }

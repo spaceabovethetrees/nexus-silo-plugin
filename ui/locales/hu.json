@@ -152,7 +152,6 @@
   "achTitle": "Eredmények és jelvények",
   "achUnlockedRatio": "{unlocked} / {total} feloldva",
   "achUpNext": "Következő célok",
-  "achRarity": "{pct}% ritkaság",
   "badgePinned": "Kitűzve",
   "badgeWatchlist": "Megnézendő lista",
   "badgeOfficial": "HIVATALOS",
@@ -180,9 +179,6 @@
   "discoverErr": "Nem sikerült lekérni a listákat: {msg}",
   "requestFailed": "A kérés sikertelen",
   "discoverResultsCount": "{count} lista",
-  "freeTierWarningTitle": "Az ingyenes MDBList API-t használod",
-  "freeTierWarningBody": "Napi {used} / {limit} kérésre korlátozva — A kereted elfogyhat, ha intenzíven használod ezt a bővítményt.",
-  "freeTierWarningLink": "Tudj meg többet arról, hogyan támogathatod az MDBListet és válhatsz magasabb API-limittel rendelkező támogatóvá ↗",
   "notAffiliatedNotice": "A bővítmény fejlesztői semmilyen kapcsolatban nem állnak az MDBList.com oldallal.",
   "heroToggleTitle": "Háttérkép be/kikapcsolása",
   "heroCycleTitle": "Háttér: {title} — Következő",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} folyamatban",
   "achRarityUsers": "A felhasználók {pct}%-a",
   "achUnlockedOn": "Feloldva: {date}",
-  "kpiHoursShort": "{hours}ó"
+  "kpiHoursShort": "{hours}ó",
+  "supporterGateTitle": "Nem vagy Patron az MDBList-en",
+  "supporterGateBody": "Az MDBList Nexus kizárólag az MDBList.com Basic, Standard, Plus vagy VIP Patronjai számára érhető el.",
+  "supporterGateCta": "Legyél Patron az MDBList.com-on ↗",
+  "supporterGateDisclaimer": "Jogi nyilatkozat: Az MDBList Nexus fejlesztői nem állnak kapcsolatban az MDBList.com-mal."
 }

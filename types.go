@@ -138,6 +138,8 @@ type CatalogEntry struct {
 type DiscoverIndex struct {
 	BuiltAt        time.Time
 	Entries        []CatalogEntry
+	TopPool        []CatalogEntry
+	CuratedPool    []CatalogEntry
 	ByID           map[int]*CatalogEntry
 	ByOfficialSlug map[string]*CatalogEntry
 }

@@ -152,7 +152,6 @@
   "achTitle": "Realizări și insigne",
   "achUnlockedRatio": "{unlocked} / {total} deblocate",
   "achUpNext": "Urmează",
-  "achRarity": "{pct}% raritate",
   "badgePinned": "Fixată",
   "badgeWatchlist": "Listă de vizionat",
   "badgeOfficial": "OFICIAL",
@@ -180,9 +179,6 @@
   "discoverErr": "Nu s-au putut obține listele: {msg}",
   "requestFailed": "Solicitarea a eșuat",
   "discoverResultsCount": "{count} liste",
-  "freeTierWarningTitle": "Folosești API-ul gratuit MDBList",
-  "freeTierWarningBody": "Limitat la {used} / {limit} cereri/zi — Este posibil să rămâi fără credite dacă folosești intensiv acest plugin.",
-  "freeTierWarningLink": "Află mai multe despre cum să susții MDBList și să devii supporter cu limite API mai mari ↗",
   "notAffiliatedNotice": "Dezvoltatorii acestui plugin nu sunt afiliați în niciun fel cu MDBList.com.",
   "heroToggleTitle": "Comută imaginea de fundal",
   "heroCycleTitle": "Fundal: {title} — Următorul",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} în curs",
   "achRarityUsers": "{pct}% din utilizatori",
   "achUnlockedOn": "Deblocat {date}",
-  "kpiHoursShort": "{hours}h"
+  "kpiHoursShort": "{hours}h",
+  "supporterGateTitle": "Nu ești Patron pe MDBList",
+  "supporterGateBody": "MDBList Nexus este destinat exclusiv Patronilor Basic, Standard, Plus sau VIP de pe MDBList.com.",
+  "supporterGateCta": "Devino Patron pe MDBList.com ↗",
+  "supporterGateDisclaimer": "Declinare a responsabilității: Dezvoltatorii MDBList Nexus nu au nicio afiliere cu MDBList.com."
 }

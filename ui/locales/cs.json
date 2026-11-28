@@ -152,7 +152,6 @@
   "achTitle": "Úspěchy a odznaky",
   "achUnlockedRatio": "Odemčeno {unlocked} / {total}",
   "achUpNext": "Další cíle",
-  "achRarity": "Vzácnost {pct}%",
   "badgePinned": "Připnuto",
   "badgeWatchlist": "Seznam ke sledování",
   "badgeOfficial": "OFICIÁLNÍ",
@@ -180,9 +179,6 @@
   "discoverErr": "Nepodařilo se načíst seznamy: {msg}",
   "requestFailed": "Požadavek se nezdařil",
   "discoverResultsCount": "{count} seznamů",
-  "freeTierWarningTitle": "Používáte bezplatné API MDBList",
-  "freeTierWarningBody": "Omezeno na {used} / {limit} požadavků/den — Při intenzivním používání tohoto pluginu vám mohou dojít kredity.",
-  "freeTierWarningLink": "Zjistěte více o tom, jak podpořit MDBList a stát se supporterem s vyššími limity API ↗",
   "notAffiliatedNotice": "Vývojáři tohoto pluginu nejsou nijak spojeni s MDBList.com.",
   "heroToggleTitle": "Přepnout obrázek na pozadí",
   "heroCycleTitle": "Pozadí: {title} — Další",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} rozkoukáno",
   "achRarityUsers": "{pct}% uživatelů",
   "achUnlockedOn": "Odemčeno {date}",
-  "kpiHoursShort": "{hours}h"
+  "kpiHoursShort": "{hours}h",
+  "supporterGateTitle": "Nejste Patronem na MDBList",
+  "supporterGateBody": "MDBList Nexus je určen výhradně pro Patrony Basic, Standard, Plus nebo VIP služby MDBList.com.",
+  "supporterGateCta": "Stát se Patronem na MDBList.com ↗",
+  "supporterGateDisclaimer": "Prohlášení: Vývojáři MDBList Nexus nejsou nijak spojeni s MDBList.com."
 }

@@ -152,7 +152,6 @@
   "achTitle": "Saavutused ja märgid",
   "achUnlockedRatio": "{unlocked} / {total} avatud",
   "achUpNext": "Järgmisena",
-  "achRarity": "{pct}% haruldus",
   "badgePinned": "Kinnitatud",
   "badgeWatchlist": "Vaatamisloend",
   "badgeOfficial": "AMETLIK",
@@ -180,9 +179,6 @@
   "discoverErr": "Loendite toomine ebaõnnestus: {msg}",
   "requestFailed": "Päring ebaõnnestus",
   "discoverResultsCount": "{count} loendit",
-  "freeTierWarningTitle": "Kasutad tasuta MDBList API-t",
-  "freeTierWarningBody": "Piiratud {used} / {limit} päringut/päev — Selle pistikprogrammi intensiivsel kasutamisel võivad krediidid otsa saada.",
-  "freeTierWarningLink": "Loe lähemalt, kuidas toetada MDBListi ja saada kõrgemate API-limiitidega toetajaks ↗",
   "notAffiliatedNotice": "Selle pistikprogrammi arendajad ei ole mingil viisil seotud saidiga MDBList.com.",
   "heroToggleTitle": "Lülita taustapilt sisse/välja",
   "heroCycleTitle": "Taust: {title} — Järgmine",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} pooleli",
   "achRarityUsers": "{pct}% kasutajatest",
   "achUnlockedOn": "Avatud {date}",
-  "kpiHoursShort": "{hours}t"
+  "kpiHoursShort": "{hours}t",
+  "supporterGateTitle": "Sa ei ole MDBListi Patron",
+  "supporterGateBody": "MDBList Nexus on mõeldud eranditult MDBList.com Basic, Standard, Plus või VIP taseme Patronitele.",
+  "supporterGateCta": "Hakka Patroniks saidil MDBList.com ↗",
+  "supporterGateDisclaimer": "Lahtiütlus: MDBList Nexus plugina arendajatel puudub igasugune seos MDBList.com-iga."
 }

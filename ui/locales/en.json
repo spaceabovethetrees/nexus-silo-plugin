@@ -152,7 +152,6 @@
   "achTitle": "Achievements & Badges",
   "achUnlockedRatio": "{unlocked} / {total} unlocked",
   "achUpNext": "Up Next",
-  "achRarity": "{pct}% rarity",
   "badgePinned": "Pinned",
   "badgeWatchlist": "Watchlist",
   "badgeOfficial": "OFFICIAL",
@@ -180,9 +179,6 @@
   "discoverErr": "Could not fetch lists: {msg}",
   "requestFailed": "Request failed",
   "discoverResultsCount": "{count} lists",
-  "freeTierWarningTitle": "You are using the Free MDBList API",
-  "freeTierWarningBody": "Limited to {used} / {limit} requests/day — You may run out of credits if you use this plugin extensively.",
-  "freeTierWarningLink": "Read more about how to support MDBList and become a supporter with higher API limits ↗",
   "notAffiliatedNotice": "The developers of this plugin are not in any way affiliated with MDBList.com.",
   "heroToggleTitle": "Toggle background artwork",
   "heroCycleTitle": "Backdrop: {title} — Next",
@@ -195,5 +191,9 @@
   "statInProgressShows": "{count} in progress",
   "achRarityUsers": "{pct}% of users",
   "achUnlockedOn": "Unlocked {date}",
-  "kpiHoursShort": "{hours}h"
+  "kpiHoursShort": "{hours}h",
+  "supporterGateTitle": "You are not a Patron on MDBList",
+  "supporterGateBody": "MDBList Nexus is exclusively for Basic, Standard, Plus, or VIP patrons of MDBList.com.",
+  "supporterGateCta": "Become a Patron on MDBList.com ↗",
+  "supporterGateDisclaimer": "Disclaimer: The developers of MDBList Nexus have no affiliation with MDBList.com."
 }
