@@ -266,7 +266,7 @@ type mdblistItemsPage struct {
 
 func (a *App) fetchListPreviewPosters(ctx context.Context, listID int, category string, limit int) ([]string, int, error) {
 	if limit <= 0 {
-		limit = 4
+		limit = 5
 	}
 	q := url.Values{}
 	q.Set("offset", "0")
@@ -295,7 +295,7 @@ func (a *App) fetchListPreviewPosters(ctx context.Context, listID int, category 
 	if total == 0 {
 		total = len(entries)
 	}
-	return extractPreviewPosters(entries, 4), total, nil
+	return extractPreviewPosters(entries, 5), total, nil
 }
 
 func (a *App) backfillPreviewPosters(ctx context.Context, lists []MDBListMeta, maxLists int) {
@@ -304,7 +304,7 @@ func (a *App) backfillPreviewPosters(ctx context.Context, lists []MDBListMeta, m
 		if lists[i].Category == "watchlist" || lists[i].ID == WatchlistListID {
 			continue
 		}
-		if len(lists[i].PreviewPosters) == 0 {
+		if len(lists[i].PreviewPosters) < 5 && (lists[i].Items == 0 || len(lists[i].PreviewPosters) < lists[i].Items) {
 			targetIdx = append(targetIdx, i)
 			if len(targetIdx) >= maxLists {
 				break
@@ -331,7 +331,7 @@ func (a *App) backfillPreviewPosters(ctx context.Context, lists []MDBListMeta, m
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
-				posters, _, err := a.fetchListPreviewPosters(ctx, lists[idx].ID, lists[idx].Category, 4)
+				posters, _, err := a.fetchListPreviewPosters(ctx, lists[idx].ID, lists[idx].Category, 5)
 				if err == nil && len(posters) > 0 {
 					lists[idx].PreviewPosters = posters
 				}
@@ -391,7 +391,7 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 	}()
 	go func() {
 		defer wg.Done()
-		wlPosters, wlTotal, wlErr = a.fetchListPreviewPosters(ctx, WatchlistListID, "watchlist", 4)
+		wlPosters, wlTotal, wlErr = a.fetchListPreviewPosters(ctx, WatchlistListID, "watchlist", 5)
 	}()
 	wg.Wait()
 
@@ -653,7 +653,7 @@ func (a *App) fetchMDBListItems(ctx context.Context, listID int, category string
 	if maxItems > 0 && len(collected) > maxItems {
 		collected = collected[:maxItems]
 	}
-	return collected, extractPreviewPosters(collected, 4), nil
+	return collected, extractPreviewPosters(collected, 5), nil
 }
 
 // DiscoverMDBList queries MDBList search, user, top, or curated lists and annotates liked status.
@@ -755,7 +755,7 @@ func (a *App) LikeMDBList(ctx context.Context, listID int) error {
 			if posters, ok := prevPosters[l.ID]; ok {
 				l.PreviewPosters = posters
 			} else if l.ID == listID {
-				if fetched, _, fErr := a.fetchListPreviewPosters(ctx, l.ID, "liked", 4); fErr == nil && len(fetched) > 0 {
+				if fetched, _, fErr := a.fetchListPreviewPosters(ctx, l.ID, "liked", 5); fErr == nil && len(fetched) > 0 {
 					l.PreviewPosters = fetched
 				}
 			}

@@ -806,7 +806,7 @@ function buildMDBListURL(l) {
 function renderCoverflow(posters) {
   const list = Array.isArray(posters) ? posters : [];
   const slots = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     const u = list[i];
     if (u) {
       slots.push(`<div class="coverflow-card"><img src="${escapeHtml(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='✦';" /></div>`);
