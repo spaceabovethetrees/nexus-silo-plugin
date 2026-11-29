@@ -3,7 +3,7 @@
   "subtitle": "非公開および限定公開リストをSiloコレクションと同期します。静的・動的・AI・フィード・いいね済み、および多くの公開リストに対応しています。",
   "refresh": "↻ MDBList からリストを更新",
   "syncAll": "有効なリストを今すぐ同期",
-  "setupNotice": "<em>管理 → 連携 → プラグイン → MDBList Nexus</em> で <strong>MDBList API Key</strong> と <strong>Silo Admin API Key</strong> を入力し、<strong>MDBList からリストを更新</strong>をクリックしてください。",
+  "setupNotice": "<em>管理 → 連携 → プラグイン → Nexus</em> で <strong>MDBList API Key</strong> と <strong>Silo Admin API Key</strong> を入力し、<strong>MDBList からリストを更新</strong>をクリックしてください。",
   "plan": "MDBList プラン",
   "reset": "リセット日時",
   "remaining": "残り",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "推奨 — 「MDBList の並び順を維持」をオンにしたまま、MDBList.com でリストの並び順を変更してください",
   "orderInfoHeading": "リストの並び替えの仕組み",
   "orderInfoChecked": "オン (MDBList の並び順を維持): 同期のたびに MDBList.com の正確な並び順（一致した最大200件まで）を反映します。Silo 内での手動のドラッグ＆ドロップによる並び替えは上書きされるため、並び順は MDBList.com で変更してください。",
-  "orderInfoUnchecked": "オフ: MDBList Nexus は新しいタイトルの追加と削除済みタイトルの除外を引き続き行いますが、Silo 内の手動の並び順はそのまま保持されます。",
+  "orderInfoUnchecked": "オフ: Nexus は新しいタイトルの追加と削除済みタイトルの除外を引き続き行いますが、Silo 内の手動の並び順はそのまま保持されます。",
   "orderInfoLimit": "Silo の200件上限: Silo Server がカスタム並び替えに対応しているのは、一致するタイトルが200件以下のコレクションのみです。それより大きいコレクションでは並び替えが自動的にスキップされます。",
   "hideWhenEmpty": "一致が 0 件の場合は Silo で非表示にする",
   "libMovieTag": "映画",
@@ -103,7 +103,7 @@
   "schedSaved": "スケジュールを更新しました",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "バグ報告または機能リクエスト",
-  "issueModalSub": "GitHub で Issue を作成する準備をします (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "GitHub で Issue を作成する準備をします (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "種類 *",
   "optIssueSelect": "種類を選択...",
   "optIssueBug": "バグ報告 (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "解除日: {date}",
   "kpiHoursShort": "{hours}時間",
   "supporterGateTitle": "MDBList の Patron ではありません",
-  "supporterGateBody": "MDBList Nexus は MDBList.com の Basic、Standard、Plus、または VIP の Patron 会員専用です。",
+  "supporterGateBody": "Nexus は MDBList.com の Basic、Standard、Plus、または VIP の Patron 会員専用です。",
   "supporterGateCta": "MDBList.com で Patron になる ↗",
-  "supporterGateDisclaimer": "免責事項: MDBList Nexus の開発者は MDBList.com とは一切関係ありません。"
+  "supporterGateDisclaimer": "免責事項: Nexus の開発者は MDBList.com とは一切関係ありません。"
 }

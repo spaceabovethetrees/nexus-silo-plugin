@@ -3,7 +3,7 @@
   "subtitle": "Sinchronizuokite savo privačius ir nesąrašinius sąrašus su Silo kolekcijomis. Palaikomi Statiniai, Dinaminiai, DI, Srautų, Pamėgti ir daugelis viešų sąrašų.",
   "refresh": "↻ Atnaujinti sąrašus iš MDBList",
   "syncAll": "Sinchronizuoti aktyvius dabar",
-  "setupNotice": "Įveskite savo <strong>MDBList API Key</strong> ir <strong>Silo Admin API Key</strong> skiltyje <em>Administravimas → Integracijos → Įskiepiai → MDBList Nexus</em> ir spustelėkite <strong>Atnaujinti sąrašus iš MDBList</strong>.",
+  "setupNotice": "Įveskite savo <strong>MDBList API Key</strong> ir <strong>Silo Admin API Key</strong> skiltyje <em>Administravimas → Integracijos → Įskiepiai → Nexus</em> ir spustelėkite <strong>Atnaujinti sąrašus iš MDBList</strong>.",
   "plan": "MDBList planas",
   "reset": "Atsinaujina",
   "remaining": "liko",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Rekomenduojama — Palikite „Išlaikyti MDBList tvarką“ ĮJUNGTĄ — Sąrašo rikiavimą keiskite svetainėje MDBList.com",
   "orderInfoHeading": "Kaip veikia sąrašo rikiavimas",
   "orderInfoChecked": "Pažymėta (Išlaikyti MDBList tvarką): Kiekvieno sinchronizavimo metu tiksliai atkartojama MDBList.com rikiavimo tvarka (iki 200 atitikusių įrašų). Bet koks rankinis perrikiavimas velkant „Silo“ viduje bus perrašytas — vietoj to keiskite rikiavimą MDBList.com.",
-  "orderInfoUnchecked": "Nepažymėta: „MDBList Nexus“ toliau prideda naujus įrašus ir pašalina ištrintus, tačiau jūsų rankinio rikiavimo „Silo“ neliečia.",
+  "orderInfoUnchecked": "Nepažymėta: „Nexus“ toliau prideda naujus įrašus ir pašalina ištrintus, tačiau jūsų rankinio rikiavimo „Silo“ neliečia.",
   "orderInfoLimit": "„Silo“ 200 įrašų riba: „Silo Server“ palaiko tinkintą rikiavimą tik kolekcijoms su 200 ar mažiau atitikusių įrašų. Didesnėse kolekcijose rikiavimas praleidžiamas automatiškai.",
   "hideWhenEmpty": "Slėpti kolekciją Silo, kai yra 0 atitikčių",
   "libMovieTag": "Filmai",
@@ -103,7 +103,7 @@
   "schedSaved": "Tvarkaraštis atnaujintas",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Pranešti apie klaidą arba pasiūlyti funkciją",
-  "issueModalSub": "Paruošia pranešimą GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Paruošia pranešimą GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Tipas *",
   "optIssueSelect": "Pasirinkite tipą...",
   "optIssueBug": "Klaidos pranešimas (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Atrakinta {date}",
   "kpiHoursShort": "{hours}val",
   "supporterGateTitle": "Nesate MDBList Patron",
-  "supporterGateBody": "MDBList Nexus skirtas tik MDBList.com Basic, Standard, Plus arba VIP lygio Patron nariams.",
+  "supporterGateBody": "Nexus skirtas tik MDBList.com Basic, Standard, Plus arba VIP lygio Patron nariams.",
   "supporterGateCta": "Tapti Patron svetainėje MDBList.com ↗",
-  "supporterGateDisclaimer": "Atsakomybės apribojimas: MDBList Nexus kūrėjai nėra susiję su MDBList.com."
+  "supporterGateDisclaimer": "Atsakomybės apribojimas: Nexus kūrėjai nėra susiję su MDBList.com."
 }

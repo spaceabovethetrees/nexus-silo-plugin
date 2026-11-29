@@ -181,7 +181,7 @@ func (a *App) BuildAnonymizedReportLog() string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString("=== MDBList Nexus Diagnostic Log (Anonymized 24h) ===\n")
+	sb.WriteString("=== Nexus Diagnostic Log (Anonymized 24h) ===\n")
 	sb.WriteString(fmt.Sprintf("Plugin: %s v%s (%s/%s)\n", pluginID, pluginVersion, goruntime.GOOS, goruntime.GOARCH))
 	sb.WriteString(fmt.Sprintf("Active Rules: %d/%d | MDBList Plan: %s | Schedule: %s | AutoSyncOnEvent: %v\n", activeCount, totalLists, plan, schedSummary, autoEvent))
 	sb.WriteString("====================================================\n\n")

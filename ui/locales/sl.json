@@ -3,7 +3,7 @@
   "subtitle": "Ohranjajte svoje zasebne in nenavedene sezname sinhronizirane z zbirkami Silo. Podprti so Statični, Dinamični, AI, Feed, Všečkani in številni javni seznami.",
   "refresh": "↻ Osveži sezname iz MDBList",
   "syncAll": "Sinhroniziraj aktivne",
-  "setupNotice": "Vnesite svoj <strong>MDBList API Key</strong> in <strong>Silo Admin API Key</strong> pod <em>Skrbništvo → Integracije → Vtičniki → MDBList Nexus</em> in kliknite <strong>Osveži sezname iz MDBList</strong>.",
+  "setupNotice": "Vnesite svoj <strong>MDBList API Key</strong> in <strong>Silo Admin API Key</strong> pod <em>Skrbništvo → Integracije → Vtičniki → Nexus</em> in kliknite <strong>Osveži sezname iz MDBList</strong>.",
   "plan": "Paket MDBList",
   "reset": "Ponastavitev",
   "remaining": "preostalo",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Priporočeno — Pustite »Ohrani vrstni red MDBList« VKLOPLJENO — Razvrščanje seznama spremenite na MDBList.com",
   "orderInfoHeading": "Kako deluje razvrščanje seznamov",
   "orderInfoChecked": "Označeno (Ohrani vrstni red MDBList): Vsaka sinhronizacija natančno posnema vrstni red z MDBList.com (do 200 ujemajočih se naslovov). Vsako ročno razvrščanje s povleci-in-spusti v Silu bo prepisano — namesto tega spremenite razvrščanje na MDBList.com.",
-  "orderInfoUnchecked": "Neoznačeno: MDBList Nexus še vedno dodaja nove naslove in odstranjuje izbrisane, vaš ročni vrstni red v Silu pa pusti nedotaknjen.",
+  "orderInfoUnchecked": "Neoznačeno: Nexus še vedno dodaja nove naslove in odstranjuje izbrisane, vaš ročni vrstni red v Silu pa pusti nedotaknjen.",
   "orderInfoLimit": "Omejitev 200 naslovov v Silu: Silo Server podpira razvrščanje po meri samo za zbirke z največ 200 ujemajočimi se naslovi. Večje zbirke razvrščanje samodejno preskočijo.",
   "hideWhenEmpty": "Skrij zbirko v Silo pri 0 zadetkih",
   "libMovieTag": "Filmi",
@@ -103,7 +103,7 @@
   "schedSaved": "Urnik posodobljen",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Prijavi napako ali predlagaj funkcijo",
-  "issueModalSub": "Pripravi prijavo na GitHubu (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Pripravi prijavo na GitHubu (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Vrsta *",
   "optIssueSelect": "Izberite vrsto...",
   "optIssueBug": "Prijava napake (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Odklenjeno {date}",
   "kpiHoursShort": "{hours}u",
   "supporterGateTitle": "Niste Patron na MDBList",
-  "supporterGateBody": "MDBList Nexus je namenjen izključno podpornikom Basic, Standard, Plus ali VIP na MDBList.com.",
+  "supporterGateBody": "Nexus je namenjen izključno podpornikom Basic, Standard, Plus ali VIP na MDBList.com.",
   "supporterGateCta": "Postanite Patron na MDBList.com ↗",
-  "supporterGateDisclaimer": "Omejitev odgovornosti: Razvijalci vtičnika MDBList Nexus niso povezani z MDBList.com."
+  "supporterGateDisclaimer": "Omejitev odgovornosti: Razvijalci vtičnika Nexus niso povezani z MDBList.com."
 }

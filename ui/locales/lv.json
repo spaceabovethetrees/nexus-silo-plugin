@@ -3,7 +3,7 @@
   "subtitle": "Sinhronizējiet savus privātos un nerādītos sarakstus ar Silo kolekcijām. Tiek atbalstīti Statiskie, Dinamiskie, MI, Plūsmas, Patīk un daudzi publiskie saraksti.",
   "refresh": "↻ Atsvaidzināt sarakstus no MDBList",
   "syncAll": "Sinhronizēt aktīvos tagad",
-  "setupNotice": "Ievadiet savu <strong>MDBList API Key</strong> un <strong>Silo Admin API Key</strong> sadaļā <em>Administrēšana → Integrācijas → Spraudņi → MDBList Nexus</em> un noklikšķiniet uz <strong>Atsvaidzināt sarakstus no MDBList</strong>.",
+  "setupNotice": "Ievadiet savu <strong>MDBList API Key</strong> un <strong>Silo Admin API Key</strong> sadaļā <em>Administrēšana → Integrācijas → Spraudņi → Nexus</em> un noklikšķiniet uz <strong>Atsvaidzināt sarakstus no MDBList</strong>.",
   "plan": "MDBList plāns",
   "reset": "Atiestatās",
   "remaining": "atlikuši",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Ieteicams — Atstājiet opciju “Saglabāt MDBList secību” IESLĒGTU — Mainiet saraksta kārtošanu vietnē MDBList.com",
   "orderInfoHeading": "Kā darbojas saraksta kārtošana",
   "orderInfoChecked": "Atzīmēts (Saglabāt MDBList secību): Katra sinhronizācija precīzi atspoguļo MDBList.com kārtošanas secību (līdz 200 atbilstošiem nosaukumiem). Jebkura manuāla pārkārtošana, velkot Silo iekšpusē, tiks pārrakstīta — tā vietā mainiet kārtošanu vietnē MDBList.com.",
-  "orderInfoUnchecked": "Nav atzīmēts: MDBList Nexus joprojām pievieno jaunus nosaukumus un noņem dzēstos, atstājot jūsu manuālo kārtošanas secību Silo neskartu.",
+  "orderInfoUnchecked": "Nav atzīmēts: Nexus joprojām pievieno jaunus nosaukumus un noņem dzēstos, atstājot jūsu manuālo kārtošanas secību Silo neskartu.",
   "orderInfoLimit": "Silo 200 nosaukumu ierobežojums: Silo Server atbalsta pielāgotu kārtošanu tikai kolekcijām ar 200 vai mazāk atbilstošiem nosaukumiem. Lielākām kolekcijām kārtošana tiek automātiski izlaista.",
   "hideWhenEmpty": "Slēpt kolekciju Silo, ja ir 0 atbilstību",
   "libMovieTag": "Filmas",
@@ -103,7 +103,7 @@
   "schedSaved": "Grafiks atjaunināts",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Ziņot par kļūdu vai ieteikt funkciju",
-  "issueModalSub": "Sagatavo pieteikumu vietnē GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Sagatavo pieteikumu vietnē GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Tips *",
   "optIssueSelect": "Izvēlieties tipu...",
   "optIssueBug": "Kļūdas ziņojums (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Atbloķēts {date}",
   "kpiHoursShort": "{hours}h",
   "supporterGateTitle": "Jūs neesat MDBList Patron",
-  "supporterGateBody": "MDBList Nexus ir paredzēts tikai MDBList.com Basic, Standard, Plus vai VIP līmeņa Patron lietotājiem.",
+  "supporterGateBody": "Nexus ir paredzēts tikai MDBList.com Basic, Standard, Plus vai VIP līmeņa Patron lietotājiem.",
   "supporterGateCta": "Kļūt par Patron vietnē MDBList.com ↗",
-  "supporterGateDisclaimer": "Atruna: MDBList Nexus izstrādātāji nav nekādā veidā saistīti ar MDBList.com."
+  "supporterGateDisclaimer": "Atruna: Nexus izstrādātāji nav nekādā veidā saistīti ar MDBList.com."
 }

@@ -3,7 +3,7 @@
   "subtitle": "Jaga daftar pribadi dan tidak tercantum Anda tetap sinkron dengan Koleksi Silo. Daftar Statis, Dinamis, AI, Feed, Disukai, dan banyak daftar publik didukung.",
   "refresh": "↻ Segarkan daftar dari MDBList",
   "syncAll": "Sinkronkan yang aktif sekarang",
-  "setupNotice": "Masukkan <strong>MDBList API Key</strong> dan <strong>Silo Admin API Key</strong> di <em>Administrasi → Integrasi → Plugin → MDBList Nexus</em>, lalu klik <strong>Segarkan daftar dari MDBList</strong>.",
+  "setupNotice": "Masukkan <strong>MDBList API Key</strong> dan <strong>Silo Admin API Key</strong> di <em>Administrasi → Integrasi → Plugin → Nexus</em>, lalu klik <strong>Segarkan daftar dari MDBList</strong>.",
   "plan": "Paket MDBList",
   "reset": "Direset",
   "remaining": "tersisa",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Direkomendasikan — Biarkan «Pertahankan urutan MDBList» AKTIF — Ubah urutan daftar Anda di MDBList.com",
   "orderInfoHeading": "Cara kerja pengurutan daftar",
   "orderInfoChecked": "Dicentang (Pertahankan urutan MDBList): Setiap sinkronisasi mencerminkan urutan persis dari MDBList.com (hingga 200 judul yang cocok). Pengurutan manual seret-dan-lepas di dalam Silo akan ditimpa — ubah urutan di MDBList.com saja.",
-  "orderInfoUnchecked": "Tidak dicentang: MDBList Nexus tetap menambahkan judul baru dan menghapus yang dihapus, sembari membiarkan urutan manual Anda di Silo tetap utuh.",
+  "orderInfoUnchecked": "Tidak dicentang: Nexus tetap menambahkan judul baru dan menghapus yang dihapus, sembari membiarkan urutan manual Anda di Silo tetap utuh.",
   "orderInfoLimit": "Batas 200 judul Silo: Silo Server hanya mendukung pengurutan kustom untuk koleksi dengan 200 judul yang cocok atau kurang. Koleksi yang lebih besar otomatis melewati pengurutan.",
   "hideWhenEmpty": "Sembunyikan koleksi di Silo jika 0 item cocok",
   "libMovieTag": "Film",
@@ -103,7 +103,7 @@
   "schedSaved": "Jadwal diperbarui",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Laporkan Bug atau Minta Fitur",
-  "issueModalSub": "Menyiapkan laporan di GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Menyiapkan laporan di GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Jenis *",
   "optIssueSelect": "Pilih jenis...",
   "optIssueBug": "Laporan Bug",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Terbuka {date}",
   "kpiHoursShort": "{hours}j",
   "supporterGateTitle": "Anda bukan Patron di MDBList",
-  "supporterGateBody": "MDBList Nexus eksklusif untuk patron Basic, Standard, Plus, atau VIP di MDBList.com.",
+  "supporterGateBody": "Nexus eksklusif untuk patron Basic, Standard, Plus, atau VIP di MDBList.com.",
   "supporterGateCta": "Jadi Patron di MDBList.com ↗",
-  "supporterGateDisclaimer": "Penafian: Pengembang MDBList Nexus tidak memiliki afiliasi dengan MDBList.com."
+  "supporterGateDisclaimer": "Penafian: Pengembang Nexus tidak memiliki afiliasi dengan MDBList.com."
 }

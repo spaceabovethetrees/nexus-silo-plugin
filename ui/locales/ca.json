@@ -3,7 +3,7 @@
   "subtitle": "Mantén les teves llistes privades i ocultes sincronitzades amb les col·leccions de Silo. S'admeten llistes Estàtiques, Dinàmiques, IA, Feed, Que m'agraden i moltes llistes públiques.",
   "refresh": "↻ Actualitza les llistes d'MDBList",
   "syncAll": "Sincronitza les actives ara",
-  "setupNotice": "Introdueix la teva <strong>MDBList API Key</strong> i <strong>Silo Admin API Key</strong> a <em>Administració → Integracions → Connectors → MDBList Nexus</em> i fes clic a <strong>Actualitza les llistes d'MDBList</strong>.",
+  "setupNotice": "Introdueix la teva <strong>MDBList API Key</strong> i <strong>Silo Admin API Key</strong> a <em>Administració → Integracions → Connectors → Nexus</em> i fes clic a <strong>Actualitza les llistes d'MDBList</strong>.",
   "plan": "Pla MDBList",
   "reset": "Reinici",
   "remaining": "restants",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Recomanat — Mantén ACTIVAT «Mantén l'ordre de MDBList» — Canvia l'ordre de la teva llista a MDBList.com",
   "orderInfoHeading": "Com funciona l'ordenació de llistes",
   "orderInfoChecked": "Marcat (Mantén l'ordre de MDBList): Cada sincronització reflecteix l'ordre exacte de MDBList.com (fins a 200 títols coincidents). Qualsevol ordenació manual arrossegant dins de Silo se sobreescriurà — canvia l'ordre a MDBList.com.",
-  "orderInfoUnchecked": "Desmarcat: MDBList Nexus continua afegint títols nous i eliminant els suprimits, deixant intacte el teu ordre manual a Silo.",
+  "orderInfoUnchecked": "Desmarcat: Nexus continua afegint títols nous i eliminant els suprimits, deixant intacte el teu ordre manual a Silo.",
   "orderInfoLimit": "Límit de 200 títols a Silo: Silo Server només admet l'ordenació personalitzada en col·leccions amb 200 títols coincidents o menys. Les col·leccions més grans ometen l'ordenació automàticament.",
   "hideWhenEmpty": "Amaga la col·lecció a Silo amb 0 coincidències",
   "libMovieTag": "Pel·lícules",
@@ -103,7 +103,7 @@
   "schedSaved": "Programació actualitzada",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Informa d'un error o sol·licita una funció",
-  "issueModalSub": "Prepara una incidència a GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Prepara una incidència a GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Tipus *",
   "optIssueSelect": "Selecciona el tipus...",
   "optIssueBug": "Informe d'error (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Desbloquejat {date}",
   "kpiHoursShort": "{hours}h",
   "supporterGateTitle": "No ets Patron a MDBList",
-  "supporterGateBody": "MDBList Nexus és exclusiu per a Patrons Basic, Standard, Plus o VIP de MDBList.com.",
+  "supporterGateBody": "Nexus és exclusiu per a Patrons Basic, Standard, Plus o VIP de MDBList.com.",
   "supporterGateCta": "Fes-te Patron a MDBList.com ↗",
-  "supporterGateDisclaimer": "Avís: els desenvolupadors de MDBList Nexus no tenen cap afiliació amb MDBList.com."
+  "supporterGateDisclaimer": "Avís: els desenvolupadors de Nexus no tenen cap afiliació amb MDBList.com."
 }

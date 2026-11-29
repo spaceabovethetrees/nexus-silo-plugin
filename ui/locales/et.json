@@ -3,7 +3,7 @@
   "subtitle": "Hoia oma privaatsed ja loendivälised loendid Silo kogudega sünkroonis. Toetatud on Staatilised, Dünaamilised, AI, Voo-, Meeldinud ja paljud avalikud loendid.",
   "refresh": "↻ Värskenda loendeid MDBListist",
   "syncAll": "Sünkrooni aktiivsed kohe",
-  "setupNotice": "Sisesta oma <strong>MDBList API Key</strong> ja <strong>Silo Admin API Key</strong> jaotises <em>Haldus → Integratsioonid → Pluginad → MDBList Nexus</em> ning klõpsa <strong>Värskenda loendeid MDBListist</strong>.",
+  "setupNotice": "Sisesta oma <strong>MDBList API Key</strong> ja <strong>Silo Admin API Key</strong> jaotises <em>Haldus → Integratsioonid → Pluginad → Nexus</em> ning klõpsa <strong>Värskenda loendeid MDBListist</strong>.",
   "plan": "MDBListi pakett",
   "reset": "Lähtestub",
   "remaining": "alles",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Soovitatav — Hoia „Säilita MDBListi järjekord“ SEES — Muuda loendi järjekorda saidil MDBList.com",
   "orderInfoHeading": "Kuidas loendi järjestamine töötab",
   "orderInfoChecked": "Märgitud (Säilita MDBListi järjekord): Iga sünkroonimine kopeerib täpselt MDBList.com sortimisjärjekorra (kuni 200 vastet). Käsitsi lohistamisega tehtud järjestus Silos kirjutatakse üle — muuda järjestust hoopis saidil MDBList.com.",
-  "orderInfoUnchecked": "Märkimata: MDBList Nexus lisab endiselt uusi pealkirju ja eemaldab kustutatud, jättes sinu käsitsi seatud järjekorra Silos puutumata.",
+  "orderInfoUnchecked": "Märkimata: Nexus lisab endiselt uusi pealkirju ja eemaldab kustutatud, jättes sinu käsitsi seatud järjekorra Silos puutumata.",
   "orderInfoLimit": "Silo 200 pealkirja piirang: Silo Server toetab kohandatud järjekorda ainult kogudes, kus on kuni 200 vastet. Suuremate kogude puhul jäetakse järjestamine automaatselt vahele.",
   "hideWhenEmpty": "Peida kogu Silos, kui vasteid on 0",
   "libMovieTag": "Filmid",
@@ -103,7 +103,7 @@
   "schedSaved": "Ajastus uuendatud",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Teata veast või soovita funktsiooni",
-  "issueModalSub": "Valmistab ette probleemi GitHubis (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Valmistab ette probleemi GitHubis (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Tüüp *",
   "optIssueSelect": "Vali tüüp...",
   "optIssueBug": "Vearaport (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Avatud {date}",
   "kpiHoursShort": "{hours}t",
   "supporterGateTitle": "Sa ei ole MDBListi Patron",
-  "supporterGateBody": "MDBList Nexus on mõeldud eranditult MDBList.com Basic, Standard, Plus või VIP taseme Patronitele.",
+  "supporterGateBody": "Nexus on mõeldud eranditult MDBList.com Basic, Standard, Plus või VIP taseme Patronitele.",
   "supporterGateCta": "Hakka Patroniks saidil MDBList.com ↗",
-  "supporterGateDisclaimer": "Lahtiütlus: MDBList Nexus plugina arendajatel puudub igasugune seos MDBList.com-iga."
+  "supporterGateDisclaimer": "Lahtiütlus: Nexus plugina arendajatel puudub igasugune seos MDBList.com-iga."
 }

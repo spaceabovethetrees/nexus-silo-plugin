@@ -1,15 +1,18 @@
 # Changelog
 
-All notable changes to **MDBList Sync for Silo Server** are documented in this file.
+All notable changes to **Nexus - Silo Plugin** — Sync & Automate for Silo Server — are documented in this file.
 
 ## [Unreleased]
+
+## [1.2.0] - 2026-11-29
+
+- **Rebrand to Nexus (`community.nexus`) & Dedicated Repository (`nexus-silo-plugin`):** Established **Nexus** (*Sync & Automate for Silo Server*) as a standalone plugin hub with new `nexus-*` multi-architecture release binaries, updated header branding, refreshed `banner.png`, and `Nexus Source-Available License (v1.0)`.
+- **Clean Manifest & Localization Parity:** Updated all 37 locale files, manifest metadata, and diagnostic export/reporting endpoints for `spaceabovethetrees/nexus-silo-plugin`.
 
 ## [1.1.0] - 2026-11-28
 
 - **MDBList Nexus 1.1.0 & Dedicated Repository (`silo-plugin-mdblist-nexus`):** Migrated the official upstream repository, multi-architecture release binaries (`mdblist-nexus-*`), issue tracker, and plugin catalog endpoints to `spaceabovethetrees/silo-plugin-mdblist-nexus`.
 - **MDBList Nexus Source-Available License (v1.0):** Replaced the MIT license with the proprietary `MDBList Nexus Source-Available License (v1.0)` prohibiting unauthorized public forks, clones, and modified redistributions while keeping official releases free to use.
-- **Compact Two-Column Header & `graph-star` Brand Icon:** Replaced the `MD` monogram badge with the Lucide `graph-star` inline SVG icon and aligned action buttons flush-right alongside the title and subtitle.
-
 - **Compact Two-Column Header & `graph-star` Brand Icon:** Replaced the `MD` monogram badge with the Lucide `graph-star` inline SVG icon (`assets/graph-star.svg`) and aligned the action buttons and sync status flush-right alongside the title and subtitle (wrapping cleanly below `900px`), cutting header vertical height by more than half.
 - **Updated MDBList Supporter Documentation Link:** Updated the Patron gate CTA button, footer link, `README.md`, and plugin catalog metadata to point directly to `https://docs.mdblist.com/docs/supporter`.
 ### Added

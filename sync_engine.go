@@ -86,7 +86,7 @@ func NewApp(logger hclog.Logger) *App {
 		go app.StartBackgroundPosterBackfill()
 	}
 
-	app.writeLog("INFO", "SYSTEM", "MDBList Nexus plugin initialized", "version="+pluginVersion)
+	app.writeLog("INFO", "SYSTEM", "Nexus plugin initialized", "version="+pluginVersion)
 	return app
 }
 
@@ -231,7 +231,7 @@ func buildDefaultCollectionDescription(meta MDBListMeta, hasMeta bool, listID in
 		listTitle = fmt.Sprintf("List #%d", listID)
 	}
 	return fmt.Sprintf(
-		"Default description from MDBList Nexus — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList (\"%s\" · ID %d). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.",
+		"Default description from Nexus — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList (\"%s\" · ID %d). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.",
 		listTitle, listID,
 	)
 }

@@ -3,7 +3,7 @@
   "subtitle": "Pidä yksityiset ja piilotetut listasi synkronoituna Silo-kokoelmiin. Staattiset, Dynaamiset, Tekoäly-, Syöte-, Tykätyt ja monet julkiset listat ovat tuettuja.",
   "refresh": "↻ Päivitä listat MDBLististä",
   "syncAll": "Synkronoi aktiiviset nyt",
-  "setupNotice": "Syötä <strong>MDBList API Key</strong> ja <strong>Silo Admin API Key</strong> kohdassa <em>Hallinta → Integraatiot → Lisäosat → MDBList Nexus</em> ja napsauta <strong>Päivitä listat MDBLististä</strong>.",
+  "setupNotice": "Syötä <strong>MDBList API Key</strong> ja <strong>Silo Admin API Key</strong> kohdassa <em>Hallinta → Integraatiot → Lisäosat → Nexus</em> ja napsauta <strong>Päivitä listat MDBLististä</strong>.",
   "plan": "MDBList-tilaus",
   "reset": "Nollautuu",
   "remaining": "jäljellä",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Suositeltu — Pidä ”Säilytä MDBList-järjestys” PÄÄLLÄ — Muuta listan järjestystä osoitteessa MDBList.com",
   "orderInfoHeading": "Näin listan järjestys toimii",
   "orderInfoChecked": "Valittu (Säilytä MDBList-järjestys): Jokainen synkronointi noudattaa täsmälleen MDBList.comin järjestystä (enintään 200 osumaa). Silossa manuaalisesti raahaamalla tehty järjestys ylikirjoitetaan — muuta järjestystä sen sijaan MDBList.comissa.",
-  "orderInfoUnchecked": "Ei valittu: MDBList Nexus lisää edelleen uudet nimikkeet ja poistaa poistetut, mutta jättää manuaalisen järjestyksesi Silossa koskemattomaksi.",
+  "orderInfoUnchecked": "Ei valittu: Nexus lisää edelleen uudet nimikkeet ja poistaa poistetut, mutta jättää manuaalisen järjestyksesi Silossa koskemattomaksi.",
   "orderInfoLimit": "Silon 200 nimikkeen raja: Silo Server tukee mukautettua järjestystä vain kokoelmille, joissa on enintään 200 osumaa. Suuremmat kokoelmat ohittavat järjestämisen automaattisesti.",
   "hideWhenEmpty": "Piilota kokoelma Silossa, kun 0 osumaa",
   "libMovieTag": "Elokuvat",
@@ -103,7 +103,7 @@
   "schedSaved": "Ajastus päivitetty",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Ilmoita virheestä tai ehdota ominaisuutta",
-  "issueModalSub": "Valmistelee ilmoituksen GitHubissa (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Valmistelee ilmoituksen GitHubissa (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Tyyppi *",
   "optIssueSelect": "Valitse tyyppi...",
   "optIssueBug": "Virheilmoitus (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Avattu {date}",
   "kpiHoursShort": "{hours}t",
   "supporterGateTitle": "Et ole Patron MDBListissä",
-  "supporterGateBody": "MDBList Nexus on tarkoitettu yksinomaan MDBList.comin Basic-, Standard-, Plus- tai VIP-patroneille.",
+  "supporterGateBody": "Nexus on tarkoitettu yksinomaan MDBList.comin Basic-, Standard-, Plus- tai VIP-patroneille.",
   "supporterGateCta": "Ryhdy Patroniksi MDBList.comissa ↗",
-  "supporterGateDisclaimer": "Vastuuvapauslauseke: MDBList Nexus -laajennuksen kehittäjillä ei ole yhteyttä MDBList.comiin."
+  "supporterGateDisclaimer": "Vastuuvapauslauseke: Nexus -laajennuksen kehittäjillä ei ole yhteyttä MDBList.comiin."
 }

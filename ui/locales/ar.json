@@ -3,7 +3,7 @@
   "subtitle": "حافظ على مزامنة قوائمك الخاصة وغير المدرجة مع مجموعات Silo. يتم دعم القوائم الثابتة والديناميكية وقوائم الذكاء الاصطناعي والخلاصات والمُعجب بها والعديد من القوائم العامة.",
   "refresh": "↻ تحديث القوائم من MDBList",
   "syncAll": "مزامنة القوائم النشطة الآن",
-  "setupNotice": "أدخل <strong>MDBList API Key</strong> و <strong>Silo Admin API Key</strong> ضمن <em>الإدارة ← التكاملات ← الإضافات ← MDBList Nexus</em>، ثم انقر على <strong>تحديث القوائم من MDBList</strong>.",
+  "setupNotice": "أدخل <strong>MDBList API Key</strong> و <strong>Silo Admin API Key</strong> ضمن <em>الإدارة ← التكاملات ← الإضافات ← Nexus</em>، ثم انقر على <strong>تحديث القوائم من MDBList</strong>.",
   "plan": "خطة MDBList",
   "reset": "إعادة التعيين",
   "remaining": "متبقٍ",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "مُوصى به — إبقاء خيار الاحتفاظ بترتيب MDBList مفعّلاً — غيّر ترتيب قائمتك على MDBList.com",
   "orderInfoHeading": "كيف يعمل ترتيب القائمة",
   "orderInfoChecked": "مُحدّد (الاحتفاظ بترتيب MDBList): تطابق كل مزامنة الترتيب الدقيق من MDBList.com (حتى 200 عنوان متطابق). سيتم استبدال أي فرز يدوي بالسحب والإفلات داخل Silo — غيّر الترتيب على MDBList.com بدلاً من ذلك.",
-  "orderInfoUnchecked": "غير مُحدّد: يواصل MDBList Nexus إضافة العناوين الجديدة وإزالة المحذوفة، مع ترك ترتيبك اليدوي في Silo دون تغيير.",
+  "orderInfoUnchecked": "غير مُحدّد: يواصل Nexus إضافة العناوين الجديدة وإزالة المحذوفة، مع ترك ترتيبك اليدوي في Silo دون تغيير.",
   "orderInfoLimit": "حد Silo البالغ 200 عنوان: يدعم Silo Server الترتيب المخصّص فقط للمجموعات التي تحتوي على 200 عنوان متطابق أو أقل. تتخطى المجموعات الأكبر الترتيب تلقائياً.",
   "hideWhenEmpty": "إخفاء المجموعة في Silo عند وجود 0 تطابقات محلية",
   "libMovieTag": "أفلام",
@@ -103,7 +103,7 @@
   "schedSaved": "تم تحديث الجدول",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "الإبلاغ عن خطأ أو اقتراح ميزة",
-  "issueModalSub": "يجهز بلاغًا على GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "يجهز بلاغًا على GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "النوع *",
   "optIssueSelect": "اختر النوع...",
   "optIssueBug": "تقرير خطأ (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "فُتح {date}",
   "kpiHoursShort": "{hours}س",
   "supporterGateTitle": "أنت لست Patron على MDBList",
-  "supporterGateBody": "تطبيق MDBList Nexus مخصص حصريًا لمشتركي Patron من فئة Basic أو Standard أو Plus أو VIP على MDBList.com.",
+  "supporterGateBody": "تطبيق Nexus مخصص حصريًا لمشتركي Patron من فئة Basic أو Standard أو Plus أو VIP على MDBList.com.",
   "supporterGateCta": "كن Patron على MDBList.com ↗",
-  "supporterGateDisclaimer": "إخلاء مسؤولية: مطورو MDBList Nexus لا تربطهم أي صلة بموقع MDBList.com."
+  "supporterGateDisclaimer": "إخلاء مسؤولية: مطورو Nexus لا تربطهم أي صلة بموقع MDBList.com."
 }

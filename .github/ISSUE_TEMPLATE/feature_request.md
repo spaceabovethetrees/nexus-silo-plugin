@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest an improvement or new capability for MDBList Nexus
+about: Suggest an improvement or new capability for Nexus
 title: "[Feature]: "
 labels: enhancement
 ---
@@ -9,4 +9,4 @@ labels: enhancement
 Describe the feature or improvement you would like to see.
 
 ## Use Case
-How would this help your Silo + MDBList workflow?
+How would this help your Nexus workflow in Silo?

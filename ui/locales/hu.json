@@ -3,7 +3,7 @@
   "subtitle": "Tartsd szinkronban privát és nem listázott listáidat a Silo-gyűjteményekkel. Statikus, Dinamikus, AI, Feed, Kedvelt és számos nyilvános lista támogatott.",
   "refresh": "↻ Listák frissítése az MDBListről",
   "syncAll": "Aktívak szinkronizálása",
-  "setupNotice": "Adja meg az <strong>MDBList API Key</strong> és <strong>Silo Admin API Key</strong> kulcsokat az <em>Adminisztráció → Integrációk → Bővítmények → MDBList Nexus</em> menüpontban, majd kattintson a <strong>Listák frissítése az MDBListről</strong> gombra.",
+  "setupNotice": "Adja meg az <strong>MDBList API Key</strong> és <strong>Silo Admin API Key</strong> kulcsokat az <em>Adminisztráció → Integrációk → Bővítmények → Nexus</em> menüpontban, majd kattintson a <strong>Listák frissítése az MDBListről</strong> gombra.",
   "plan": "MDBList csomag",
   "reset": "Nullázás",
   "remaining": "maradt",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Ajánlott — Tartsd BEKAPCSOLVA az „MDBList-sorrend megtartása” opciót — A lista sorrendjét az MDBList.com oldalon módosítsd",
   "orderInfoHeading": "Hogyan működik a lista rendezése",
   "orderInfoChecked": "Bejelölve (MDBList-sorrend megtartása): Minden szinkronizálás pontosan tükrözi az MDBList.com sorrendjét (legfeljebb 200 egyező címig). A Silón belüli kézi áthúzásos rendezés felülíródik — a rendezést az MDBList.com oldalon állítsd be.",
-  "orderInfoUnchecked": "Nincs bejelölve: Az MDBList Nexus továbbra is hozzáadja az új címeket és eltávolítja a törölteket, miközben a Silóban beállított kézi sorrendet érintetlenül hagyja.",
+  "orderInfoUnchecked": "Nincs bejelölve: Az Nexus továbbra is hozzáadja az új címeket és eltávolítja a törölteket, miközben a Silóban beállított kézi sorrendet érintetlenül hagyja.",
   "orderInfoLimit": "A Silo 200 címes korlátja: A Silo Server csak legfeljebb 200 egyező címet tartalmazó gyűjteményeknél támogatja az egyéni sorrendet. A nagyobb gyűjteményeknél a rendezés automatikusan kimarad.",
   "hideWhenEmpty": "Gyűjtemény elrejtése a Silo-ban 0 találat esetén",
   "libMovieTag": "Filmek",
@@ -103,7 +103,7 @@
   "schedSaved": "Ütemezés frissítve",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Hiba jelentése vagy funkció javaslata",
-  "issueModalSub": "Előkészít egy GitHub-hibajegyet (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Előkészít egy GitHub-hibajegyet (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Típus *",
   "optIssueSelect": "Válasszon típust...",
   "optIssueBug": "Hibajelentés (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Feloldva: {date}",
   "kpiHoursShort": "{hours}ó",
   "supporterGateTitle": "Nem vagy Patron az MDBList-en",
-  "supporterGateBody": "Az MDBList Nexus kizárólag az MDBList.com Basic, Standard, Plus vagy VIP Patronjai számára érhető el.",
+  "supporterGateBody": "Az Nexus kizárólag az MDBList.com Basic, Standard, Plus vagy VIP Patronjai számára érhető el.",
   "supporterGateCta": "Legyél Patron az MDBList.com-on ↗",
-  "supporterGateDisclaimer": "Jogi nyilatkozat: Az MDBList Nexus fejlesztői nem állnak kapcsolatban az MDBList.com-mal."
+  "supporterGateDisclaimer": "Jogi nyilatkozat: Az Nexus fejlesztői nem állnak kapcsolatban az MDBList.com-mal."
 }

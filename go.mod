@@ -1,4 +1,4 @@
-module github.com/spaceabovethetrees/silo-plugin-mdblist-nexus
+module github.com/spaceabovethetrees/nexus-silo-plugin
 
 go 1.27.4
 

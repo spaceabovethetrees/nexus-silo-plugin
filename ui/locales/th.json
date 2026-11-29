@@ -3,7 +3,7 @@
   "subtitle": "ซิงค์รายการส่วนตัวและรายการไม่แสดงสาธารณะของคุณให้ตรงกับคอลเลกชัน Silo อยู่เสมอ รองรับทั้งรายการแบบคงที่ ไดนามิก AI ฟีด รายการที่ถูกใจ และรายการสาธารณะจำนวนมาก",
   "refresh": "↻ รีเฟรชรายการจาก MDBList",
   "syncAll": "ซิงค์รายการที่เปิดใช้งานตอนนี้",
-  "setupNotice": "กรอก <strong>MDBList API Key</strong> และ <strong>Silo Admin API Key</strong> ที่ <em>การจัดการ → การเชื่อมต่อ → ปลั๊กอิน → MDBList Nexus</em> แล้วคลิก <strong>รีเฟรชรายการจาก MDBList</strong>",
+  "setupNotice": "กรอก <strong>MDBList API Key</strong> และ <strong>Silo Admin API Key</strong> ที่ <em>การจัดการ → การเชื่อมต่อ → ปลั๊กอิน → Nexus</em> แล้วคลิก <strong>รีเฟรชรายการจาก MDBList</strong>",
   "plan": "แพ็กเกจ MDBList",
   "reset": "รีเซ็ต",
   "remaining": "คงเหลือ",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "แนะนำ — เปิดใช้งาน «คงลำดับตาม MDBList» ไว้ — เปลี่ยนการจัดเรียงรายการของคุณบน MDBList.com",
   "orderInfoHeading": "วิธีการทำงานของการจัดเรียงรายการ",
   "orderInfoChecked": "เลือกไว้ (คงลำดับตาม MDBList): การซิงค์ทุกครั้งจะสะท้อนลำดับการจัดเรียงที่ตรงกับ MDBList.com ทุกประการ (สูงสุด 200 รายการที่ตรงกัน) การลากวางจัดเรียงด้วยตนเองใน Silo จะถูกเขียนทับ — ให้ไปเปลี่ยนการจัดเรียงบน MDBList.com แทน",
-  "orderInfoUnchecked": "ไม่เลือก: MDBList Nexus จะยังคงเพิ่มรายการใหม่และลบรายการที่ถูกลบออก โดยคงลำดับที่คุณจัดเรียงไว้เองใน Silo ตามเดิม",
+  "orderInfoUnchecked": "ไม่เลือก: Nexus จะยังคงเพิ่มรายการใหม่และลบรายการที่ถูกลบออก โดยคงลำดับที่คุณจัดเรียงไว้เองใน Silo ตามเดิม",
   "orderInfoLimit": "ขีดจำกัด 200 รายการของ Silo: Silo Server รองรับการจัดเรียงแบบกำหนดเองเฉพาะคอลเลกชันที่มีรายการที่ตรงกัน 200 รายการหรือน้อยกว่า คอลเลกชันที่ใหญ่กว่านี้จะข้ามการจัดเรียงโดยอัตโนมัติ",
   "hideWhenEmpty": "ซ่อนคอลเลกชันใน Silo เมื่อพบ 0 รายการ",
   "libMovieTag": "ภาพยนตร์",
@@ -103,7 +103,7 @@
   "schedSaved": "อัปเดตกำหนดการแล้ว",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "แจ้งปัญหาหรือเสนอฟีเจอร์",
-  "issueModalSub": "เตรียมรายงานปัญหาบน GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "เตรียมรายงานปัญหาบน GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "ประเภท *",
   "optIssueSelect": "เลือกประเภท...",
   "optIssueBug": "แจ้งบั๊ก (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "ปลดล็อกเมื่อ {date}",
   "kpiHoursShort": "{hours}ชม.",
   "supporterGateTitle": "คุณยังไม่ได้เป็น Patron บน MDBList",
-  "supporterGateBody": "MDBList Nexus มีไว้สำหรับสมาชิก Patron ระดับ Basic, Standard, Plus หรือ VIP ของ MDBList.com เท่านั้น",
+  "supporterGateBody": "Nexus มีไว้สำหรับสมาชิก Patron ระดับ Basic, Standard, Plus หรือ VIP ของ MDBList.com เท่านั้น",
   "supporterGateCta": "สมัครเป็น Patron บน MDBList.com ↗",
-  "supporterGateDisclaimer": "ข้อจำกัดความรับผิดชอบ: ผู้พัฒนา MDBList Nexus ไม่มีความเกี่ยวข้องใด ๆ กับ MDBList.com"
+  "supporterGateDisclaimer": "ข้อจำกัดความรับผิดชอบ: ผู้พัฒนา Nexus ไม่มีความเกี่ยวข้องใด ๆ กับ MDBList.com"
 }

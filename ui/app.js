@@ -1,5 +1,5 @@
-const STORAGE_KEY = "mdblist_sync_lang";
-const HERO_STORAGE_KEY = "mdblist_nexus_hero_bg";
+const STORAGE_KEY = "nexus_lang";
+const HERO_STORAGE_KEY = "nexus_hero_bg";
 const WATCHLIST_LIST_ID = -1;
 let availableLocales = [{ tag: "en", name: "English", dir: "ltr" }];
 let baseStrings = {};
@@ -523,7 +523,7 @@ async function submitGitHubIssue() {
   const urlBody = body.length > maxUrlBody
     ? body.slice(0, maxUrlBody) + "\n```\n\n_(Full report + anonymized log copied to clipboard — paste above if truncated.)_"
     : body;
-  const url = new URL("https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus/issues/new");
+  const url = new URL("https://github.com/spaceabovethetrees/nexus-silo-plugin/issues/new");
   url.searchParams.set("title", finalTitle);
   url.searchParams.set("labels", label);
   url.searchParams.set("body", urlBody);
@@ -1245,7 +1245,7 @@ function normalizeDesc(s) {
 
 function getDefaultCollectionDescription(l) {
   const name = (l && l.name ? String(l.name).trim() : "") || `List #${l.id}`;
-  return `Default description from MDBList Nexus — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList ("${name}" · ID ${l.id}). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.`;
+  return `Default description from Nexus — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList ("${name}" · ID ${l.id}). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.`;
 }
 
 function renderCard(l) {
@@ -1810,7 +1810,7 @@ function formatChangelogInline(raw, depth = 0) {
     } else if (m[6] !== undefined) {
       const lead = m[5] || "";
       const num = m[6];
-      out += `${escapeHtml(lead)}<a class="rn-link" href="https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus/issues/${num}" target="_blank" rel="noopener noreferrer">#${num}</a>`;
+      out += `${escapeHtml(lead)}<a class="rn-link" href="https://github.com/spaceabovethetrees/nexus-silo-plugin/issues/${num}" target="_blank" rel="noopener noreferrer">#${num}</a>`;
     }
     lastIdx = re.lastIndex;
   }
@@ -2691,7 +2691,7 @@ function exportLogs(fmt) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `mdblist-nexus-${new Date().toISOString().slice(0, 10)}.${ext}`;
+  a.download = `nexus-${new Date().toISOString().slice(0, 10)}.${ext}`;
   document.body.appendChild(a);
   a.click();
   a.remove();

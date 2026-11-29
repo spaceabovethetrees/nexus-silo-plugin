@@ -3,7 +3,7 @@
   "subtitle": "Pastikan senarai peribadi dan tidak tersenarai anda sentiasa segerak dengan Koleksi Silo. Senarai Statik, Dinamik, AI, Suapan, Disukai dan banyak senarai awam disokong.",
   "refresh": "↻ Segar semula senarai dari MDBList",
   "syncAll": "Segerakkan yang aktif sekarang",
-  "setupNotice": "Masukkan <strong>MDBList API Key</strong> dan <strong>Silo Admin API Key</strong> di bawah <em>Pentadbiran → Integrasi → Pemalam → MDBList Nexus</em>, kemudian klik <strong>Segar semula senarai dari MDBList</strong>.",
+  "setupNotice": "Masukkan <strong>MDBList API Key</strong> dan <strong>Silo Admin API Key</strong> di bawah <em>Pentadbiran → Integrasi → Pemalam → Nexus</em>, kemudian klik <strong>Segar semula senarai dari MDBList</strong>.",
   "plan": "Pelan MDBList",
   "reset": "Ditetapkan semula",
   "remaining": "baki",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Disyorkan — Biarkan «Kekalkan susunan MDBList» HIDUP — Tukar susunan senarai anda di MDBList.com",
   "orderInfoHeading": "Cara susunan senarai berfungsi",
   "orderInfoChecked": "Ditanda (Kekalkan susunan MDBList): Setiap penyegerakan mencerminkan susunan tepat dari MDBList.com (sehingga 200 tajuk sepadan). Sebarang susunan manual seret dan lepas dalam Silo akan ditulis ganti — tukar susunan di MDBList.com.",
-  "orderInfoUnchecked": "Tidak ditanda: MDBList Nexus masih menambah tajuk baharu dan membuang yang dipadamkan, sambil membiarkan susunan manual anda dalam Silo tidak berubah.",
+  "orderInfoUnchecked": "Tidak ditanda: Nexus masih menambah tajuk baharu dan membuang yang dipadamkan, sambil membiarkan susunan manual anda dalam Silo tidak berubah.",
   "orderInfoLimit": "Had 200 tajuk Silo: Silo Server hanya menyokong susunan tersuai untuk koleksi dengan 200 tajuk sepadan atau kurang. Koleksi yang lebih besar akan melangkau susunan secara automatik.",
   "hideWhenEmpty": "Sembunyikan koleksi dalam Silo apabila 0 padanan",
   "libMovieTag": "Filem",
@@ -103,7 +103,7 @@
   "schedSaved": "Jadual dikemas kini",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Laporkan Pepijat atau Cadang Ciri",
-  "issueModalSub": "Menyediakan isu di GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Menyediakan isu di GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Jenis *",
   "optIssueSelect": "Pilih jenis...",
   "optIssueBug": "Laporan Pepijat (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Dibuka {date}",
   "kpiHoursShort": "{hours}j",
   "supporterGateTitle": "Anda bukan Patron di MDBList",
-  "supporterGateBody": "MDBList Nexus adalah eksklusif untuk patron Basic, Standard, Plus atau VIP di MDBList.com.",
+  "supporterGateBody": "Nexus adalah eksklusif untuk patron Basic, Standard, Plus atau VIP di MDBList.com.",
   "supporterGateCta": "Jadi Patron di MDBList.com ↗",
-  "supporterGateDisclaimer": "Penafian: Pembangun MDBList Nexus tidak mempunyai sebarang kaitan dengan MDBList.com."
+  "supporterGateDisclaimer": "Penafian: Pembangun Nexus tidak mempunyai sebarang kaitan dengan MDBList.com."
 }

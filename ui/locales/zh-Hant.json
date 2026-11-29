@@ -3,7 +3,7 @@
   "subtitle": "將您的私人及不公開清單與 Silo 合集保持同步。支援靜態、動態、AI、訂閱來源、已按讚以及眾多公開清單。",
   "refresh": "↻ 從 MDBList 重新整理清單",
   "syncAll": "立即同步已啟用清單",
-  "setupNotice": "請在 <em>管理 → 整合 → 外掛程式 → MDBList Nexus</em> 中輸入您的 <strong>MDBList API Key</strong> 與 <strong>Silo Admin API Key</strong>，然後點擊 <strong>從 MDBList 重新整理清單</strong>。",
+  "setupNotice": "請在 <em>管理 → 整合 → 外掛程式 → Nexus</em> 中輸入您的 <strong>MDBList API Key</strong> 與 <strong>Silo Admin API Key</strong>，然後點擊 <strong>從 MDBList 重新整理清單</strong>。",
   "plan": "MDBList 方案",
   "reset": "重設時間",
   "remaining": "剩餘",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "建議 — 保持開啟「保留 MDBList 排序」— 請於 MDBList.com 修改您的清單排序",
   "orderInfoHeading": "清單排序運作方式",
   "orderInfoChecked": "已勾選 (保留 MDBList 排序): 每次同步皆會完整鏡像 MDBList.com 的排序順序（最多 200 筆相符項目）。在 Silo 內手動拖放調整的排序將會被覆寫 — 請改至 MDBList.com 變更排序。",
-  "orderInfoUnchecked": "未勾選: MDBList Nexus 仍會新增條目並移除已刪除的項目，同時保留您在 Silo 中的手動排序。",
+  "orderInfoUnchecked": "未勾選: Nexus 仍會新增條目並移除已刪除的項目，同時保留您在 Silo 中的手動排序。",
   "orderInfoLimit": "Silo 200 筆上限: Silo Server 僅支援對相符項目不超過 200 筆的合集進行自訂排序。較大的合集會自動略過排序。",
   "hideWhenEmpty": "本機符合項目為 0 時在 Silo 中隱藏合集",
   "libMovieTag": "電影",
@@ -103,7 +103,7 @@
   "schedSaved": "排程已更新",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "回報錯誤或提出功能建議",
-  "issueModalSub": "在 GitHub 上準備問題單 (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "在 GitHub 上準備問題單 (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "類型 *",
   "optIssueSelect": "選擇類型...",
   "optIssueBug": "錯誤回報 (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "{date} 解鎖",
   "kpiHoursShort": "{hours}小時",
   "supporterGateTitle": "您不是 MDBList Patron 會員",
-  "supporterGateBody": "MDBList Nexus 專供 MDBList.com 的 Basic、Standard、Plus 或 VIP 贊助會員使用。",
+  "supporterGateBody": "Nexus 專供 MDBList.com 的 Basic、Standard、Plus 或 VIP 贊助會員使用。",
   "supporterGateCta": "前往 MDBList.com 成為 Patron ↗",
-  "supporterGateDisclaimer": "免責聲明：MDBList Nexus 的開發者與 MDBList.com 沒有任何關聯。"
+  "supporterGateDisclaimer": "免責聲明：Nexus 的開發者與 MDBList.com 沒有任何關聯。"
 }

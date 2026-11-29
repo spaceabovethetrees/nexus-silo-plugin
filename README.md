@@ -1,20 +1,21 @@
-![MDBList Nexus - Silo Plugin](assets/banner.png)
+![Nexus - Silo Plugin](assets/banner.png)
 
-# MDBList Nexus for Silo Server
+# Nexus - Silo Plugin
+**Sync & Automate for Silo Server**
 
 A community plugin for [Silo Server](https://siloserver.org) that synchronizes your private, unlisted, and public [MDBList](https://mdblist.com) lists directly into dedicated Silo collections — automatically, accurately, and without ever touching unrelated collections.
 
-> **MDBList Patron Requirement:** **MDBList Nexus** is built exclusively for **MDBList Patrons / Supporters** (**Basic**, **Standard**, **Plus**, or **VIP** tiers on [MDBList.com](https://docs.mdblist.com/docs/supporter)).  
-> *Disclaimer: The developers of MDBList Nexus have no affiliation with MDBList.com.*
+> **MDBList Patron Requirement:** The **MDBList** integration in **Nexus** is built exclusively for **MDBList Patrons / Supporters** (**Basic**, **Standard**, **Plus**, or **VIP** tiers on [MDBList.com](https://docs.mdblist.com/docs/supporter)).  
+> *Disclaimer: The developers of Nexus have no affiliation with MDBList.com.*
 
 ---
 
-## Why Use MDBList Nexus?
+## Why Use Nexus?
 
 Most **Static**, **Dynamic**, **AI**, **Feed**, **Liked**, and **External** MDBLists contain movies and shows that are not yet in your Silo library.
 
-Instead of requiring manual re-syncs whenever you add new media, **MDBList Nexus** continuously keeps your collections in sync with your library:
-* **Automatic Collection Updates as Your Library Grows:** Whenever new movies or episodes are added to Silo, the plugin automatically checks your active lists and adds newly matched titles to your Silo collections.
+Instead of requiring manual re-syncs whenever you add new media, **Nexus** continuously keeps your collections in sync with your library:
+* **Automatic Collection Updates as Your Library Grows:** Whenever new movies or episodes are added to Silo, Nexus automatically checks your active lists and adds newly matched titles to your Silo collections.
 * **Private & Unlisted List Support:** Connects via your personal MDBList API key to synchronize **Private** and **Unlisted** lists alongside **Public** lists.
 * **Zero Empty Clutter:** Enable **Hide when empty** on any list to keep collections with `0` local matches hidden in Silo until matching media arrives.
 
@@ -22,10 +23,10 @@ Instead of requiring manual re-syncs whenever you add new media, **MDBList Nexus
 
 ## Collection Behavior & Transparency
 
-* **Non-Destructive by Design:** MDBList Nexus never modifies your existing Silo collections — it only updates collections it created and actively manages. If you disable syncing for a list, the collection remains intact in Silo, where you can either keep it as an unsynced collection or delete it directly from the plugin interface.
-* **Managed Collection Contents:** Do not manually add or remove titles inside synced collections within Silo, as manual item changes will be overwritten the next time MDBList Nexus runs.
-* **Transparency & Pre-Release Notice:** This is a community-developed plugin. While it has been tested, bugs or unexpected behavior may still occur, and Silo Server itself is currently pre-release software. Always maintain regular backups and use this plugin at your own risk. The codebase has been refactored and audited with generative AI and is open for anyone to inspect at [github.com/spaceabovethetrees/silo-plugin-mdblist-nexus](https://github.com/spaceabovethetrees/silo-plugin-mdblist-nexus).
-* **Feedback & Bug Reports:** If you run into any issues or have feature suggestions, please use the built-in **Report Bug or Request Feature** tool in the plugin interface and include clear, detailed feedback.
+* **Non-Destructive by Design:** Nexus never modifies your existing Silo collections — it only updates collections it created and actively manages. If you disable syncing for a list, the collection remains intact in Silo, where you can either keep it as an unsynced collection or delete it directly from the Nexus interface.
+* **Managed Collection Contents:** Do not manually add or remove titles inside synced collections within Silo, as manual item changes will be overwritten the next time Nexus runs.
+* **Transparency & Pre-Release Notice:** This is a community-developed plugin. While it has been tested, bugs or unexpected behavior may still occur, and Silo Server itself is currently pre-release software. Always maintain regular backups and use this plugin at your own risk. The codebase has been refactored and audited with generative AI and is open for anyone to inspect at [github.com/spaceabovethetrees/nexus-silo-plugin](https://github.com/spaceabovethetrees/nexus-silo-plugin).
+* **Feedback & Bug Reports:** If you run into any issues or have feature suggestions, please use the built-in **Report Bug or Request Feature** tool in the Nexus interface and include clear, detailed feedback.
 
 ---
 
@@ -67,7 +68,7 @@ Instead of requiring manual re-syncs whenever you add new media, **MDBList Nexus
 ```text
 [https://raw.githubusercontent.com/spaceabovethetrees/silo-plugins/main/repository.json](https://raw.githubusercontent.com/spaceabovethetrees/silo-plugins/main/repository.json)
 ```
-3. Locate **MDBList Nexus** in the plugin catalog and click **Install**.
+3. Locate **Nexus** in the plugin catalog and click **Install**.
 
 ### Supported Platforms
 * `linux/amd64`
@@ -79,14 +80,14 @@ Instead of requiring manual re-syncs whenever you add new media, **MDBList Nexus
 
 ## Configuration
 
-1. Open **MDBList Nexus → Settings** in Silo Server and enter:
+1. Open **Nexus → Settings** in Silo Server and enter:
    * **MDBList API Key:** Found in your [MDBList Preferences](https://mdblist.com/preferences/#api).
    * **Silo Admin API Key:** Generated in Silo Server under **Admin → Sign-In & Security → API Keys**.
-2. Save your settings and open **MDBList Nexus** from the Silo admin sidebar.
+2. Save your settings and open **Nexus** from the Silo admin sidebar.
 3. Enable the lists you want to sync, select your target libraries, and click **Sync active now**.
 
 ---
 
 ## License
 
-Released under the [MDBList Nexus Source-Available License (v1.0)](LICENSE). Unmodified official releases are free to use for personal or internal use, while public forks and modified redistributions are prohibited without prior written permission.
+Released under the [Nexus Source-Available License (v1.0)](LICENSE). Unmodified official releases are free to use for personal or internal use, while public forks and modified redistributions are prohibited without prior written permission.

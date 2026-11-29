@@ -3,7 +3,7 @@
   "subtitle": "Gardez vos listes privées et non répertoriées synchronisées avec les collections Silo. Les listes Statiques, Dynamiques, IA, Flux, Aimées et de nombreuses listes publiques sont prises en charge.",
   "refresh": "↻ Actualiser les listes MDBList",
   "syncAll": "Synchroniser les actives",
-  "setupNotice": "Saisissez votre <strong>clé API MDBList</strong> et votre <strong>clé API Admin Silo</strong> dans <em>Administration → Intégrations → Plugins → MDBList Nexus</em>, puis cliquez sur <strong>Actualiser les listes MDBList</strong>.",
+  "setupNotice": "Saisissez votre <strong>clé API MDBList</strong> et votre <strong>clé API Admin Silo</strong> dans <em>Administration → Intégrations → Plugins → Nexus</em>, puis cliquez sur <strong>Actualiser les listes MDBList</strong>.",
   "plan": "Forfait MDBList",
   "reset": "Réinitialisation",
   "remaining": "restants",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Recommandé — Garder « Conserver l'ordre MDBList » ACTIVÉ — Modifiez l'ordre de votre liste sur MDBList.com",
   "orderInfoHeading": "Fonctionnement du tri des listes",
   "orderInfoChecked": "Coché (Conserver l'ordre MDBList): Chaque synchronisation reproduit exactement l'ordre de tri de MDBList.com (jusqu'à 200 titres correspondants). Tout réagencement manuel par glisser-déposer dans Silo sera écrasé — modifiez plutôt le tri sur MDBList.com.",
-  "orderInfoUnchecked": "Décoché: MDBList Nexus continue d'ajouter les nouveaux titres et de retirer ceux supprimés, tout en laissant intact votre tri manuel dans Silo.",
+  "orderInfoUnchecked": "Décoché: Nexus continue d'ajouter les nouveaux titres et de retirer ceux supprimés, tout en laissant intact votre tri manuel dans Silo.",
   "orderInfoLimit": "Limite de 200 titres dans Silo: Silo Server ne prend en charge l'ordre personnalisé que pour les collections comptant 200 titres correspondants ou moins. Les collections plus grandes ignorent automatiquement le tri.",
   "hideWhenEmpty": "Masquer la collection dans Silo si 0 correspondance",
   "libMovieTag": "Films",
@@ -103,7 +103,7 @@
   "schedSaved": "Planification mise à jour",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Signaler un bug ou proposer une fonctionnalité",
-  "issueModalSub": "Prépare un ticket sur GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Prépare un ticket sur GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Type *",
   "optIssueSelect": "Sélectionner un type...",
   "optIssueBug": "Rapport de bug",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Débloqué le {date}",
   "kpiHoursShort": "{hours}h",
   "supporterGateTitle": "Vous n'êtes pas Patron sur MDBList",
-  "supporterGateBody": "MDBList Nexus est exclusivement réservé aux Patrons Basic, Standard, Plus ou VIP de MDBList.com.",
+  "supporterGateBody": "Nexus est exclusivement réservé aux Patrons Basic, Standard, Plus ou VIP de MDBList.com.",
   "supporterGateCta": "Devenir Patron sur MDBList.com ↗",
-  "supporterGateDisclaimer": "Avertissement : les développeurs de MDBList Nexus n'ont aucune affiliation avec MDBList.com."
+  "supporterGateDisclaimer": "Avertissement : les développeurs de Nexus n'ont aucune affiliation avec MDBList.com."
 }

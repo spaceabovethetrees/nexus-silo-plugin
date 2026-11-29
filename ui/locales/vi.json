@@ -3,7 +3,7 @@
   "subtitle": "Giữ các danh sách riêng tư và không công khai của bạn luôn đồng bộ với Bộ sưu tập Silo. Hỗ trợ danh sách Tĩnh, Động, AI, Nguồn cấp, Đã thích và nhiều danh sách công khai.",
   "refresh": "↻ Làm mới danh sách từ MDBList",
   "syncAll": "Đồng bộ danh sách đang bật",
-  "setupNotice": "Nhập <strong>MDBList API Key</strong> và <strong>Silo Admin API Key</strong> trong mục <em>Quản trị → Tích hợp → Plugin → MDBList Nexus</em>, sau đó nhấp <strong>Làm mới danh sách từ MDBList</strong>.",
+  "setupNotice": "Nhập <strong>MDBList API Key</strong> và <strong>Silo Admin API Key</strong> trong mục <em>Quản trị → Tích hợp → Plugin → Nexus</em>, sau đó nhấp <strong>Làm mới danh sách từ MDBList</strong>.",
   "plan": "Gói MDBList",
   "reset": "Đặt lại",
   "remaining": "còn lại",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Khuyên dùng — Giữ BẬT «Giữ thứ tự MDBList» — Thay đổi thứ tự danh sách trên MDBList.com",
   "orderInfoHeading": "Cách thức hoạt động của thứ tự danh sách",
   "orderInfoChecked": "Đã chọn (Giữ thứ tự MDBList): Mỗi lần đồng bộ sẽ phản ánh chính xác thứ tự sắp xếp từ MDBList.com (tối đa 200 mục khớp). Mọi thao tác kéo thả sắp xếp thủ công trong Silo sẽ bị ghi đè — hãy thay đổi thứ tự trên MDBList.com.",
-  "orderInfoUnchecked": "Không chọn: MDBList Nexus vẫn thêm mục mới và xóa mục đã gỡ, đồng thời giữ nguyên thứ tự sắp xếp thủ công của bạn trong Silo.",
+  "orderInfoUnchecked": "Không chọn: Nexus vẫn thêm mục mới và xóa mục đã gỡ, đồng thời giữ nguyên thứ tự sắp xếp thủ công của bạn trong Silo.",
   "orderInfoLimit": "Giới hạn 200 mục của Silo: Silo Server chỉ hỗ trợ thứ tự tùy chỉnh cho bộ sưu tập có từ 200 mục khớp trở xuống. Các bộ sưu tập lớn hơn sẽ tự động bỏ qua bước sắp xếp.",
   "hideWhenEmpty": "Ẩn bộ sưu tập trong Silo khi có 0 mục khớp",
   "libMovieTag": "Phim",
@@ -103,7 +103,7 @@
   "schedSaved": "Đã cập nhật lịch trình",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Báo lỗi hoặc đề xuất tính năng",
-  "issueModalSub": "Chuẩn bị báo cáo trên GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Chuẩn bị báo cáo trên GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Loại *",
   "optIssueSelect": "Chọn loại...",
   "optIssueBug": "Báo lỗi (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Mở khóa {date}",
   "kpiHoursShort": "{hours}g",
   "supporterGateTitle": "Bạn chưa phải là Patron trên MDBList",
-  "supporterGateBody": "MDBList Nexus chỉ dành riêng cho các thành viên Patron gói Basic, Standard, Plus hoặc VIP của MDBList.com.",
+  "supporterGateBody": "Nexus chỉ dành riêng cho các thành viên Patron gói Basic, Standard, Plus hoặc VIP của MDBList.com.",
   "supporterGateCta": "Trở thành Patron trên MDBList.com ↗",
-  "supporterGateDisclaimer": "Tuyên bố miễn trừ trách nhiệm: Nhà phát triển MDBList Nexus không có bất kỳ liên kết nào với MDBList.com."
+  "supporterGateDisclaimer": "Tuyên bố miễn trừ trách nhiệm: Nhà phát triển Nexus không có bất kỳ liên kết nào với MDBList.com."
 }

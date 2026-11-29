@@ -3,7 +3,7 @@
   "subtitle": "Håll dina privata och olistade listor synkroniserade med Silo-samlingar. Statiska, Dynamiska, AI-, Flödes-, Gillade och många publika listor stöds.",
   "refresh": "↻ Uppdatera listor från MDBList",
   "syncAll": "Synkronisera aktiva nu",
-  "setupNotice": "Ange din <strong>MDBList API Key</strong> och <strong>Silo Admin API Key</strong> under <em>Administration → Integrationer → Plugins → MDBList Nexus</em> och klicka sedan på <strong>Uppdatera listor från MDBList</strong>.",
+  "setupNotice": "Ange din <strong>MDBList API Key</strong> och <strong>Silo Admin API Key</strong> under <em>Administration → Integrationer → Plugins → Nexus</em> och klicka sedan på <strong>Uppdatera listor från MDBList</strong>.",
   "plan": "MDBList-plan",
   "reset": "Återställs",
   "remaining": "kvar",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Rekommenderat — Ha ”Behåll MDBList-ordning” PÅ — Ändra sorteringen för din lista på MDBList.com",
   "orderInfoHeading": "Så fungerar listsortering",
   "orderInfoChecked": "Ikryssad (Behåll MDBList-ordning): Varje synkronisering speglar den exakta sorteringsordningen från MDBList.com (upp till 200 matchade titlar). All manuell dra-och-släpp-sortering i Silo skrivs över — ändra sorteringen på MDBList.com i stället.",
-  "orderInfoUnchecked": "Ej ikryssad: MDBList Nexus fortsätter att lägga till nya titlar och ta bort raderade, medan din manuella sortering i Silo lämnas orörd.",
+  "orderInfoUnchecked": "Ej ikryssad: Nexus fortsätter att lägga till nya titlar och ta bort raderade, medan din manuella sortering i Silo lämnas orörd.",
   "orderInfoLimit": "Silos gräns på 200 titlar: Silo Server stöder endast anpassad ordning för samlingar med 200 eller färre matchade titlar. Större samlingar hoppar automatiskt över sortering.",
   "hideWhenEmpty": "Dölj samling i Silo vid 0 lokala träffar",
   "libMovieTag": "Film",
@@ -103,7 +103,7 @@
   "schedSaved": "Schema uppdaterat",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Rapportera fel eller föreslå funktion",
-  "issueModalSub": "Förbereder ett ärende på GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Förbereder ett ärende på GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Typ *",
   "optIssueSelect": "Välj typ...",
   "optIssueBug": "Felrapport (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Upplåst {date}",
   "kpiHoursShort": "{hours}h",
   "supporterGateTitle": "Du är inte Patron på MDBList",
-  "supporterGateBody": "MDBList Nexus är exklusivt för Basic-, Standard-, Plus- eller VIP-patrons på MDBList.com.",
+  "supporterGateBody": "Nexus är exklusivt för Basic-, Standard-, Plus- eller VIP-patrons på MDBList.com.",
   "supporterGateCta": "Bli Patron på MDBList.com ↗",
-  "supporterGateDisclaimer": "Ansvarsfriskrivning: Utvecklarna av MDBList Nexus har ingen koppling till MDBList.com."
+  "supporterGateDisclaimer": "Ansvarsfriskrivning: Utvecklarna av Nexus har ingen koppling till MDBList.com."
 }

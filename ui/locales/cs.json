@@ -3,7 +3,7 @@
   "subtitle": "Udržujte své soukromé a neveřejné seznamy synchronizované s kolekcemi Silo. Podporovány jsou Statické, Dynamické, AI, Feed, Oblíbené a mnoho veřejných seznamů.",
   "refresh": "↻ Obnovit seznamy z MDBList",
   "syncAll": "Synchronizovat aktivní",
-  "setupNotice": "Zadejte svůj <strong>MDBList API Key</strong> a <strong>Silo Admin API Key</strong> v <em>Administrace → Integrace → Pluginy → MDBList Nexus</em> a klikněte na <strong>Obnovit seznamy z MDBList</strong>.",
+  "setupNotice": "Zadejte svůj <strong>MDBList API Key</strong> a <strong>Silo Admin API Key</strong> v <em>Administrace → Integrace → Pluginy → Nexus</em> a klikněte na <strong>Obnovit seznamy z MDBList</strong>.",
   "plan": "Tarif MDBList",
   "reset": "Obnovení",
   "remaining": "zbývá",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Doporučeno — Ponechte „Zachovat pořadí z MDBList“ ZAPNUTÉ — Řazení seznamu upravte na MDBList.com",
   "orderInfoHeading": "Jak funguje řazení seznamu",
   "orderInfoChecked": "Zaškrtnuto (Zachovat pořadí z MDBList): Každá synchronizace přesně zrcadlí pořadí z MDBList.com (až 200 spárovaných titulů). Jakékoli ruční přetažení položek v Silo bude přepsáno — řazení změňte přímo na MDBList.com.",
-  "orderInfoUnchecked": "Nezaškrtnuto: MDBList Nexus nadále přidává nové tituly a odebírá smazané, ale vaše ruční řazení v Silo zůstane nedotčeno.",
+  "orderInfoUnchecked": "Nezaškrtnuto: Nexus nadále přidává nové tituly a odebírá smazané, ale vaše ruční řazení v Silo zůstane nedotčeno.",
   "orderInfoLimit": "Limit Silo 200 titulů: Silo Server podporuje vlastní řazení pouze u kolekcí s nejvýše 200 spárovanými tituly. U větších kolekcí se řazení automaticky přeskočí.",
   "hideWhenEmpty": "Skrýt kolekci v Silo při 0 shodách",
   "libMovieTag": "Filmy",
@@ -103,7 +103,7 @@
   "schedSaved": "Plán aktualizován",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Nahlásit chybu nebo navrhnout funkci",
-  "issueModalSub": "Připraví hlášení na GitHubu (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Připraví hlášení na GitHubu (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Typ *",
   "optIssueSelect": "Vyberte typ...",
   "optIssueBug": "Hlášení chyby (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Odemčeno {date}",
   "kpiHoursShort": "{hours}h",
   "supporterGateTitle": "Nejste Patronem na MDBList",
-  "supporterGateBody": "MDBList Nexus je určen výhradně pro Patrony Basic, Standard, Plus nebo VIP služby MDBList.com.",
+  "supporterGateBody": "Nexus je určen výhradně pro Patrony Basic, Standard, Plus nebo VIP služby MDBList.com.",
   "supporterGateCta": "Stát se Patronem na MDBList.com ↗",
-  "supporterGateDisclaimer": "Prohlášení: Vývojáři MDBList Nexus nejsou nijak spojeni s MDBList.com."
+  "supporterGateDisclaimer": "Prohlášení: Vývojáři Nexus nejsou nijak spojeni s MDBList.com."
 }

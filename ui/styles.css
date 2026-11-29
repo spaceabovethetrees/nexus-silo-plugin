@@ -275,6 +275,21 @@ button.sm.hero-ctl-btn.off {
   gap: 10px;
 }
 
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.brand-subtitle {
+  margin: 1px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--muted-foreground);
+  letter-spacing: 0.01em;
+}
+
 .plugin-badge {
   width: 32px;
   height: 32px;

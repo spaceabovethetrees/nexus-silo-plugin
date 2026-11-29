@@ -3,7 +3,7 @@
   "subtitle": "Özel ve liste dışı listelerinizi Silo Koleksiyonları ile senkronize tutun. Statik, Dinamik, Yapay Zekâ, Akış, Beğenilen ve birçok herkese açık liste desteklenir.",
   "refresh": "↻ Listeleri MDBList'ten yenile",
   "syncAll": "Aktif olanları şimdi eşitle",
-  "setupNotice": "<em>Yönetim → Entegrasyonlar → Eklentiler → MDBList Nexus</em> altından <strong>MDBList API Key</strong> ve <strong>Silo Admin API Key</strong> bilgilerinizi girin ve <strong>Listeleri MDBList'ten yenile</strong> düğmesine tıklayın.",
+  "setupNotice": "<em>Yönetim → Entegrasyonlar → Eklentiler → Nexus</em> altından <strong>MDBList API Key</strong> ve <strong>Silo Admin API Key</strong> bilgilerinizi girin ve <strong>Listeleri MDBList'ten yenile</strong> düğmesine tıklayın.",
   "plan": "MDBList Planı",
   "reset": "Sıfırlanma",
   "remaining": "kaldı",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Önerilen — \"MDBList sırasını koru\" seçeneğini AÇIK tutun — Liste sıralamanızı MDBList.com üzerinden değiştirin",
   "orderInfoHeading": "Liste sıralaması nasıl çalışır",
   "orderInfoChecked": "İşaretli (MDBList sırasını koru): Her eşitleme MDBList.com'daki tam sıralamayı yansıtır (en fazla 200 eşleşen başlık). Silo içindeki tüm sürükle-bırak manuel sıralamalar üzerine yazılarak sıfırlanır — bunun yerine sıralamayı MDBList.com'da değiştirin.",
-  "orderInfoUnchecked": "İşaretsiz: MDBList Nexus yeni başlıkları eklemeye ve silinenleri kaldırmaya devam ederken Silo'daki manuel sıralamanıza dokunmaz.",
+  "orderInfoUnchecked": "İşaretsiz: Nexus yeni başlıkları eklemeye ve silinenleri kaldırmaya devam ederken Silo'daki manuel sıralamanıza dokunmaz.",
   "orderInfoLimit": "Silo 200 başlık sınırı: Silo Server özel sıralamayı yalnızca 200 veya daha az eşleşen başlığa sahip koleksiyonlar için destekler. Daha büyük koleksiyonlarda sıralama otomatik olarak atlanır.",
   "hideWhenEmpty": "0 yerel eşleşmede koleksiyonu Silo'da gizle",
   "libMovieTag": "Filmler",
@@ -103,7 +103,7 @@
   "schedSaved": "Zamanlama güncellendi",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Hata Bildir veya Özellik Öner",
-  "issueModalSub": "GitHub üzerinde bir bildirim hazırlar (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "GitHub üzerinde bir bildirim hazırlar (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Tür *",
   "optIssueSelect": "Tür seçin...",
   "optIssueBug": "Hata Bildirimi (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Kazanıldı: {date}",
   "kpiHoursShort": "{hours}sa",
   "supporterGateTitle": "MDBList üzerinde Patron değilsiniz",
-  "supporterGateBody": "MDBList Nexus yalnızca MDBList.com Basic, Standard, Plus veya VIP patronları içindir.",
+  "supporterGateBody": "Nexus yalnızca MDBList.com Basic, Standard, Plus veya VIP patronları içindir.",
   "supporterGateCta": "MDBList.com'da Patron Olun ↗",
-  "supporterGateDisclaimer": "Sorumluluk Reddi: MDBList Nexus geliştiricilerinin MDBList.com ile hiçbir bağlantısı yoktur."
+  "supporterGateDisclaimer": "Sorumluluk Reddi: Nexus geliştiricilerinin MDBList.com ile hiçbir bağlantısı yoktur."
 }

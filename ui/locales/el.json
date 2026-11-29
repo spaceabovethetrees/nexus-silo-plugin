@@ -3,7 +3,7 @@
   "subtitle": "Διατηρήστε τις ιδιωτικές και μη καταχωρισμένες λίστες σας συγχρονισμένες με τις συλλογές Silo. Υποστηρίζονται Στατικές, Δυναμικές, AI, Feed, Αγαπημένες και πολλές δημόσιες λίστες.",
   "refresh": "↻ Ανανέωση λιστών από MDBList",
   "syncAll": "Συγχρονισμός ενεργών τώρα",
-  "setupNotice": "Εισαγάγετε το <strong>MDBList API Key</strong> και το <strong>Silo Admin API Key</strong> στο <em>Διαχείριση → Ενσωματώσεις → Πρόσθετα → MDBList Nexus</em> και πατήστε <strong>Ανανέωση λιστών από MDBList</strong>.",
+  "setupNotice": "Εισαγάγετε το <strong>MDBList API Key</strong> και το <strong>Silo Admin API Key</strong> στο <em>Διαχείριση → Ενσωματώσεις → Πρόσθετα → Nexus</em> και πατήστε <strong>Ανανέωση λιστών από MDBList</strong>.",
   "plan": "Πλάνο MDBList",
   "reset": "Επαναφορά",
   "remaining": "απομένουν",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Προτείνεται — Διατήρηση «Διατήρηση σειράς MDBList» ΕΝΕΡΓΗΣ — Αλλάξτε τη σειρά της λίστας σας στο MDBList.com",
   "orderInfoHeading": "Πώς λειτουργεί η ταξινόμηση λίστας",
   "orderInfoChecked": "Επιλεγμένο (Διατήρηση σειράς MDBList): Κάθε συγχρονισμός αντικατοπτρίζει την ακριβή σειρά ταξινόμησης από το MDBList.com (έως 200 αντιστοιχισμένους τίτλους). Οποιαδήποτε χειροκίνητη ταξινόμηση με μεταφορά και απόθεση στο Silo θα αντικατασταθεί — αλλάξτε την ταξινόμηση στο MDBList.com.",
-  "orderInfoUnchecked": "Μη επιλεγμένο: Το MDBList Nexus εξακολουθεί να προσθέτει νέους τίτλους και να αφαιρεί τους διαγραμμένους, αφήνοντας ανέπαφη τη χειροκίνητη σειρά σας στο Silo.",
+  "orderInfoUnchecked": "Μη επιλεγμένο: Το Nexus εξακολουθεί να προσθέτει νέους τίτλους και να αφαιρεί τους διαγραμμένους, αφήνοντας ανέπαφη τη χειροκίνητη σειρά σας στο Silo.",
   "orderInfoLimit": "Όριο 200 τίτλων στο Silo: Ο Silo Server υποστηρίζει προσαρμοσμένη σειρά μόνο για συλλογές με 200 ή λιγότερους αντιστοιχισμένους τίτλους. Οι μεγαλύτερες συλλογές παραλείπουν αυτόματα την ταξινόμηση.",
   "hideWhenEmpty": "Απόκρυψη συλλογής στο Silo με 0 αντιστοιχίσεις",
   "libMovieTag": "Ταινίες",
@@ -103,7 +103,7 @@
   "schedSaved": "Ο προγραμματισμός ενημερώθηκε",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Αναφορά σφάλματος ή αίτημα λειτουργίας",
-  "issueModalSub": "Προετοιμάζει ένα issue στο GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Προετοιμάζει ένα issue στο GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Τύπος *",
   "optIssueSelect": "Επιλέξτε τύπο...",
   "optIssueBug": "Αναφορά σφάλματος (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Ξεκλειδώθηκε {date}",
   "kpiHoursShort": "{hours}ω",
   "supporterGateTitle": "Δεν είστε Patron στο MDBList",
-  "supporterGateBody": "Το MDBList Nexus προορίζεται αποκλειστικά για Basic, Standard, Plus ή VIP patrons του MDBList.com.",
+  "supporterGateBody": "Το Nexus προορίζεται αποκλειστικά για Basic, Standard, Plus ή VIP patrons του MDBList.com.",
   "supporterGateCta": "Γίνετε Patron στο MDBList.com ↗",
-  "supporterGateDisclaimer": "Αποποίηση ευθύνης: Οι προγραμματιστές του MDBList Nexus δεν έχουν καμία σχέση με το MDBList.com."
+  "supporterGateDisclaimer": "Αποποίηση ευθύνης: Οι προγραμματιστές του Nexus δεν έχουν καμία σχέση με το MDBList.com."
 }

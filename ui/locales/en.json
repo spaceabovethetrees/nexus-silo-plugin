@@ -3,7 +3,7 @@
   "subtitle": "Keep your private and unlisted lists in sync with Silo Collections. Static, Dynamic, AI, Feed, Liked, and many public lists are supported.",
   "refresh": "↻ Refresh lists from MDBList",
   "syncAll": "Sync active now",
-  "setupNotice": "Enter your <strong>MDBList API Key</strong> and <strong>Silo Admin API Key</strong> under <em>Administration → Integrations → Plugins → MDBList Nexus</em>, then click <strong>Refresh lists from MDBList</strong>.",
+  "setupNotice": "Enter your <strong>MDBList API Key</strong> and <strong>Silo Admin API Key</strong> under <em>Administration → Integrations → Plugins → Nexus</em>, then click <strong>Refresh lists from MDBList</strong>.",
   "plan": "MDBList Plan",
   "reset": "Resets",
   "remaining": "remaining",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Recommended — Keep MDBList order ON — Change your list ordering on MDBList.com",
   "orderInfoHeading": "How list ordering works",
   "orderInfoChecked": "Checked (Keep MDBList order): Every sync mirrors the exact sort order from MDBList.com (up to 200 matched titles). Any manual drag-and-drop sorting inside Silo will be overwritten — change your sorting on MDBList.com instead.",
-  "orderInfoUnchecked": "Unchecked: MDBList Nexus still adds new titles and removes deleted ones, while leaving your manual sort order in Silo untouched.",
+  "orderInfoUnchecked": "Unchecked: Nexus still adds new titles and removes deleted ones, while leaving your manual sort order in Silo untouched.",
   "orderInfoLimit": "Silo 200-title limit: Silo Server only supports custom ordering for collections with 200 or fewer matched titles. Larger collections automatically skip ordering.",
   "hideWhenEmpty": "Hide collection in Silo when 0 local matches",
   "libMovieTag": "Movies",
@@ -103,7 +103,7 @@
   "schedSaved": "Schedule updated",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Report Bug or Request Feature",
-  "issueModalSub": "Prepares an issue on GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Prepares an issue on GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Type *",
   "optIssueSelect": "Select type...",
   "optIssueBug": "Bug Report",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Unlocked {date}",
   "kpiHoursShort": "{hours}h",
   "supporterGateTitle": "You are not a Patron on MDBList",
-  "supporterGateBody": "MDBList Nexus is exclusively for Basic, Standard, Plus, or VIP patrons of MDBList.com.",
+  "supporterGateBody": "Nexus is exclusively for Basic, Standard, Plus, or VIP patrons of MDBList.com.",
   "supporterGateCta": "Become a Patron on MDBList.com ↗",
-  "supporterGateDisclaimer": "Disclaimer: The developers of MDBList Nexus have no affiliation with MDBList.com."
+  "supporterGateDisclaimer": "Disclaimer: The developers of Nexus have no affiliation with MDBList.com."
 }

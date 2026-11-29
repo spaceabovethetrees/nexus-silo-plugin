@@ -26,8 +26,8 @@ var embeddedUI embed.FS
 var embeddedChangelog string
 
 const (
-	pluginID        = "community.mdblist-sync"
-	pluginVersion   = "1.1.0"
+	pluginID        = "community.nexus"
+	pluginVersion   = "1.2.0"
 	mdblistBase     = "https://api.mdblist.com"
 	logRetention    = 7 * 24 * time.Hour
 	maxLogFileBytes = 2 * 1024 * 1024

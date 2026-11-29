@@ -3,7 +3,7 @@
   "subtitle": "Houd je privé- en verborgen lijsten synchroon met Silo-collecties. Statische, Dynamische, AI-, Feed-, Gelikete en veel openbare lijsten worden ondersteund.",
   "refresh": "↻ Lijsten vernieuwen van MDBList",
   "syncAll": "Actieve nu synchroniseren",
-  "setupNotice": "Voer je <strong>MDBList API Key</strong> en <strong>Silo Admin API Key</strong> in onder <em>Beheer → Integraties → Plug-ins → MDBList Nexus</em> en klik op <strong>Lijsten vernieuwen van MDBList</strong>.",
+  "setupNotice": "Voer je <strong>MDBList API Key</strong> en <strong>Silo Admin API Key</strong> in onder <em>Beheer → Integraties → Plug-ins → Nexus</em> en klik op <strong>Lijsten vernieuwen van MDBList</strong>.",
   "plan": "MDBList-abonnement",
   "reset": "Reset",
   "remaining": "resterend",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Aanbevolen — Laat 'MDBList-volgorde behouden' AAN staan — Wijzig je lijstvolgorde op MDBList.com",
   "orderInfoHeading": "Hoe lijstvolgorde werkt",
   "orderInfoChecked": "Aangevinkt (MDBList-volgorde behouden): Elke synchronisatie neemt exact de sorteervolgorde van MDBList.com over (tot 200 gevonden titels). Handmatig slepen en sorteren binnen Silo wordt overschreven — wijzig de sortering in plaats daarvan op MDBList.com.",
-  "orderInfoUnchecked": "Uitgevinkt: MDBList Nexus voegt nog steeds nieuwe titels toe en verwijdert verwijderde titels, maar laat je handmatige sorteervolgorde in Silo ongemoeid.",
+  "orderInfoUnchecked": "Uitgevinkt: Nexus voegt nog steeds nieuwe titels toe en verwijdert verwijderde titels, maar laat je handmatige sorteervolgorde in Silo ongemoeid.",
   "orderInfoLimit": "Silo-limiet van 200 titels: Silo Server ondersteunt aangepaste volgorde alleen voor collecties met 200 of minder gevonden titels. Grotere collecties slaan het sorteren automatisch over.",
   "hideWhenEmpty": "Collectie in Silo verbergen bij 0 lokale matches",
   "libMovieTag": "Films",
@@ -103,7 +103,7 @@
   "schedSaved": "Schema bijgewerkt",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Fout melden of functie aanvragen",
-  "issueModalSub": "Bereidt een issue voor op GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Bereidt een issue voor op GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Type *",
   "optIssueSelect": "Kies type...",
   "optIssueBug": "Foutmelding (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Ontgrendeld {date}",
   "kpiHoursShort": "{hours}u",
   "supporterGateTitle": "Je bent geen Patron op MDBList",
-  "supporterGateBody": "MDBList Nexus is exclusief voor Basic-, Standard-, Plus- of VIP-patrons van MDBList.com.",
+  "supporterGateBody": "Nexus is exclusief voor Basic-, Standard-, Plus- of VIP-patrons van MDBList.com.",
   "supporterGateCta": "Word Patron op MDBList.com ↗",
-  "supporterGateDisclaimer": "Disclaimer: De ontwikkelaars van MDBList Nexus zijn op geen enkele wijze verbonden met MDBList.com."
+  "supporterGateDisclaimer": "Disclaimer: De ontwikkelaars van Nexus zijn op geen enkele wijze verbonden met MDBList.com."
 }

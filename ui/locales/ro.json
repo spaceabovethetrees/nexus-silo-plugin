@@ -3,7 +3,7 @@
   "subtitle": "Păstrează listele tale private și nelistate sincronizate cu colecțiile Silo. Sunt acceptate liste Statice, Dinamice, AI, Feed, Apreciate și multe liste publice.",
   "refresh": "↻ Actualizează listele din MDBList",
   "syncAll": "Sincronizează activele acum",
-  "setupNotice": "Introdu <strong>MDBList API Key</strong> și <strong>Silo Admin API Key</strong> în <em>Administrare → Integrări → Pluginuri → MDBList Nexus</em>, apoi apasă <strong>Actualizează listele din MDBList</strong>.",
+  "setupNotice": "Introdu <strong>MDBList API Key</strong> și <strong>Silo Admin API Key</strong> în <em>Administrare → Integrări → Pluginuri → Nexus</em>, apoi apasă <strong>Actualizează listele din MDBList</strong>.",
   "plan": "Plan MDBList",
   "reset": "Resetare",
   "remaining": "rămase",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Recomandat — Păstrează „Păstrează ordinea MDBList” ACTIVAT — Modifică ordinea listei tale pe MDBList.com",
   "orderInfoHeading": "Cum funcționează ordonarea listelor",
   "orderInfoChecked": "Bifat (Păstrează ordinea MDBList): Fiecare sincronizare reflectă ordinea exactă de pe MDBList.com (până la 200 de titluri potrivite). Orice sortare manuală prin glisare în Silo va fi suprascrisă — modifică sortarea pe MDBList.com.",
-  "orderInfoUnchecked": "Debifat: MDBList Nexus continuă să adauge titluri noi și să le elimine pe cele șterse, lăsând neatinsă sortarea ta manuală din Silo.",
+  "orderInfoUnchecked": "Debifat: Nexus continuă să adauge titluri noi și să le elimine pe cele șterse, lăsând neatinsă sortarea ta manuală din Silo.",
   "orderInfoLimit": "Limita Silo de 200 de titluri: Silo Server acceptă ordonare personalizată doar pentru colecțiile cu cel mult 200 de titluri potrivite. Colecțiile mai mari omit automat ordonarea.",
   "hideWhenEmpty": "Ascunde colecția în Silo la 0 potriviri",
   "libMovieTag": "Filme",
@@ -103,7 +103,7 @@
   "schedSaved": "Program actualizat",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Raportează o eroare sau propune o funcție",
-  "issueModalSub": "Pregătește un tichet pe GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Pregătește un tichet pe GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Tip *",
   "optIssueSelect": "Selectează tipul...",
   "optIssueBug": "Raport de eroare (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Deblocat {date}",
   "kpiHoursShort": "{hours}h",
   "supporterGateTitle": "Nu ești Patron pe MDBList",
-  "supporterGateBody": "MDBList Nexus este destinat exclusiv Patronilor Basic, Standard, Plus sau VIP de pe MDBList.com.",
+  "supporterGateBody": "Nexus este destinat exclusiv Patronilor Basic, Standard, Plus sau VIP de pe MDBList.com.",
   "supporterGateCta": "Devino Patron pe MDBList.com ↗",
-  "supporterGateDisclaimer": "Declinare a responsabilității: Dezvoltatorii MDBList Nexus nu au nicio afiliere cu MDBList.com."
+  "supporterGateDisclaimer": "Declinare a responsabilității: Dezvoltatorii Nexus nu au nicio afiliere cu MDBList.com."
 }

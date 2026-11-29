@@ -39,7 +39,7 @@ func (a *App) mdblistRequest(ctx context.Context, method, endpoint string, query
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "silo-plugin-mdblist-nexus/"+pluginVersion)
+	req.Header.Set("User-Agent", "nexus-silo-plugin/"+pluginVersion)
 
 	resp, err := a.httpCli.Do(req)
 	if err != nil {

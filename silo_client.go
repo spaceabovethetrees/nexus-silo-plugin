@@ -219,13 +219,8 @@ func isLegacyDefaultDescription(desc string) bool {
 	if trimmed == "" {
 		return true
 	}
-	// Preserve backward-compatible detection of prior MDBList Sync default collection notes on upgrade.
-	hasLegacyOrigin := strings.Contains(trimmed, "by MDBList Sync.") ||
-		strings.Contains(trimmed, "by MDBList Nexus.") ||
-		strings.Contains(trimmed, "Default description from MDBList Sync") ||
-		strings.Contains(trimmed, "Default description from MDBList Nexus")
-	return strings.Contains(trimmed, "Synced one-way from MDBList (") &&
-		hasLegacyOrigin &&
+	return strings.Contains(trimmed, "Default description from Nexus") &&
+		strings.Contains(trimmed, "Synced one-way from MDBList (") &&
 		strings.Contains(trimmed, "remain untouched.")
 }
 

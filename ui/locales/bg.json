@@ -3,7 +3,7 @@
   "subtitle": "Поддържайте своите частни и скрити списъци синхронизирани с колекциите на Silo. Поддържат се Статични, Динамични, AI, Feed, Харесани и много публични списъци.",
   "refresh": "↻ Обнови списъците от MDBList",
   "syncAll": "Синхронизирай активните",
-  "setupNotice": "Въведете вашите <strong>MDBList API Key</strong> и <strong>Silo Admin API Key</strong> в <em>Администрация → Интеграции → Плъгини → MDBList Nexus</em> и натиснете <strong>Обнови списъците от MDBList</strong>.",
+  "setupNotice": "Въведете вашите <strong>MDBList API Key</strong> и <strong>Silo Admin API Key</strong> в <em>Администрация → Интеграции → Плъгини → Nexus</em> и натиснете <strong>Обнови списъците от MDBList</strong>.",
   "plan": "План MDBList",
   "reset": "Нулиране",
   "remaining": "оставащи",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "Препоръчително — Оставете „Запазване на реда от MDBList“ ВКЛ. — Променете подредбата на списъка си в MDBList.com",
   "orderInfoHeading": "Как работи подреждането на списъците",
   "orderInfoChecked": "Отметнато (Запазване на реда от MDBList): Всяка синхронизация отразява точния ред на сортиране от MDBList.com (до 200 съвпадащи заглавия). Всяко ръчно пренареждане с плъзгане и пускане в Silo ще бъде презаписано — вместо това променяйте сортирането в MDBList.com.",
-  "orderInfoUnchecked": "Без отметка: MDBList Nexus продължава да добавя нови заглавия и да премахва изтритите, като оставя ръчния ви ред на сортиране в Silo непроменен.",
+  "orderInfoUnchecked": "Без отметка: Nexus продължава да добавя нови заглавия и да премахва изтритите, като оставя ръчния ви ред на сортиране в Silo непроменен.",
   "orderInfoLimit": "Ограничение на Silo от 200 заглавия: Silo Server поддържа персонализирано подреждане само за колекции с 200 или по-малко съвпадащи заглавия. По-големите колекции автоматично пропускат подреждането.",
   "hideWhenEmpty": "Скрий колекцията в Silo при 0 съвпадения",
   "libMovieTag": "Филми",
@@ -103,7 +103,7 @@
   "schedSaved": "Графикът е обновен",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "Докладвай грешка или предложи функция",
-  "issueModalSub": "Подготвя запис в GitHub (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "Подготвя запис в GitHub (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "Тип *",
   "optIssueSelect": "Избери тип...",
   "optIssueBug": "Доклад за грешка (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "Отключено {date}",
   "kpiHoursShort": "{hours}ч",
   "supporterGateTitle": "Не сте Patron в MDBList",
-  "supporterGateBody": "MDBList Nexus е предназначен изключително за Basic, Standard, Plus или VIP патрони на MDBList.com.",
+  "supporterGateBody": "Nexus е предназначен изключително за Basic, Standard, Plus или VIP патрони на MDBList.com.",
   "supporterGateCta": "Станете Patron в MDBList.com ↗",
-  "supporterGateDisclaimer": "Отказ от отговорност: Разработчиците на MDBList Nexus нямат никаква връзка с MDBList.com."
+  "supporterGateDisclaimer": "Отказ от отговорност: Разработчиците на Nexus нямат никаква връзка с MDBList.com."
 }

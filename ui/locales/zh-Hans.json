@@ -3,7 +3,7 @@
   "subtitle": "将您的私人及不公开列表与 Silo 合集保持同步。支持静态、动态、AI、订阅源、已点赞以及众多公开列表。",
   "refresh": "↻ 从 MDBList 刷新列表",
   "syncAll": "立即同步已启用列表",
-  "setupNotice": "请在 <em>管理 → 集成 → 插件 → MDBList Nexus</em> 中输入您的 <strong>MDBList API Key</strong> 和 <strong>Silo Admin API Key</strong>，然后点击 <strong>从 MDBList 刷新列表</strong>。",
+  "setupNotice": "请在 <em>管理 → 集成 → 插件 → Nexus</em> 中输入您的 <strong>MDBList API Key</strong> 和 <strong>Silo Admin API Key</strong>，然后点击 <strong>从 MDBList 刷新列表</strong>。",
   "plan": "MDBList 套餐",
   "reset": "重置时间",
   "remaining": "剩余",
@@ -34,7 +34,7 @@
   "orderInfoRecommended": "推荐 — 保持开启“保持 MDBList 排序” — 在 MDBList.com 上修改您的列表排序",
   "orderInfoHeading": "列表排序工作原理",
   "orderInfoChecked": "已勾选 (保持 MDBList 排序): 每次同步都会完全镜像 MDBList.com 的排序顺序（最多 200 个匹配条目）。在 Silo 中手动拖拽调整的顺序将被覆盖 — 请改在 MDBList.com 上调整排序。",
-  "orderInfoUnchecked": "未勾选: MDBList Nexus 仍会添加新条目并移除已删除的条目，同时保留您在 Silo 中的手动排序。",
+  "orderInfoUnchecked": "未勾选: Nexus 仍会添加新条目并移除已删除的条目，同时保留您在 Silo 中的手动排序。",
   "orderInfoLimit": "Silo 200 条上限: Silo Server 仅支持对匹配条目不超过 200 条的合集进行自定义排序。更大的合集会自动跳过排序。",
   "hideWhenEmpty": "本地匹配为 0 时在 Silo 中隐藏合集",
   "libMovieTag": "电影",
@@ -103,7 +103,7 @@
   "schedSaved": "计划已更新",
   "supportBtn": "GitHub / Issues",
   "issueModalTitle": "报告问题或提出功能建议",
-  "issueModalSub": "在 GitHub 上准备工单 (spaceabovethetrees/silo-plugin-mdblist-nexus)",
+  "issueModalSub": "在 GitHub 上准备工单 (spaceabovethetrees/nexus-silo-plugin)",
   "issueTypeLabel": "类型 *",
   "optIssueSelect": "选择类型...",
   "optIssueBug": "错误报告 (Bug)",
@@ -193,7 +193,7 @@
   "achUnlockedOn": "{date} 解锁",
   "kpiHoursShort": "{hours}小时",
   "supporterGateTitle": "您不是 MDBList Patron 会员",
-  "supporterGateBody": "MDBList Nexus 专供 MDBList.com 的 Basic、Standard、Plus 或 VIP 赞助会员使用。",
+  "supporterGateBody": "Nexus 专供 MDBList.com 的 Basic、Standard、Plus 或 VIP 赞助会员使用。",
   "supporterGateCta": "前往 MDBList.com 成为 Patron ↗",
-  "supporterGateDisclaimer": "免责声明：MDBList Nexus 的开发者与 MDBList.com 没有任何关联。"
+  "supporterGateDisclaimer": "免责声明：Nexus 的开发者与 MDBList.com 没有任何关联。"
 }

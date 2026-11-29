@@ -6,9 +6,9 @@ __pycache__/
 
 # Compiled Go binaries & build artifacts
 /mdblist-sync
-/mdblist-nexus
+/nexus
 mdblist-sync-*
-mdblist-nexus-*
+nexus-*
 *.exe
 *.test
 *.out
