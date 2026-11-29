@@ -1,8 +1,7 @@
 {
   "back": "← Back to Silo",
-  "subtitle": "Keep your private and unlisted lists in sync with Silo Collections. Static, Dynamic, AI, Feed, Liked, and many public lists are supported.",
-  "refresh": "↻ Refresh lists from MDBList",
-  "syncAll": "Sync active now",
+  "refresh": "↻ Refresh MDBList",
+  "syncAll": "Sync active",
   "setupNotice": "Enter your <strong>MDBList API Key</strong> and <strong>Silo Admin API Key</strong> under <em>Administration → Integrations → Plugins → Nexus</em>, then click <strong>Refresh lists from MDBList</strong>.",
   "plan": "MDBList Plan",
   "reset": "Resets",
@@ -26,7 +25,6 @@
   "customNameLabel": "Collection name in Silo (empty = use MDBList name)",
   "customDescLabel": "Collection description in Silo",
   "customDescPlaceholder": "Leave empty for no description in Silo...",
-  "resetDefaultBtn": "Reset default",
   "matchLibsLabel": "Match to Silo libraries",
   "noLibs": "No libraries found",
   "displayOrderLabel": "Display & ordering",

@@ -1,8 +1,7 @@
 {
   "back": "← Terug naar Silo",
-  "subtitle": "Houd je privé- en verborgen lijsten synchroon met Silo-collecties. Statische, Dynamische, AI-, Feed-, Gelikete en veel openbare lijsten worden ondersteund.",
-  "refresh": "↻ Lijsten vernieuwen van MDBList",
-  "syncAll": "Actieve nu synchroniseren",
+  "refresh": "↻ MDBList vernieuwen",
+  "syncAll": "Actieve synchroniseren",
   "setupNotice": "Voer je <strong>MDBList API Key</strong> en <strong>Silo Admin API Key</strong> in onder <em>Beheer → Integraties → Plug-ins → Nexus</em> en klik op <strong>Lijsten vernieuwen van MDBList</strong>.",
   "plan": "MDBList-abonnement",
   "reset": "Reset",
@@ -26,7 +25,6 @@
   "customNameLabel": "Collectienaam in Silo (leeg = MDBList-naam)",
   "customDescLabel": "Collectiebeschrijving in Silo",
   "customDescPlaceholder": "Laat leeg voor geen beschrijving in Silo...",
-  "resetDefaultBtn": "Standaard herstellen",
   "matchLibsLabel": "Koppelen aan Silo-bibliotheken",
   "noLibs": "Geen bibliotheken gevonden",
   "displayOrderLabel": "Weergave & volgorde",

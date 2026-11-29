@@ -327,16 +327,16 @@ type ListSyncRule struct {
 	Enabled                bool     `json:"enabled"`
 	CustomTitle            string   `json:"custom_title"`
 	Description            string   `json:"description"`
-	LastSyncedDescription  string   `json:"last_synced_description"`
-	DescriptionInitialized bool     `json:"description_initialized"`
+	LastSyncedDescription  string   `json:"last_synced_description,omitempty"`
 	LibraryIDs             []string `json:"library_ids"`
-	PreserveOrder      bool     `json:"preserve_order"`
-	HideWhenEmpty      bool     `json:"hide_when_empty"`
-	MaxItems           int      `json:"max_items"`
-	SiloCollectionID   string   `json:"silo_collection_id"`
-	DeletedInSilo      bool     `json:"deleted_in_silo"`
-	PendingLibraryPush bool     `json:"pending_library_push,omitempty"`
-	PendingTitlePush   bool     `json:"pending_title_push,omitempty"`
+	PreserveOrder          bool     `json:"preserve_order"`
+	HideWhenEmpty          bool     `json:"hide_when_empty"`
+	MaxItems               int      `json:"max_items"`
+	SiloCollectionID       string   `json:"silo_collection_id"`
+	DeletedInSilo          bool     `json:"deleted_in_silo"`
+	PendingLibraryPush     bool     `json:"pending_library_push,omitempty"`
+	PendingTitlePush       bool     `json:"pending_title_push,omitempty"`
+	PendingDescriptionPush bool     `json:"pending_description_push,omitempty"`
 	LastSyncAt         string   `json:"last_sync_at"`
 	LastMatchedCount   int      `json:"last_matched_count"`
 	LastTotalCount     int      `json:"last_total_count"`

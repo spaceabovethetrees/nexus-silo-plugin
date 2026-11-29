@@ -4,6 +4,11 @@ All notable changes to **Nexus - Silo Plugin** — Sync & Automate for Silo Serv
 
 ## [Unreleased]
 
+- **Enlarged Nexus Header Brand Block:** Scaled up the `graph-star` brand icon (`46×46px`), locked `Nexus` and *Sync & Automate for Silo Server* side by side, and removed the legacy header description line.
+- **Streamlined Header Actions & Readable Sync Status:** Shortened the header action labels to `Refresh MDBList` and `Sync active` across all 37 languages and improved spacing and typography for the live sync status/progress line.
+- **Clean Two-Way Collection Description Sync:** Removed synthetic boilerplate collection descriptions in favor of clean two-way Silo ↔ Nexus description sync with upstream MDBList description fallback and placeholder preview.
+- **Tightened Source-Available License & Solo-Developer Terms:** Strengthened `Nexus Source-Available License (v1.0)` in `LICENSE` and updated `README.md` to prohibit public forks, modifications, and derivative works, clarifying that Nexus is solo-developed with no Pull Requests accepted and feedback handled via GitHub Issues only.
+
 ## [1.2.0] - 2026-11-29
 
 - **Rebrand to Nexus (`community.nexus`) & Dedicated Repository (`nexus-silo-plugin`):** Established **Nexus** (*Sync & Automate for Silo Server*) as a standalone plugin hub with new `nexus-*` multi-architecture release binaries, updated header branding, refreshed `banner.png`, and `Nexus Source-Available License (v1.0)`.

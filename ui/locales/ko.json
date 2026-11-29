@@ -1,8 +1,7 @@
 {
   "back": "← Silo로 돌아가기",
-  "subtitle": "비공개 및 일부 공개 목록을 Silo 컬렉션과 동기화하세요. 정적, 동적, AI, 피드, 좋아요 표시한 목록 및 다수의 공개 목록을 지원합니다.",
-  "refresh": "↻ MDBList에서 목록 새로고침",
-  "syncAll": "활성 목록 지금 동기화",
+  "refresh": "↻ MDBList 새로고침",
+  "syncAll": "활성 목록 동기화",
   "setupNotice": "<em>관리 → 연동 → 플러그인 → Nexus</em>에서 <strong>MDBList API Key</strong>와 <strong>Silo Admin API Key</strong>를 입력한 후 <strong>MDBList에서 목록 새로고침</strong>을 클릭하세요.",
   "plan": "MDBList 플랜",
   "reset": "초기화 시간",
@@ -26,7 +25,6 @@
   "customNameLabel": "Silo 컬렉션 이름 (비워두면 MDBList 이름 사용)",
   "customDescLabel": "Silo 컬렉션 설명",
   "customDescPlaceholder": "Silo에 설명을 표시하지 않으려면 비워 두세요...",
-  "resetDefaultBtn": "기본값 재설정",
   "matchLibsLabel": "일치시킬 Silo 라이브러리",
   "noLibs": "라이브러리를 찾을 수 없음",
   "displayOrderLabel": "표시 및 정렬",

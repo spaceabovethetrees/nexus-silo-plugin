@@ -1,8 +1,7 @@
 {
   "back": "← Torna a Silo",
-  "subtitle": "Mantieni le tue liste private e non in elenco sincronizzate con le raccolte di Silo. Sono supportate liste Statiche, Dinamiche, IA, Feed, Preferite e molte liste pubbliche.",
-  "refresh": "↻ Aggiorna liste da MDBList",
-  "syncAll": "Sincronizza attive ora",
+  "refresh": "↻ Aggiorna MDBList",
+  "syncAll": "Sincronizza attive",
   "setupNotice": "Inserisci la tua <strong>MDBList API Key</strong> e <strong>Silo Admin API Key</strong> in <em>Amministrazione → Integrazioni → Plugin → Nexus</em>, quindi fai clic su <strong>Aggiorna liste da MDBList</strong>.",
   "plan": "Piano MDBList",
   "reset": "Ripristino",
@@ -26,7 +25,6 @@
   "customNameLabel": "Nome raccolta in Silo (vuoto = nome MDBList)",
   "customDescLabel": "Descrizione della raccolta in Silo",
   "customDescPlaceholder": "Lascia vuoto per nessuna descrizione in Silo...",
-  "resetDefaultBtn": "Ripristina predefinito",
   "matchLibsLabel": "Abbina alle librerie Silo",
   "noLibs": "Nessuna libreria trovata",
   "displayOrderLabel": "Visualizzazione e ordinamento",

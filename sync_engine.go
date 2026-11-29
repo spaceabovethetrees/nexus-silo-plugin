@@ -222,20 +222,6 @@ func (a *App) ScheduleDebouncedEventSync(eventID, eventName string) {
 
 // --- Sync Engine ---
 
-func buildDefaultCollectionDescription(meta MDBListMeta, hasMeta bool, listID int) string {
-	listTitle := ""
-	if hasMeta {
-		listTitle = strings.TrimSpace(meta.Name)
-	}
-	if listTitle == "" {
-		listTitle = fmt.Sprintf("List #%d", listID)
-	}
-	return fmt.Sprintf(
-		"Default description from Nexus — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList (\"%s\" · ID %d). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.",
-		listTitle, listID,
-	)
-}
-
 func sameOrderedIDs(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -276,8 +262,7 @@ func (a *App) saveCollectionWithFallback(
 	colID string,
 	rule *ListSyncRule,
 	desiredTitle string,
-	autoDesc string,
-	markDescSynced bool,
+	desiredDesc string,
 	visibility string,
 	mgmtKey string,
 	primaryLib string,
@@ -288,7 +273,7 @@ func (a *App) saveCollectionWithFallback(
 	headers := map[string]string{"If-Match": "*"}
 	payload := map[string]any{
 		"title":       desiredTitle,
-		"description": autoDesc,
+		"description": desiredDesc,
 		"library_ids": rule.LibraryIDs,
 		"visibility":  visibility,
 	}
@@ -332,17 +317,18 @@ func (a *App) saveCollectionWithFallback(
 		fallbackUsed := candidateTitle != desiredTitle
 		a.mu.Lock()
 		if saved, ok := a.state.Rules[rule.ListID]; ok {
+			descNeedsSave := saved.LastSyncedDescription != desiredDesc || sanitizeRuleDescription(saved.Description) != normalizeDescription(saved.Description)
 			saved.PendingLibraryPush = false
 			saved.PendingTitlePush = false
+			saved.PendingDescriptionPush = false
+			saved.LastSyncedDescription = desiredDesc
+			if sanitizeRuleDescription(saved.Description) != normalizeDescription(saved.Description) {
+				saved.Description = ""
+			}
 			if fallbackUsed {
 				saved.CustomTitle = candidateTitle
 			}
-			if markDescSynced {
-				saved.Description = autoDesc
-				saved.LastSyncedDescription = autoDesc
-				saved.DescriptionInitialized = true
-			}
-			if fallbackUsed || markDescSynced {
+			if fallbackUsed || descNeedsSave {
 				_ = a.saveStateLocked()
 			}
 		}
@@ -380,7 +366,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 	start := time.Now()
 	a.writeLog("INFO", "SYNC", fmt.Sprintf("Starting sync (trigger=%s, single_list=%d)", trigger, singleListID), "")
 
-	byMgmtKey, siloDescs := a.ReconcileSiloCollections(ctx)
+	byMgmtKey := a.ReconcileSiloCollections(ctx)
 
 	a.mu.RLock()
 	listMetaMap := make(map[int]MDBListMeta)
@@ -531,35 +517,31 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			primaryLib = rule.LibraryIDs[0]
 		}
 
-		defaultDesc := buildDefaultCollectionDescription(meta, hasMeta, rule.ListID)
-		desiredDesc := defaultDesc
-		markDescSynced := false
+		customDesc := sanitizeRuleDescription(rule.Description)
+		if customDesc != normalizeDescription(rule.Description) {
+			a.mu.Lock()
+			if saved, ok := a.state.Rules[rule.ListID]; ok {
+				saved.Description = ""
+				_ = a.saveStateLocked()
+			}
+			a.mu.Unlock()
+		}
+		desiredDesc := customDesc
+		if desiredDesc == "" {
+			desiredDesc = listUpstreamDescription(meta, hasMeta)
+		}
 
 		if colID == "" {
-			if rule.DescriptionInitialized {
-				desiredDesc = normalizeDescription(rule.Description)
-			}
-			markDescSynced = true
 			var createErr error
-			colID, title, createErr = a.saveCollectionWithFallback(ctx, "", rule, title, desiredDesc, markDescSynced, visibility, mgmtKey, primaryLib)
+			colID, title, createErr = a.saveCollectionWithFallback(ctx, "", rule, title, desiredDesc, visibility, mgmtKey, primaryLib)
 			if createErr != nil {
 				a.writeLog("ERROR", "COLLECTION", fmt.Sprintf("Failed creating Silo collection '%s'", title), createErr.Error())
 				a.recordRuleStatus(rule.ListID, category, "", len(orderedContentIDs), len(items), posters, "Create failed: "+createErr.Error())
 				continue
 			}
 		} else {
-			if !rule.DescriptionInitialized {
-				if siloDesc, ok := siloDescs[colID]; ok && !isLegacyDefaultDescription(siloDesc) {
-					desiredDesc = siloDesc
-				} else {
-					desiredDesc = defaultDesc
-				}
-				markDescSynced = true
-			} else {
-				desiredDesc = normalizeDescription(rule.Description)
-			}
 			var patchErr error
-			_, title, patchErr = a.saveCollectionWithFallback(ctx, colID, rule, title, desiredDesc, markDescSynced, visibility, mgmtKey, primaryLib)
+			_, title, patchErr = a.saveCollectionWithFallback(ctx, colID, rule, title, desiredDesc, visibility, mgmtKey, primaryLib)
 			if patchErr != nil {
 				a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Failed updating Silo collection %s (%s)", colID, title), patchErr.Error())
 			}

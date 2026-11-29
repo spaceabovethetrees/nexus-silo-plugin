@@ -214,23 +214,36 @@ func normalizeDescription(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func isLegacyDefaultDescription(desc string) bool {
+func isLegacyBoilerplateDescription(desc string) bool {
 	trimmed := normalizeDescription(desc)
 	if trimmed == "" {
-		return true
+		return false
 	}
-	return strings.Contains(trimmed, "Default description from Nexus") &&
-		strings.Contains(trimmed, "Synced one-way from MDBList (") &&
-		strings.Contains(trimmed, "remain untouched.")
+	return strings.HasPrefix(trimmed, "Default description") &&
+		(strings.Contains(trimmed, "from Nexus") || strings.Contains(trimmed, "from MDBList"))
+}
+
+func sanitizeRuleDescription(s string) string {
+	trimmed := normalizeDescription(s)
+	if isLegacyBoilerplateDescription(trimmed) {
+		return ""
+	}
+	return trimmed
+}
+
+func listUpstreamDescription(meta MDBListMeta, hasMeta bool) string {
+	if !hasMeta || meta.Description == nil {
+		return ""
+	}
+	return normalizeDescription(*meta.Description)
 }
 
 // ReconcileSiloCollections detects collections deleted in Silo and adopts library, title, and description changes made in Silo.
-func (a *App) ReconcileSiloCollections(ctx context.Context) (map[string]string, map[string]string) {
+func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 	byMgmtKey := make(map[string]string)
-	descriptionsByID := make(map[string]string)
 	colRaw, _, err := a.siloRequest(ctx, http.MethodGet, "/api/v2/admin/collections", nil, nil)
 	if err != nil {
-		return byMgmtKey, descriptionsByID
+		return byMgmtKey
 	}
 	var existingCols struct {
 		Items []struct {
@@ -242,7 +255,7 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) (map[string]string, 
 		} `json:"items"`
 	}
 	if json.Unmarshal(colRaw, &existingCols) != nil {
-		return byMgmtKey, descriptionsByID
+		return byMgmtKey
 	}
 
 	type colMeta struct {
@@ -255,7 +268,6 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) (map[string]string, 
 	for _, c := range existingCols.Items {
 		hasID[c.ID] = true
 		normDesc := normalizeDescription(c.Description)
-		descriptionsByID[c.ID] = normDesc
 		existingByID[c.ID] = colMeta{
 			Title:       strings.TrimSpace(c.Title),
 			Description: normDesc,
@@ -268,8 +280,10 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) (map[string]string, 
 
 	a.mu.Lock()
 	origNames := make(map[int]string, len(a.state.CachedLists))
+	origDescs := make(map[int]string, len(a.state.CachedLists))
 	for _, l := range a.state.CachedLists {
 		origNames[l.ID] = strings.TrimSpace(l.Name)
+		origDescs[l.ID] = listUpstreamDescription(l, true)
 	}
 
 	changed := false
@@ -315,26 +329,44 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) (map[string]string, 
 			}
 		}
 
-		if !r.DescriptionInitialized {
-			if !isLegacyDefaultDescription(cm.Description) {
-				r.Description = cm.Description
-				r.LastSyncedDescription = cm.Description
-				r.DescriptionInitialized = true
-				changed = true
-				a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted custom description from Silo for list #%d", r.ListID), "")
-			}
-		} else if cm.Description != normalizeDescription(r.LastSyncedDescription) {
-			r.Description = cm.Description
-			r.LastSyncedDescription = cm.Description
+		if isLegacyBoilerplateDescription(r.Description) {
+			r.Description = ""
 			changed = true
-			a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted collection description update from Silo for list #%d", r.ListID), "")
+		}
+
+		if !r.PendingDescriptionPush {
+			if isLegacyBoilerplateDescription(cm.Description) {
+				if r.Description != "" || r.LastSyncedDescription != "" {
+					r.Description = ""
+					r.LastSyncedDescription = ""
+					changed = true
+				}
+			} else {
+				prevSynced := normalizeDescription(r.LastSyncedDescription)
+				if prevSynced == "" {
+					prevSynced = sanitizeRuleDescription(r.Description)
+					if prevSynced == "" {
+						prevSynced = origDescs[r.ListID]
+					}
+				}
+				if cm.Description != prevSynced {
+					if cm.Description == origDescs[r.ListID] {
+						r.Description = ""
+					} else {
+						r.Description = cm.Description
+					}
+					r.LastSyncedDescription = cm.Description
+					changed = true
+					a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted collection description update from Silo for list #%d", r.ListID), "")
+				}
+			}
 		}
 	}
 	if changed {
 		_ = a.saveStateLocked()
 	}
 	a.mu.Unlock()
-	return byMgmtKey, descriptionsByID
+	return byMgmtKey
 }
 
 // DeleteSiloCollection removes the linked collection from Silo and clears its local reference.
@@ -348,7 +380,7 @@ func (a *App) DeleteSiloCollection(ctx context.Context, listID int) error {
 	a.mu.RUnlock()
 
 	if colID == "" {
-		byKey, _ := a.ReconcileSiloCollections(ctx)
+		byKey := a.ReconcileSiloCollections(ctx)
 		colID = byKey[fmt.Sprintf("mdblist:%d", listID)]
 	}
 
@@ -369,6 +401,8 @@ func (a *App) DeleteSiloCollection(ctx context.Context, listID int) error {
 		r.DeletedInSilo = false
 		r.PendingLibraryPush = false
 		r.PendingTitlePush = false
+		r.PendingDescriptionPush = false
+		r.LastSyncedDescription = ""
 		r.LastMatchedCount = 0
 		r.LastStatus = ""
 	}

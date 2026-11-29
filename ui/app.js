@@ -158,7 +158,6 @@ function applyStaticTranslations() {
 
   document.getElementById("lblAutoEvent").textContent = t("autoSyncEventLabel");
   document.getElementById("btnLogs").textContent = t("logsBtn");
-  document.getElementById("subtitleText").textContent = t("subtitle");
   document.getElementById("btnRefresh").textContent = t("refresh");
   document.getElementById("btnSyncAll").textContent = t("syncAll");
   document.getElementById("setupNotice").innerHTML = t("setupNotice");
@@ -1243,16 +1242,19 @@ function normalizeDesc(s) {
   return String(s ?? "").replace(/\r\n/g, "\n").trim();
 }
 
-function getDefaultCollectionDescription(l) {
-  const name = (l && l.name ? String(l.name).trim() : "") || `List #${l.id}`;
-  return `Default description from Nexus — feel free to edit or clear this text in Silo or in the plugin settings.\nSynced one-way from MDBList ("${name}" · ID ${l.id}). Manual title changes or sorting inside Silo will be overwritten on the next sync while active; display settings (Home rows, library tabs, poster, visibility) remain untouched.`;
+function sanitizeRuleDesc(s) {
+  const trimmed = normalizeDesc(s);
+  if (trimmed.startsWith("Default description") && (trimmed.includes("from Nexus") || trimmed.includes("from MDBList"))) {
+    return "";
+  }
+  return trimmed;
 }
 
 function renderCard(l) {
   const isWatchlist = l.id === WATCHLIST_LIST_ID || l.category === "watchlist";
   const libs = state.libraries || [];
   const rule = (state.rules && state.rules[l.id]) || {
-    list_id: l.id, enabled: false, custom_title: "", description: "", description_initialized: false,
+    list_id: l.id, enabled: false, custom_title: "", description: "",
     library_ids: libs.map(x => x.id), preserve_order: true, hide_when_empty: false, max_items: 0
   };
   const mediaLabel = l.mediatype === "movie" ? t("mediaMovie") : (l.mediatype === "show" ? t("mediaShow") : t("mediaMixed"));
@@ -1263,9 +1265,9 @@ function renderCard(l) {
   const siloColUrl = buildSiloCollectionsURL(rule.silo_collection_id);
   const isCardSyncing = syncingListIds.has(l.id) || (state.job && state.job.running && state.job.kind === "sync");
 
-  const defaultDesc = getDefaultCollectionDescription(l);
-  const effectiveDesc = rule.description_initialized ? normalizeDesc(rule.description) : defaultDesc;
-  const showResetDesc = effectiveDesc !== defaultDesc;
+  const customDesc = sanitizeRuleDesc(rule.description);
+  const upstreamDesc = normalizeDesc(l.description || "");
+  const descPlaceholder = upstreamDesc || t("customDescPlaceholder");
   const over200OrderWarn = Boolean(rule.preserve_order) && matchedItems > 200;
 
   const safeListName = escapeHtml(isWatchlist ? t("badgeWatchlist") : l.name);
@@ -1350,11 +1352,8 @@ function renderCard(l) {
               <input type="text" class="full-width" value="${safeCustomTitle}" placeholder="${safeListName}" onchange="updateField(${Number(l.id)}, 'custom_title', this.value)" />
             </div>
             <div class="field">
-              <div class="field-label-row">
-                <label for="descInput-${Number(l.id)}">${escapeHtml(t("customDescLabel"))}</label>
-                ${showResetDesc ? `<button type="button" class="reset-link-btn" onclick="resetCollectionDesc(${Number(l.id)})">${escapeHtml(t("resetDefaultBtn"))}</button>` : ""}
-              </div>
-              <textarea id="descInput-${Number(l.id)}" class="desc-textarea" rows="3" placeholder="${escapeHtml(t("customDescPlaceholder"))}" onchange="updateDescription(${Number(l.id)}, this.value)">${escapeHtml(effectiveDesc)}</textarea>
+              <label for="descInput-${Number(l.id)}">${escapeHtml(t("customDescLabel"))}</label>
+              <textarea id="descInput-${Number(l.id)}" class="desc-textarea" rows="3" placeholder="${escapeHtml(descPlaceholder)}" onchange="updateDescription(${Number(l.id)}, this.value)">${escapeHtml(customDesc)}</textarea>
             </div>
           </div>
           <div class="field">
@@ -1612,7 +1611,7 @@ function saveRule(rule) {
 
 function getRule(listId) {
   return (state.rules && state.rules[listId]) || {
-    list_id: listId, enabled: false, custom_title: "", description: "", description_initialized: false,
+    list_id: listId, enabled: false, custom_title: "", description: "",
     library_ids: (state.libraries || []).map(x => x.id), preserve_order: true, hide_when_empty: false, max_items: 0
   };
 }
@@ -1656,17 +1655,9 @@ function updateField(listId, key, val) {
 
 function updateDescription(listId, val) {
   const r = getRule(listId);
-  r.description = normalizeDesc(val);
-  r.description_initialized = true;
+  r.description = sanitizeRuleDesc(val);
   saveRule(r);
-}
-
-function resetCollectionDesc(listId) {
-  const meta = (state.lists || []).find(x => x.id === listId) || { id: listId, name: "" };
-  const r = getRule(listId);
-  r.description = getDefaultCollectionDescription(meta);
-  r.description_initialized = true;
-  saveRule(r);
+  scheduleRuleSync(listId);
 }
 
 function selectAllLibs(ev, listId) {

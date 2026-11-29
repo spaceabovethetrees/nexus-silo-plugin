@@ -1,8 +1,7 @@
 {
   "back": "← Kembali ke Silo",
-  "subtitle": "Pastikan senarai peribadi dan tidak tersenarai anda sentiasa segerak dengan Koleksi Silo. Senarai Statik, Dinamik, AI, Suapan, Disukai dan banyak senarai awam disokong.",
-  "refresh": "↻ Segar semula senarai dari MDBList",
-  "syncAll": "Segerakkan yang aktif sekarang",
+  "refresh": "↻ Segar semula MDBList",
+  "syncAll": "Segerakkan yang aktif",
   "setupNotice": "Masukkan <strong>MDBList API Key</strong> dan <strong>Silo Admin API Key</strong> di bawah <em>Pentadbiran → Integrasi → Pemalam → Nexus</em>, kemudian klik <strong>Segar semula senarai dari MDBList</strong>.",
   "plan": "Pelan MDBList",
   "reset": "Ditetapkan semula",
@@ -26,7 +25,6 @@
   "customNameLabel": "Nama koleksi dalam Silo (kosong = guna nama MDBList)",
   "customDescLabel": "Penerangan koleksi dalam Silo",
   "customDescPlaceholder": "Biarkan kosong untuk tiada penerangan dalam Silo...",
-  "resetDefaultBtn": "Tetap semula lalai",
   "matchLibsLabel": "Padankan ke pustaka Silo",
   "noLibs": "Tiada pustaka ditemui",
   "displayOrderLabel": "Paparan & susunan",

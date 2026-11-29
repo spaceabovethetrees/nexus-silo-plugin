@@ -1,7 +1,6 @@
 {
   "back": "← Natrag u Silo",
-  "subtitle": "Održavajte svoje privatne i nenavedene popise sinkroniziranima sa Silo kolekcijama. Podržani su Statični, Dinamični, AI, Feed, Lajkani i mnogi javni popisi.",
-  "refresh": "↻ Osvježi popise s MDBList-a",
+  "refresh": "↻ Osvježi MDBList",
   "syncAll": "Sinkroniziraj aktivne",
   "setupNotice": "Unesite svoj <strong>MDBList API Key</strong> i <strong>Silo Admin API Key</strong> pod <em>Administracija → Integracije → Dodaci → Nexus</em> i kliknite <strong>Osvježi popise s MDBList-a</strong>.",
   "plan": "MDBList paket",
@@ -26,7 +25,6 @@
   "customNameLabel": "Naziv kolekcije u Silu (prazno = naziv s MDBList-a)",
   "customDescLabel": "Opis kolekcije u Silou",
   "customDescPlaceholder": "Ostavite prazno bez opisa u Silou...",
-  "resetDefaultBtn": "Vrati zadano",
   "matchLibsLabel": "Poveži sa Silo bibliotekama",
   "noLibs": "Nema pronađenih biblioteka",
   "displayOrderLabel": "Prikaz i redoslijed",

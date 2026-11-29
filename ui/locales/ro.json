@@ -1,8 +1,7 @@
 {
   "back": "← Înapoi la Silo",
-  "subtitle": "Păstrează listele tale private și nelistate sincronizate cu colecțiile Silo. Sunt acceptate liste Statice, Dinamice, AI, Feed, Apreciate și multe liste publice.",
-  "refresh": "↻ Actualizează listele din MDBList",
-  "syncAll": "Sincronizează activele acum",
+  "refresh": "↻ Actualizează MDBList",
+  "syncAll": "Sincronizează activele",
   "setupNotice": "Introdu <strong>MDBList API Key</strong> și <strong>Silo Admin API Key</strong> în <em>Administrare → Integrări → Pluginuri → Nexus</em>, apoi apasă <strong>Actualizează listele din MDBList</strong>.",
   "plan": "Plan MDBList",
   "reset": "Resetare",
@@ -26,7 +25,6 @@
   "customNameLabel": "Nume colecție în Silo (gol = numele MDBList)",
   "customDescLabel": "Descrierea colecției în Silo",
   "customDescPlaceholder": "Lasă gol pentru nicio descriere în Silo...",
-  "resetDefaultBtn": "Resetează la implicit",
   "matchLibsLabel": "Potrivește cu bibliotecile Silo",
   "noLibs": "Nu s-au găsit biblioteci",
   "displayOrderLabel": "Afișare și ordonare",

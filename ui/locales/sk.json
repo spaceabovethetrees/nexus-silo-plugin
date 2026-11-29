@@ -1,7 +1,6 @@
 {
   "back": "← Späť do Silo",
-  "subtitle": "Udržujte svoje súkromné a neverejné zoznamy synchronizované s kolekciami Silo. Podporované sú Statické, Dynamické, AI, Feed, Obľúbené a mnohé verejné zoznamy.",
-  "refresh": "↻ Obnoviť zoznamy z MDBList",
+  "refresh": "↻ Obnoviť MDBList",
   "syncAll": "Synchronizovať aktívne",
   "setupNotice": "Zadajte svoj <strong>MDBList API Key</strong> a <strong>Silo Admin API Key</strong> v <em>Administrácia → Integrácie → Doplnky → Nexus</em> a kliknite na <strong>Obnoviť zoznamy z MDBList</strong>.",
   "plan": "Plán MDBList",
@@ -26,7 +25,6 @@
   "customNameLabel": "Názov kolekcie v Silo (prázdne = názov MDBList)",
   "customDescLabel": "Popis kolekcie v Silo",
   "customDescPlaceholder": "Ponechajte prázdne pre žiadny popis v Silo...",
-  "resetDefaultBtn": "Obnoviť predvolené",
   "matchLibsLabel": "Priradiť ku knižniciam Silo",
   "noLibs": "Nenašli sa žiadne knižnice",
   "displayOrderLabel": "Zobrazenie a poradie",

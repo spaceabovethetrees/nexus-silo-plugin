@@ -1,8 +1,7 @@
 {
   "back": "← Atpakaļ uz Silo",
-  "subtitle": "Sinhronizējiet savus privātos un nerādītos sarakstus ar Silo kolekcijām. Tiek atbalstīti Statiskie, Dinamiskie, MI, Plūsmas, Patīk un daudzi publiskie saraksti.",
-  "refresh": "↻ Atsvaidzināt sarakstus no MDBList",
-  "syncAll": "Sinhronizēt aktīvos tagad",
+  "refresh": "↻ Atsvaidzināt MDBList",
+  "syncAll": "Sinhronizēt aktīvos",
   "setupNotice": "Ievadiet savu <strong>MDBList API Key</strong> un <strong>Silo Admin API Key</strong> sadaļā <em>Administrēšana → Integrācijas → Spraudņi → Nexus</em> un noklikšķiniet uz <strong>Atsvaidzināt sarakstus no MDBList</strong>.",
   "plan": "MDBList plāns",
   "reset": "Atiestatās",
@@ -26,7 +25,6 @@
   "customNameLabel": "Kolekcijas nosaukums Silo (tukšs = MDBList nosaukums)",
   "customDescLabel": "Kolekcijas apraksts Silo",
   "customDescPlaceholder": "Atstājiet tukšu, lai Silo nebūtu apraksta...",
-  "resetDefaultBtn": "Atiestatīt noklusējumu",
   "matchLibsLabel": "Saskaņot ar Silo bibliotēkām",
   "noLibs": "Bibliotēkas nav atrastas",
   "displayOrderLabel": "Attēlojums un secība",

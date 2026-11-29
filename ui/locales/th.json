@@ -1,8 +1,7 @@
 {
   "back": "← กลับไปที่ Silo",
-  "subtitle": "ซิงค์รายการส่วนตัวและรายการไม่แสดงสาธารณะของคุณให้ตรงกับคอลเลกชัน Silo อยู่เสมอ รองรับทั้งรายการแบบคงที่ ไดนามิก AI ฟีด รายการที่ถูกใจ และรายการสาธารณะจำนวนมาก",
-  "refresh": "↻ รีเฟรชรายการจาก MDBList",
-  "syncAll": "ซิงค์รายการที่เปิดใช้งานตอนนี้",
+  "refresh": "↻ รีเฟรช MDBList",
+  "syncAll": "ซิงค์รายการที่เปิดใช้งาน",
   "setupNotice": "กรอก <strong>MDBList API Key</strong> และ <strong>Silo Admin API Key</strong> ที่ <em>การจัดการ → การเชื่อมต่อ → ปลั๊กอิน → Nexus</em> แล้วคลิก <strong>รีเฟรชรายการจาก MDBList</strong>",
   "plan": "แพ็กเกจ MDBList",
   "reset": "รีเซ็ต",
@@ -26,7 +25,6 @@
   "customNameLabel": "ชื่อคอลเลกชันใน Silo (ว่างไว้ = ใช้ชื่อ MDBList)",
   "customDescLabel": "คำอธิบายคอลเลกชันใน Silo",
   "customDescPlaceholder": "เว้นว่างไว้หากไม่ต้องการใส่คำอธิบายใน Silo...",
-  "resetDefaultBtn": "รีเซ็ตเป็นค่าเริ่มต้น",
   "matchLibsLabel": "จับคู่กับไลบรารี Silo",
   "noLibs": "ไม่พบไลบรารี",
   "displayOrderLabel": "การแสดงผลและลำดับ",

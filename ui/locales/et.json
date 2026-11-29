@@ -1,8 +1,7 @@
 {
   "back": "← Tagasi Silosse",
-  "subtitle": "Hoia oma privaatsed ja loendivälised loendid Silo kogudega sünkroonis. Toetatud on Staatilised, Dünaamilised, AI, Voo-, Meeldinud ja paljud avalikud loendid.",
-  "refresh": "↻ Värskenda loendeid MDBListist",
-  "syncAll": "Sünkrooni aktiivsed kohe",
+  "refresh": "↻ Värskenda MDBList",
+  "syncAll": "Sünkrooni aktiivsed",
   "setupNotice": "Sisesta oma <strong>MDBList API Key</strong> ja <strong>Silo Admin API Key</strong> jaotises <em>Haldus → Integratsioonid → Pluginad → Nexus</em> ning klõpsa <strong>Värskenda loendeid MDBListist</strong>.",
   "plan": "MDBListi pakett",
   "reset": "Lähtestub",
@@ -26,7 +25,6 @@
   "customNameLabel": "Kogu nimi Silos (tühi = MDBListi nimi)",
   "customDescLabel": "Kogu kirjeldus Silos",
   "customDescPlaceholder": "Jäta tühjaks, kui Silos kirjeldust pole vaja...",
-  "resetDefaultBtn": "Taasta vaikeväärtus",
   "matchLibsLabel": "Seo Silo teekidega",
   "noLibs": "Teeke ei leitud",
   "displayOrderLabel": "Kuva ja järjestus",

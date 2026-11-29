@@ -1,7 +1,6 @@
 {
   "back": "← Nazaj v Silo",
-  "subtitle": "Ohranjajte svoje zasebne in nenavedene sezname sinhronizirane z zbirkami Silo. Podprti so Statični, Dinamični, AI, Feed, Všečkani in številni javni seznami.",
-  "refresh": "↻ Osveži sezname iz MDBList",
+  "refresh": "↻ Osveži MDBList",
   "syncAll": "Sinhroniziraj aktivne",
   "setupNotice": "Vnesite svoj <strong>MDBList API Key</strong> in <strong>Silo Admin API Key</strong> pod <em>Skrbništvo → Integracije → Vtičniki → Nexus</em> in kliknite <strong>Osveži sezname iz MDBList</strong>.",
   "plan": "Paket MDBList",
@@ -26,7 +25,6 @@
   "customNameLabel": "Ime zbirke v Silo (prazno = ime MDBList)",
   "customDescLabel": "Opis zbirke v Silu",
   "customDescPlaceholder": "Pustite prazno, če v Silu ne želite opisa...",
-  "resetDefaultBtn": "Ponastavi privzeto",
   "matchLibsLabel": "Poveži s knjižnicami Silo",
   "noLibs": "Knjižnice niso najdene",
   "displayOrderLabel": "Prikaz in vrstni red",

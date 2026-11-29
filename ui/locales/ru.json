@@ -1,7 +1,6 @@
 {
   "back": "← Назад в Silo",
-  "subtitle": "Синхронизируйте свои приватные и скрытые списки с коллекциями Silo. Поддерживаются Статические, Динамические, ИИ, Лента, Понравившиеся и многие публичные списки.",
-  "refresh": "↻ Обновить списки из MDBList",
+  "refresh": "↻ Обновить MDBList",
   "syncAll": "Синхронизировать активные",
   "setupNotice": "Укажите ваш <strong>MDBList API Key</strong> и <strong>Silo Admin API Key</strong> в разделе <em>Администрирование → Интеграции → Плагины → Nexus</em> и нажмите <strong>Обновить списки из MDBList</strong>.",
   "plan": "Тариф MDBList",
@@ -26,7 +25,6 @@
   "customNameLabel": "Название коллекции в Silo (пусто = из MDBList)",
   "customDescLabel": "Описание коллекции в Silo",
   "customDescPlaceholder": "Оставьте пустым, чтобы в Silo не было описания...",
-  "resetDefaultBtn": "Сбросить по умолчанию",
   "matchLibsLabel": "Сопоставить с библиотеками Silo",
   "noLibs": "Библиотеки не найдены",
   "displayOrderLabel": "Отображение и порядок",

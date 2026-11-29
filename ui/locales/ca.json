@@ -1,8 +1,7 @@
 {
   "back": "← Torna a Silo",
-  "subtitle": "Mantén les teves llistes privades i ocultes sincronitzades amb les col·leccions de Silo. S'admeten llistes Estàtiques, Dinàmiques, IA, Feed, Que m'agraden i moltes llistes públiques.",
-  "refresh": "↻ Actualitza les llistes d'MDBList",
-  "syncAll": "Sincronitza les actives ara",
+  "refresh": "↻ Actualitza MDBList",
+  "syncAll": "Sincronitza les actives",
   "setupNotice": "Introdueix la teva <strong>MDBList API Key</strong> i <strong>Silo Admin API Key</strong> a <em>Administració → Integracions → Connectors → Nexus</em> i fes clic a <strong>Actualitza les llistes d'MDBList</strong>.",
   "plan": "Pla MDBList",
   "reset": "Reinici",
@@ -26,7 +25,6 @@
   "customNameLabel": "Nom de la col·lecció a Silo (buit = nom MDBList)",
   "customDescLabel": "Descripció de la col·lecció a Silo",
   "customDescPlaceholder": "Deixa-ho buit per no tenir descripció a Silo...",
-  "resetDefaultBtn": "Restablir per defecte",
   "matchLibsLabel": "Vincula a biblioteques de Silo",
   "noLibs": "No s'han trobat biblioteques",
   "displayOrderLabel": "Visualització i ordre",

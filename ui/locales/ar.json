@@ -1,8 +1,7 @@
 {
   "back": "Silo العودة إلى ←",
-  "subtitle": "حافظ على مزامنة قوائمك الخاصة وغير المدرجة مع مجموعات Silo. يتم دعم القوائم الثابتة والديناميكية وقوائم الذكاء الاصطناعي والخلاصات والمُعجب بها والعديد من القوائم العامة.",
-  "refresh": "↻ تحديث القوائم من MDBList",
-  "syncAll": "مزامنة القوائم النشطة الآن",
+  "refresh": "↻ تحديث MDBList",
+  "syncAll": "مزامنة القوائم النشطة",
   "setupNotice": "أدخل <strong>MDBList API Key</strong> و <strong>Silo Admin API Key</strong> ضمن <em>الإدارة ← التكاملات ← الإضافات ← Nexus</em>، ثم انقر على <strong>تحديث القوائم من MDBList</strong>.",
   "plan": "خطة MDBList",
   "reset": "إعادة التعيين",
@@ -26,7 +25,6 @@
   "customNameLabel": "اسم المجموعة في Silo (فارغ = استخدام اسم MDBList)",
   "customDescLabel": "وصف المجموعة في Silo",
   "customDescPlaceholder": "اتركه فارغاً بدون وصف في Silo...",
-  "resetDefaultBtn": "إعادة تعيين الافتراضي",
   "matchLibsLabel": "مطابقة مع مكتبات Silo",
   "noLibs": "لم يتم العثور على مكتبات",
   "displayOrderLabel": "العرض والترتيب",

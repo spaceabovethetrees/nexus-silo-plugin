@@ -1,8 +1,7 @@
 {
   "back": "← 返回 Silo",
-  "subtitle": "將您的私人及不公開清單與 Silo 合集保持同步。支援靜態、動態、AI、訂閱來源、已按讚以及眾多公開清單。",
-  "refresh": "↻ 從 MDBList 重新整理清單",
-  "syncAll": "立即同步已啟用清單",
+  "refresh": "↻ 重新整理 MDBList",
+  "syncAll": "同步已啟用清單",
   "setupNotice": "請在 <em>管理 → 整合 → 外掛程式 → Nexus</em> 中輸入您的 <strong>MDBList API Key</strong> 與 <strong>Silo Admin API Key</strong>，然後點擊 <strong>從 MDBList 重新整理清單</strong>。",
   "plan": "MDBList 方案",
   "reset": "重設時間",
@@ -26,7 +25,6 @@
   "customNameLabel": "Silo 中的合集名稱（留空則使用 MDBList 名稱）",
   "customDescLabel": "Silo 中的合集描述",
   "customDescPlaceholder": "留空則不在 Silo 中顯示描述...",
-  "resetDefaultBtn": "重設為預設值",
   "matchLibsLabel": "比對至 Silo 媒體庫",
   "noLibs": "找不到媒體庫",
   "displayOrderLabel": "顯示與排序",

@@ -1,7 +1,6 @@
 {
   "back": "← Zpět do Silo",
-  "subtitle": "Udržujte své soukromé a neveřejné seznamy synchronizované s kolekcemi Silo. Podporovány jsou Statické, Dynamické, AI, Feed, Oblíbené a mnoho veřejných seznamů.",
-  "refresh": "↻ Obnovit seznamy z MDBList",
+  "refresh": "↻ Obnovit MDBList",
   "syncAll": "Synchronizovat aktivní",
   "setupNotice": "Zadejte svůj <strong>MDBList API Key</strong> a <strong>Silo Admin API Key</strong> v <em>Administrace → Integrace → Pluginy → Nexus</em> a klikněte na <strong>Obnovit seznamy z MDBList</strong>.",
   "plan": "Tarif MDBList",
@@ -26,7 +25,6 @@
   "customNameLabel": "Název kolekce v Silo (prázdné = název MDBList)",
   "customDescLabel": "Popis kolekce v Silo",
   "customDescPlaceholder": "Ponechte prázdné pro žádný popis v Silo...",
-  "resetDefaultBtn": "Obnovit výchozí",
   "matchLibsLabel": "Přiřadit ke knihovnám Silo",
   "noLibs": "Nebyly nalezeny žádné knihovny",
   "displayOrderLabel": "Zobrazení a řazení",

@@ -1,8 +1,7 @@
 {
   "back": "← Takaisin Siloon",
-  "subtitle": "Pidä yksityiset ja piilotetut listasi synkronoituna Silo-kokoelmiin. Staattiset, Dynaamiset, Tekoäly-, Syöte-, Tykätyt ja monet julkiset listat ovat tuettuja.",
-  "refresh": "↻ Päivitä listat MDBLististä",
-  "syncAll": "Synkronoi aktiiviset nyt",
+  "refresh": "↻ Päivitä MDBList",
+  "syncAll": "Synkronoi aktiiviset",
   "setupNotice": "Syötä <strong>MDBList API Key</strong> ja <strong>Silo Admin API Key</strong> kohdassa <em>Hallinta → Integraatiot → Lisäosat → Nexus</em> ja napsauta <strong>Päivitä listat MDBLististä</strong>.",
   "plan": "MDBList-tilaus",
   "reset": "Nollautuu",
@@ -26,7 +25,6 @@
   "customNameLabel": "Kokoelman nimi Silossa (tyhjä = MDBList-nimi)",
   "customDescLabel": "Kokoelman kuvaus Silossa",
   "customDescPlaceholder": "Jätä tyhjäksi ilman kuvausta Silossa...",
-  "resetDefaultBtn": "Palauta oletus",
   "matchLibsLabel": "Kohdista Silo-kirjastoihin",
   "noLibs": "Kirjastoja ei löytynyt",
   "displayOrderLabel": "Näyttö & järjestys",

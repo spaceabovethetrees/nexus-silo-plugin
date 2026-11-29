@@ -1,8 +1,7 @@
 {
   "back": "← Tilbage til Silo",
-  "subtitle": "Hold dine private og unoterede lister synkroniseret med Silo-samlinger. Statiske, Dynamiske, AI-, Feed-, Likede og mange offentlige lister understøttes.",
-  "refresh": "↻ Opdater lister fra MDBList",
-  "syncAll": "Synkroniser aktive nu",
+  "refresh": "↻ Opdater MDBList",
+  "syncAll": "Synkroniser aktive",
   "setupNotice": "Indtast din <strong>MDBList API Key</strong> og <strong>Silo Admin API Key</strong> under <em>Administration → Integrationer → Plugins → Nexus</em>, og klik derefter på <strong>Opdater lister fra MDBList</strong>.",
   "plan": "MDBList Plan",
   "reset": "Nulstilles",
@@ -26,7 +25,6 @@
   "customNameLabel": "Navn på samling i Silo (tom = brug MDBList-navn)",
   "customDescLabel": "Beskrivelse af samling i Silo",
   "customDescPlaceholder": "Lad stå tom for ingen beskrivelse i Silo...",
-  "resetDefaultBtn": "Nulstil til standard",
   "matchLibsLabel": "Match til Silo-biblioteker",
   "noLibs": "Ingen biblioteker fundet",
   "displayOrderLabel": "Visning & rækkefølge",

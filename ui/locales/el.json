@@ -1,8 +1,7 @@
 {
   "back": "← Πίσω στο Silo",
-  "subtitle": "Διατηρήστε τις ιδιωτικές και μη καταχωρισμένες λίστες σας συγχρονισμένες με τις συλλογές Silo. Υποστηρίζονται Στατικές, Δυναμικές, AI, Feed, Αγαπημένες και πολλές δημόσιες λίστες.",
-  "refresh": "↻ Ανανέωση λιστών από MDBList",
-  "syncAll": "Συγχρονισμός ενεργών τώρα",
+  "refresh": "↻ Ανανέωση MDBList",
+  "syncAll": "Συγχρονισμός ενεργών",
   "setupNotice": "Εισαγάγετε το <strong>MDBList API Key</strong> και το <strong>Silo Admin API Key</strong> στο <em>Διαχείριση → Ενσωματώσεις → Πρόσθετα → Nexus</em> και πατήστε <strong>Ανανέωση λιστών από MDBList</strong>.",
   "plan": "Πλάνο MDBList",
   "reset": "Επαναφορά",
@@ -26,7 +25,6 @@
   "customNameLabel": "Όνομα συλλογής στο Silo (κενό = όνομα MDBList)",
   "customDescLabel": "Περιγραφή συλλογής στο Silo",
   "customDescPlaceholder": "Αφήστε κενό για καμία περιγραφή στο Silo...",
-  "resetDefaultBtn": "Επαναφορά προεπιλογής",
   "matchLibsLabel": "Αντιστοίχιση με βιβλιοθήκες Silo",
   "noLibs": "Δεν βρέθηκαν βιβλιοθήκες",
   "displayOrderLabel": "Εμφάνιση & σειρά",

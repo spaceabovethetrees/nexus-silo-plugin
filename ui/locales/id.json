@@ -1,8 +1,7 @@
 {
   "back": "← Kembali ke Silo",
-  "subtitle": "Jaga daftar pribadi dan tidak tercantum Anda tetap sinkron dengan Koleksi Silo. Daftar Statis, Dinamis, AI, Feed, Disukai, dan banyak daftar publik didukung.",
-  "refresh": "↻ Segarkan daftar dari MDBList",
-  "syncAll": "Sinkronkan yang aktif sekarang",
+  "refresh": "↻ Segarkan MDBList",
+  "syncAll": "Sinkronkan yang aktif",
   "setupNotice": "Masukkan <strong>MDBList API Key</strong> dan <strong>Silo Admin API Key</strong> di <em>Administrasi → Integrasi → Plugin → Nexus</em>, lalu klik <strong>Segarkan daftar dari MDBList</strong>.",
   "plan": "Paket MDBList",
   "reset": "Direset",
@@ -26,7 +25,6 @@
   "customNameLabel": "Nama koleksi di Silo (kosong = gunakan nama MDBList)",
   "customDescLabel": "Deskripsi koleksi di Silo",
   "customDescPlaceholder": "Biarkan kosong untuk tanpa deskripsi di Silo...",
-  "resetDefaultBtn": "Pulihkan default",
   "matchLibsLabel": "Cocokkan ke pustaka Silo",
   "noLibs": "Pustaka tidak ditemukan",
   "displayOrderLabel": "Tampilan & urutan",

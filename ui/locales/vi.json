@@ -1,7 +1,6 @@
 {
   "back": "← Quay lại Silo",
-  "subtitle": "Giữ các danh sách riêng tư và không công khai của bạn luôn đồng bộ với Bộ sưu tập Silo. Hỗ trợ danh sách Tĩnh, Động, AI, Nguồn cấp, Đã thích và nhiều danh sách công khai.",
-  "refresh": "↻ Làm mới danh sách từ MDBList",
+  "refresh": "↻ Làm mới MDBList",
   "syncAll": "Đồng bộ danh sách đang bật",
   "setupNotice": "Nhập <strong>MDBList API Key</strong> và <strong>Silo Admin API Key</strong> trong mục <em>Quản trị → Tích hợp → Plugin → Nexus</em>, sau đó nhấp <strong>Làm mới danh sách từ MDBList</strong>.",
   "plan": "Gói MDBList",
@@ -26,7 +25,6 @@
   "customNameLabel": "Tên bộ sưu tập trong Silo (trống = dùng tên MDBList)",
   "customDescLabel": "Mô tả bộ sưu tập trong Silo",
   "customDescPlaceholder": "Để trống nếu không muốn có mô tả trong Silo...",
-  "resetDefaultBtn": "Khôi phục mặc định",
   "matchLibsLabel": "Khớp với thư viện Silo",
   "noLibs": "Không tìm thấy thư viện",
   "displayOrderLabel": "Hiển thị & thứ tự",

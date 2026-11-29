@@ -1,8 +1,7 @@
 {
   "back": "← Grįžti į Silo",
-  "subtitle": "Sinchronizuokite savo privačius ir nesąrašinius sąrašus su Silo kolekcijomis. Palaikomi Statiniai, Dinaminiai, DI, Srautų, Pamėgti ir daugelis viešų sąrašų.",
-  "refresh": "↻ Atnaujinti sąrašus iš MDBList",
-  "syncAll": "Sinchronizuoti aktyvius dabar",
+  "refresh": "↻ Atnaujinti MDBList",
+  "syncAll": "Sinchronizuoti aktyvius",
   "setupNotice": "Įveskite savo <strong>MDBList API Key</strong> ir <strong>Silo Admin API Key</strong> skiltyje <em>Administravimas → Integracijos → Įskiepiai → Nexus</em> ir spustelėkite <strong>Atnaujinti sąrašus iš MDBList</strong>.",
   "plan": "MDBList planas",
   "reset": "Atsinaujina",
@@ -26,7 +25,6 @@
   "customNameLabel": "Kolekcijos pavadinimas Silo (tuščia = MDBList pavadinimas)",
   "customDescLabel": "Kolekcijos aprašymas „Silo“",
   "customDescPlaceholder": "Palikite tuščią, jei „Silo“ aprašymo nereikia...",
-  "resetDefaultBtn": "Atkurti numatytąjį",
   "matchLibsLabel": "Susieti su Silo bibliotekomis",
   "noLibs": "Bibliotekų nerasta",
   "displayOrderLabel": "Rodymas ir tvarka",

@@ -25,8 +25,8 @@ Instead of requiring manual re-syncs whenever you add new media, **Nexus** conti
 
 * **Non-Destructive by Design:** Nexus never modifies your existing Silo collections — it only updates collections it created and actively manages. If you disable syncing for a list, the collection remains intact in Silo, where you can either keep it as an unsynced collection or delete it directly from the Nexus interface.
 * **Managed Collection Contents:** Do not manually add or remove titles inside synced collections within Silo, as manual item changes will be overwritten the next time Nexus runs.
-* **Transparency & Pre-Release Notice:** This is a community-developed plugin. While it has been tested, bugs or unexpected behavior may still occur, and Silo Server itself is currently pre-release software. Always maintain regular backups and use this plugin at your own risk. The codebase has been refactored and audited with generative AI and is open for anyone to inspect at [github.com/spaceabovethetrees/nexus-silo-plugin](https://github.com/spaceabovethetrees/nexus-silo-plugin).
-* **Feedback & Bug Reports:** If you run into any issues or have feature suggestions, please use the built-in **Report Bug or Request Feature** tool in the Nexus interface and include clear, detailed feedback.
+* **Transparency & Pre-Release Notice:** **Nexus** is a solo-developed, source-available plugin by `spaceabovethetrees`. While it has been tested, bugs or unexpected behavior may still occur, and Silo Server itself is currently pre-release software. Always maintain regular backups and use this plugin at your own risk. The repository is public so anyone can audit every line of code for privacy and security transparency at [github.com/spaceabovethetrees/nexus-silo-plugin](https://github.com/spaceabovethetrees/nexus-silo-plugin) (refactored and audited with generative AI).
+* **Feedback & Bug Reports (Issues Only):** External Pull Requests, public forks, and modified builds are not permitted or accepted. For bug reports or feature requests, please use the built-in **Report Bug or Request Feature** tool in the Nexus interface or open an entry via [GitHub Issues](https://github.com/spaceabovethetrees/nexus-silo-plugin/issues).
 
 ---
 
@@ -90,4 +90,4 @@ Instead of requiring manual re-syncs whenever you add new media, **Nexus** conti
 
 ## License
 
-Released under the [Nexus Source-Available License (v1.0)](LICENSE). Unmodified official releases are free to use for personal or internal use, while public forks and modified redistributions are prohibited without prior written permission.
+Released as a solo-developed, source-available project under the [Nexus Source-Available License (v1.0)](LICENSE). The repository is public so users can audit every line of code for privacy and security transparency, and unmodified official releases are free to use for personal or internal use. Public forks, code modifications, derivative works, redistributions, and Pull Requests are not permitted or accepted; bug reports and feature requests are welcome exclusively via [GitHub Issues](https://github.com/spaceabovethetrees/nexus-silo-plugin/issues).

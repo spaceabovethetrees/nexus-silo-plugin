@@ -90,7 +90,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 					}()
 					bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 					defer cancel()
-					_, _ = a.ReconcileSiloCollections(bgCtx)
+					_ = a.ReconcileSiloCollections(bgCtx)
 					if libs, err := a.FetchSiloLibraries(bgCtx); err == nil {
 						a.mu.Lock()
 						a.cachedLibs = libs
@@ -191,44 +191,26 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		incomingDesc := normalizeDescription(incoming.Description)
+		incomingDesc := sanitizeRuleDescription(incoming.Description)
 
 		a.mu.Lock()
-		var colIDToPatch string
-		var shouldPatchDesc bool
 		if existing, ok := a.state.Rules[incoming.ListID]; ok {
 			incoming.SiloCollectionID = existing.SiloCollectionID
 			incoming.LastSyncAt = existing.LastSyncAt
 			incoming.LastMatchedCount = existing.LastMatchedCount
 			incoming.LastTotalCount = existing.LastTotalCount
 			incoming.LastStatus = existing.LastStatus
+			incoming.LastSyncedDescription = existing.LastSyncedDescription
 			incoming.PendingLibraryPush = existing.PendingLibraryPush || !sameStringSet(existing.LibraryIDs, incoming.LibraryIDs)
 			incoming.PendingTitlePush = existing.PendingTitlePush || (strings.TrimSpace(existing.CustomTitle) != strings.TrimSpace(incoming.CustomTitle))
-
-			descChanged := incoming.DescriptionInitialized &&
-				(!existing.DescriptionInitialized || incomingDesc != normalizeDescription(existing.Description))
-			if descChanged {
-				incoming.Description = incomingDesc
-				incoming.LastSyncedDescription = incomingDesc
-				incoming.DescriptionInitialized = true
-				if incoming.SiloCollectionID != "" {
-					colIDToPatch = incoming.SiloCollectionID
-					shouldPatchDesc = true
-				}
-			} else {
-				incoming.Description = existing.Description
-				incoming.LastSyncedDescription = existing.LastSyncedDescription
-				incoming.DescriptionInitialized = existing.DescriptionInitialized
-			}
+			incoming.PendingDescriptionPush = existing.PendingDescriptionPush || (sanitizeRuleDescription(existing.Description) != incomingDesc)
+			incoming.Description = incomingDesc
 
 			if incoming.Enabled {
 				incoming.DeletedInSilo = false
 			}
 		} else {
 			incoming.Description = incomingDesc
-			if incoming.DescriptionInitialized {
-				incoming.LastSyncedDescription = incomingDesc
-			}
 		}
 		a.state.Rules[incoming.ListID] = &incoming
 		err := a.saveStateLocked()
@@ -236,16 +218,6 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
-		}
-
-		if shouldPatchDesc && colIDToPatch != "" {
-			if _, _, patchErr := a.siloRequest(r.Context(), http.MethodPatch, "/api/v2/admin/collections/"+colIDToPatch, map[string]any{
-				"description": incomingDesc,
-			}, map[string]string{"If-Match": "*"}); patchErr != nil {
-				a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Failed updating description for Silo collection %s (list #%d)", colIDToPatch, incoming.ListID), patchErr.Error())
-			} else {
-				a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Updated description for Silo collection %s (list #%d)", colIDToPatch, incoming.ListID), "")
-			}
 		}
 
 		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated rule for list #%d (enabled=%v, libs=%v)", incoming.ListID, incoming.Enabled, incoming.LibraryIDs), "")

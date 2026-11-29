@@ -1,8 +1,7 @@
 {
   "back": "← Silo'ya Dön",
-  "subtitle": "Özel ve liste dışı listelerinizi Silo Koleksiyonları ile senkronize tutun. Statik, Dinamik, Yapay Zekâ, Akış, Beğenilen ve birçok herkese açık liste desteklenir.",
-  "refresh": "↻ Listeleri MDBList'ten yenile",
-  "syncAll": "Aktif olanları şimdi eşitle",
+  "refresh": "↻ MDBList'i yenile",
+  "syncAll": "Aktif olanları eşitle",
   "setupNotice": "<em>Yönetim → Entegrasyonlar → Eklentiler → Nexus</em> altından <strong>MDBList API Key</strong> ve <strong>Silo Admin API Key</strong> bilgilerinizi girin ve <strong>Listeleri MDBList'ten yenile</strong> düğmesine tıklayın.",
   "plan": "MDBList Planı",
   "reset": "Sıfırlanma",
@@ -26,7 +25,6 @@
   "customNameLabel": "Silo'daki koleksiyon adı (boş = MDBList adı)",
   "customDescLabel": "Silo koleksiyon açıklaması",
   "customDescPlaceholder": "Silo'da açıklama olmaması için boş bırakın...",
-  "resetDefaultBtn": "Varsayılana sıfırla",
   "matchLibsLabel": "Silo kitaplıklarıyla eşleştir",
   "noLibs": "Kitaplık bulunamadı",
   "displayOrderLabel": "Görünüm ve sıralama",

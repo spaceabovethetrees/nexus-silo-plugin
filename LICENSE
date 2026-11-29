@@ -1,40 +1,49 @@
 Nexus Source-Available License (v1.0)
 Copyright (c) 2026 spaceabovethetrees. All rights reserved.
 
-This license governs the use, modification, and distribution of the Nexus
-software, source code, user interface assets, localization files, and documentation
+This license governs the access, use, and handling of the Nexus software,
+source code, user interface assets, localization files, and documentation
 (collectively, the "Software").
 
-1. PERMITTED USE (UNMODIFIED SOFTWARE)
-   You are granted a non-exclusive, non-transferable, revocable license to download,
-   install, and run unmodified official releases of the Software for personal or
-   internal use, and to inspect the source code on the official GitHub repository.
+1. PERMITTED USE (TRANSPARENCY & UNMODIFIED OFFICIAL RELEASES)
+   You are granted a non-exclusive, non-transferable, revocable license to:
+   a) Inspect and audit the source code on the official GitHub repository or
+      via a private local clone for personal security and privacy verification.
+   b) Download, install, and run unmodified official releases of the Software
+      solely for personal or internal use on your own Silo Server instance.
 
-2. RESTRICTIONS ON MODIFICATION, PUBLIC FORKS & REDISTRIBUTION
-   a) Private Testing & Contributions Only: You may fork the official repository on
-      GitHub solely for private, non-public testing or for preparing Pull Requests
-      submitted back to the official upstream repository.
-   b) No Unauthorized Public Derivatives: You may NOT publish, host, distribute,
-      sublicense, or make available to third parties any modified version, public fork,
-      repackaged binary, or derivative plugin catalog entry based in whole or in part
-      on the Software without prior written permission from the Copyright Holder.
-   c) Integrity of Access Controls & Notices: You may NOT remove, bypass, disable,
-      or alter Supporter/Patron tier verification checks, licensing notices, or
-      non-affiliation disclaimers in any distributed or publicly accessible copy of
-      the Software.
-   d) Trademarks & Branding: This license grants no permission to use the name
-      "Nexus" or its brand assets to endorse or promote derivative works.
+2. STRICT PROHIBITIONS (NO PUBLIC FORKS, MODIFICATIONS, OR REDISTRIBUTION)
+   a) No Public Forks or Mirrors: You may NOT create public forks on GitHub or
+      mirror, re-host, or publish the repository, source code, or release
+      binaries in any public location. Any local clone or copy must remain
+      strictly private on your own machine for personal code inspection only.
+   b) No Modifications or Derivative Works: You may NOT modify, patch,
+      recompile for distribution, reverse-engineer for reuse, or create
+      derivative plugins, standalone applications, or adapted codebases based
+      in whole or in part on the Software.
+   c) No Redistribution: You may NOT distribute, sublicense, sell, bundle, or
+      make available to third parties any original or modified copy of the
+      Software or its release binaries.
+   d) Integrity of Access Controls & Notices: You may NOT remove, bypass,
+      disable, or alter MDBList Patron/Supporter tier verification checks,
+      licensing files, copyright notices, or non-affiliation disclaimers.
+   e) Trademarks & Branding: This license grants no rights to use the names
+      "Nexus" or "SpaceAboveTheTrees" or any associated brand assets or icons
+      in other projects or to promote derivative works.
 
-3. CONTRIBUTIONS (PULL REQUESTS)
-   By submitting a Pull Request, patch, translation, or other contribution to the
-   official repository, you grant the Copyright Holder a perpetual, worldwide,
-   non-exclusive, royalty-free, irrevocable license to use, reproduce, modify,
-   distribute, and relicense your contribution as part of the Software.
+3. SOLO DEVELOPMENT, PULL REQUESTS & ISSUE FEEDBACK
+   The Software is exclusively developed and maintained by spaceabovethetrees as
+   a solo developer. External code submissions and Pull Requests are neither
+   accepted nor reviewed. Users are welcome to submit bug reports and feature
+   requests via GitHub Issues on the official repository; by submitting any
+   idea, suggestion, or feedback, you grant the Copyright Holder an unrestricted,
+   perpetual, worldwide, royalty-free right to use or implement similar concepts
+   in the Software without attribution, ownership claim, or compensation.
 
 4. TERMINATION
-   Any breach of Section 2 automatically terminates your rights under this License.
-   Upon termination, you must immediately cease all distribution and public hosting
-   of the Software and any derivative works.
+   Any breach of Section 2 automatically and immediately terminates all rights
+   granted under this License. Upon termination, you must immediately delete
+   all copies of the Software and cease all hosting or distribution.
 
 5. THIRD-PARTY COMPONENTS
    The "graph-star" vector and raster icon assets (assets/graph-star.svg and
@@ -45,9 +54,12 @@ software, source code, user interface assets, localization files, and documentat
    Contributors 2026.
 
 6. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
-   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
-   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
-   IN THE SOFTWARE.
+   THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY
+   KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND
+   NON-INFRINGEMENT. YOU INSTALL AND USE THE SOFTWARE ENTIRELY AT YOUR OWN RISK.
+   THE COPYRIGHT HOLDER ASSUMES NO RESPONSIBILITY OR LIABILITY FOR ANY DATA LOSS,
+   CORRUPTION, UNINTENDED COLLECTION CHANGES IN SILO SERVER, THIRD-PARTY API
+   RESTRICTIONS OR ACCOUNT SUSPENSIONS, SYSTEM DOWNTIME, OR ANY DIRECT,
+   INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING
+   FROM OR RELATING TO THE USE OF OR INABILITY TO USE THE SOFTWARE.

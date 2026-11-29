@@ -1,7 +1,6 @@
 {
   "back": "← Vissza a Silo-ba",
-  "subtitle": "Tartsd szinkronban privát és nem listázott listáidat a Silo-gyűjteményekkel. Statikus, Dinamikus, AI, Feed, Kedvelt és számos nyilvános lista támogatott.",
-  "refresh": "↻ Listák frissítése az MDBListről",
+  "refresh": "↻ MDBList frissítése",
   "syncAll": "Aktívak szinkronizálása",
   "setupNotice": "Adja meg az <strong>MDBList API Key</strong> és <strong>Silo Admin API Key</strong> kulcsokat az <em>Adminisztráció → Integrációk → Bővítmények → Nexus</em> menüpontban, majd kattintson a <strong>Listák frissítése az MDBListről</strong> gombra.",
   "plan": "MDBList csomag",
@@ -26,7 +25,6 @@
   "customNameLabel": "Gyűjtemény neve a Silo-ban (üres = MDBList név)",
   "customDescLabel": "Gyűjtemény leírása a Silóban",
   "customDescPlaceholder": "Hagyd üresen, ha ne legyen leírás a Silóban...",
-  "resetDefaultBtn": "Alapértelmezés visszaállítása",
   "matchLibsLabel": "Párosítás Silo könyvtárakhoz",
   "noLibs": "Nem találhatók könyvtárak",
   "displayOrderLabel": "Megjelenítés és sorrend",

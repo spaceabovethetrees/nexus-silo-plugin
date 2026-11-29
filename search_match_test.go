@@ -1572,3 +1572,154 @@ func TestTopAndCuratedExpandTo300WithPreSliceMediaFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestTwoWayCollectionDescriptionSyncAndBoilerplateCleanup(t *testing.T) {
+	upstreamDesc := "Curated Neo-Noir picks"
+	legacyBoilerplate := "Default description" + " from Nexus — feel free to edit or clear this text."
+
+	var siloDesc = legacyBoilerplate
+	var patchedDescs []string
+
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/admin/collections":
+			resp, _ := json.Marshal(map[string]any{
+				"items": []map[string]any{
+					{
+						"id":             "col-1",
+						"title":          "Neo-Noir",
+						"description":    siloDesc,
+						"management_key": "mdblist:101",
+						"library_ids":    []string{"lib-1"},
+					},
+				},
+			})
+			_, _ = w.Write(resp)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/admin/catalog/items":
+			_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/admin/collections/col-1/items":
+			_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v2/admin/collections/col-1":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if d, ok := body["description"].(string); ok {
+				siloDesc = d
+				patchedDescs = append(patchedDescs, d)
+			}
+			_, _ = w.Write([]byte(`{"id":"col-1"}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"movies":[],"shows":[],"pagination":{"total":0,"has_more":false}}`))
+	})
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:      filepath.Join(tmpDir, "state.json"),
+		logPath:        filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL: "https://mock.mdblist.local",
+		httpCli: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			mdbHandler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		})},
+		siloCli: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			siloHandler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		})},
+		logger:              hclog.NewNullLogger(),
+		seenEvents:          make(map[string]time.Time),
+		jobQueue:            make(chan JobRequest, 4),
+		discoverPosterCache: make(map[int][]string),
+		state: PluginState{
+			MDBListAPIKey: "mdb-key",
+			SiloAPIKey:    "silo-key",
+			SiloBaseURL:   "https://mock.silo.local",
+			CachedLists: []MDBListMeta{
+				{ID: 101, Name: "Neo-Noir", Category: "own", Type: "static", Description: &upstreamDesc},
+			},
+			Rules: map[int]*ListSyncRule{
+				101: {
+					ListID:           101,
+					Enabled:          true,
+					Description:      legacyBoilerplate,
+					LibraryIDs:       []string{"lib-1"},
+					SiloCollectionID: "col-1",
+				},
+			},
+		},
+	}
+
+	// 1. Legacy boilerplate in both rule and Silo is cleared and replaced with upstream list.Description.
+	if err := app.SyncAllEnabled(context.Background(), 101, "manual"); err != nil {
+		t.Fatalf("SyncAllEnabled failed: %v", err)
+	}
+	if app.state.Rules[101].Description != "" {
+		t.Fatalf("expected legacy boilerplate to clear rule.Description, got %q", app.state.Rules[101].Description)
+	}
+	if siloDesc != upstreamDesc {
+		t.Fatalf("expected Silo description %q, got %q", upstreamDesc, siloDesc)
+	}
+
+	// 2. Editing description in Silo adopts into rule.Description and persists across sync.
+	siloDesc = "Edited inside Silo"
+	app.ReconcileSiloCollections(context.Background())
+	if app.state.Rules[101].Description != "Edited inside Silo" {
+		t.Fatalf("expected Silo edit adopted into rule.Description, got %q", app.state.Rules[101].Description)
+	}
+	if err := app.SyncAllEnabled(context.Background(), 101, "manual"); err != nil {
+		t.Fatalf("SyncAllEnabled after Silo edit failed: %v", err)
+	}
+	if siloDesc != "Edited inside Silo" {
+		t.Fatalf("expected custom description preserved in Silo, got %q", siloDesc)
+	}
+
+	// 3. Clearing via PUT /api/rules sets PendingDescriptionPush and restores upstream description on sync.
+	mux := app.buildHTTPMux()
+	req := httptest.NewRequest(http.MethodPut, "/api/rules", strings.NewReader(`{"list_id":101,"enabled":true,"custom_title":"","description":"","library_ids":["lib-1"],"preserve_order":true}`))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("PUT /api/rules returned %d", rec.Code)
+	}
+	if !app.state.Rules[101].PendingDescriptionPush {
+		t.Fatal("expected PendingDescriptionPush=true after clearing description via PUT /api/rules")
+	}
+	// Reconcile before sync must not overwrite the pending clear with Silo's old value.
+	app.ReconcileSiloCollections(context.Background())
+	if app.state.Rules[101].Description != "" {
+		t.Fatalf("expected rule.Description to stay empty while PendingDescriptionPush=true, got %q", app.state.Rules[101].Description)
+	}
+	if err := app.SyncAllEnabled(context.Background(), 101, "manual"); err != nil {
+		t.Fatalf("SyncAllEnabled after clear failed: %v", err)
+	}
+	if siloDesc != upstreamDesc {
+		t.Fatalf("expected upstream description %q restored after clear, got %q", upstreamDesc, siloDesc)
+	}
+
+	// 4. Editing Silo back to upstream description keeps rule.Description == "" so upstream updates flow.
+	siloDesc = "Another Silo edit"
+	app.ReconcileSiloCollections(context.Background())
+	if app.state.Rules[101].Description != "Another Silo edit" {
+		t.Fatalf("expected adopted edit, got %q", app.state.Rules[101].Description)
+	}
+	siloDesc = upstreamDesc
+	app.ReconcileSiloCollections(context.Background())
+	if app.state.Rules[101].Description != "" {
+		t.Fatalf("expected rule.Description cleared when Silo matches upstream description, got %q", app.state.Rules[101].Description)
+	}
+	newUpstream := "Updated upstream MDBList description"
+	app.state.CachedLists[0].Description = &newUpstream
+	if err := app.SyncAllEnabled(context.Background(), 101, "manual"); err != nil {
+		t.Fatalf("SyncAllEnabled with updated upstream failed: %v", err)
+	}
+	if siloDesc != newUpstream {
+		t.Fatalf("expected updated upstream %q synced to Silo, got %q (patches=%v)", newUpstream, siloDesc, patchedDescs)
+	}
+}

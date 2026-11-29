@@ -1,7 +1,6 @@
 {
   "back": "← Назад към Silo",
-  "subtitle": "Поддържайте своите частни и скрити списъци синхронизирани с колекциите на Silo. Поддържат се Статични, Динамични, AI, Feed, Харесани и много публични списъци.",
-  "refresh": "↻ Обнови списъците от MDBList",
+  "refresh": "↻ Обнови MDBList",
   "syncAll": "Синхронизирай активните",
   "setupNotice": "Въведете вашите <strong>MDBList API Key</strong> и <strong>Silo Admin API Key</strong> в <em>Администрация → Интеграции → Плъгини → Nexus</em> и натиснете <strong>Обнови списъците от MDBList</strong>.",
   "plan": "План MDBList",
@@ -26,7 +25,6 @@
   "customNameLabel": "Име на колекцията в Silo (празно = името в MDBList)",
   "customDescLabel": "Описание на колекцията в Silo",
   "customDescPlaceholder": "Оставете празно без описание в Silo...",
-  "resetDefaultBtn": "Възстанови по подразбиране",
   "matchLibsLabel": "Свържи с библиотеки на Silo",
   "noLibs": "Няма намерени библиотеки",
   "displayOrderLabel": "Показване и подредба",
