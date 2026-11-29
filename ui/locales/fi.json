@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Käytä tätä mallia oletuksena",
   "defaultTemplateActiveLbl": "Oletusmalli",
   "maxUserTemplatesErr": "Enintään {max} omaa mallia sallittu",
-  "posterBgApplied": "Kansi valittu taustaksi"
+  "posterBgApplied": "Kansi valittu taustaksi",
+  "fontCatCinema": "Elokuva ja otsikot",
+  "fontCatSans": "Päätteetön (Sans)",
+  "fontCatSerif": "Päätteellinen ja Slab",
+  "fontCatOther": "Muut",
+  "unsavedTemplateOption": "Tallentamaton malli",
+  "posterEmblemOpacityLbl": "Nexus-tunnuksen peittävyys",
+  "posterEmojisBtn": "Emojit",
+  "emojiDragHint": "Vedä suoraan esikatselussa",
+  "clearBtn": "Tyhjennä",
+  "posterEmojiScaleLbl": "Koko",
+  "posterEmojiRotLbl": "Kierto",
+  "posterEmojiZLbl": "Järjestys",
+  "emojiAboveTextBtn": "Tekstin yläpuolella",
+  "emojiBelowTextBtn": "Tekstin alapuolella",
+  "maxEmojisErr": "Enintään {max} emoji-tasoa saavutettu"
 }

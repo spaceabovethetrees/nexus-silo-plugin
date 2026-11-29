@@ -321,30 +321,51 @@ type DiscoverListResult struct {
 	AlreadyLiked bool `json:"already_liked"`
 }
 
-// PosterConfig describes typography, background, gradient overlay, vignette, emblem, and status-dot styling for Nexus posters.
+// PosterEmojiLayer defines a free-placed color Twemoji sticker layer on a Nexus collection poster.
+type PosterEmojiLayer struct {
+	ID        string  `json:"id"`
+	Emoji     string  `json:"emoji"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+	Scale     float64 `json:"scale"`
+	Rotation  float64 `json:"rotation"`
+	AboveText *bool   `json:"above_text,omitempty"`
+}
+
+// PosterEmojiInfo describes a bundled color Twemoji asset available in the Poster Designer picker.
+type PosterEmojiInfo struct {
+	Code     string `json:"code"`
+	Emoji    string `json:"emoji"`
+	Label    string `json:"label"`
+	Category string `json:"category"`
+}
+
+// PosterConfig describes typography, background, gradient overlay, vignette, emojis, emblem, and status-dot styling.
 type PosterConfig struct {
-	FontFamily           string  `json:"font_family"`
-	TextColor            string  `json:"text_color"`
-	Uppercase            *bool   `json:"uppercase,omitempty"`
-	Align                string  `json:"align"` // "fit", "left", "center", "right"
-	AutoFitLines         *bool   `json:"auto_fit_lines,omitempty"`
-	TextScale            float64 `json:"text_scale"`
-	MinFontSize          int     `json:"min_font_size,omitempty"`
-	LetterSpacing        float64 `json:"letter_spacing,omitempty"`
-	AutoLineBreak        *bool   `json:"auto_line_break,omitempty"`
-	BackgroundType       string  `json:"background_type,omitempty"` // "artwork" or "gradient"
-	ArtworkURL           string  `json:"artwork_url,omitempty"`
-	BlurAmount           float64 `json:"blur_amount,omitempty"` // 0.20..0.80
-	OverlayTopColor      string   `json:"overlay_top_color,omitempty"`
-	OverlayTopOpacity    *float64 `json:"overlay_top_opacity,omitempty"`
-	OverlayBottomOpacity *float64 `json:"overlay_bottom_opacity,omitempty"`
-	PrimaryColor         string  `json:"primary_color"`
-	SecondaryColor       string  `json:"secondary_color"`
-	GradientStyle        string  `json:"gradient_style"` // "linear", "radial", "solid"
-	GradientAngle        int     `json:"gradient_angle"`
-	Vignette             float64 `json:"vignette"`
-	ShowEmblem           *bool   `json:"show_emblem,omitempty"`
-	ShowStatusDot        *bool   `json:"show_status_dot,omitempty"`
+	FontFamily           string             `json:"font_family"`
+	TextColor            string             `json:"text_color"`
+	Uppercase            *bool              `json:"uppercase,omitempty"`
+	Align                string             `json:"align"` // "fit", "left", "center", "right"
+	AutoFitLines         *bool              `json:"auto_fit_lines,omitempty"`
+	TextScale            float64            `json:"text_scale"`
+	MinFontSize          int                `json:"min_font_size,omitempty"`
+	LetterSpacing        float64            `json:"letter_spacing,omitempty"`
+	AutoLineBreak        *bool              `json:"auto_line_break,omitempty"`
+	BackgroundType       string             `json:"background_type,omitempty"` // "artwork" or "gradient"
+	ArtworkURL           string             `json:"artwork_url,omitempty"`
+	BlurAmount           float64            `json:"blur_amount,omitempty"` // 0.10..0.90
+	OverlayTopColor      string             `json:"overlay_top_color,omitempty"`
+	OverlayTopOpacity    *float64           `json:"overlay_top_opacity,omitempty"`
+	OverlayBottomOpacity *float64           `json:"overlay_bottom_opacity,omitempty"`
+	PrimaryColor         string             `json:"primary_color"`
+	SecondaryColor       string             `json:"secondary_color"`
+	GradientStyle        string             `json:"gradient_style"` // "linear", "radial", "solid"
+	GradientAngle        int                `json:"gradient_angle"`
+	Vignette             float64            `json:"vignette"`
+	ShowEmblem           *bool              `json:"show_emblem,omitempty"`
+	EmblemOpacity        *float64           `json:"emblem_opacity,omitempty"` // 0.10..1.0
+	ShowStatusDot        *bool              `json:"show_status_dot,omitempty"`
+	EmojiLayers          []PosterEmojiLayer `json:"emoji_layers,omitempty"`
 }
 
 // PosterTemplate stores a reusable poster design preset.
@@ -366,9 +387,10 @@ type PosterMasterSettings struct {
 
 // PosterFontInfo describes an embedded Google Font family available in Poster Designer.
 type PosterFontInfo struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	Style string `json:"style"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Style    string `json:"style"`
+	Category string `json:"category,omitempty"`
 }
 
 // CollectionPosterSpec contains every deterministic input to render and hash a collection poster.
@@ -480,6 +502,7 @@ type StateResponse struct {
 	PosterSettings         PosterMasterSettings        `json:"poster_settings"`
 	BuiltinPosterTemplates []PosterTemplate            `json:"builtin_poster_templates"`
 	PosterFonts            []PosterFontInfo            `json:"poster_fonts"`
+	PosterEmojis           []PosterEmojiInfo           `json:"poster_emojis"`
 	RateLimit              RateLimitInfo               `json:"rate_limit"`
 	Profile                *MDBListProfile             `json:"profile"`
 	Stats                  *MDBListStats               `json:"stats"`

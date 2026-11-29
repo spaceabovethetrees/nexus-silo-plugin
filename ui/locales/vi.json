@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Đặt làm mẫu mặc định",
   "defaultTemplateActiveLbl": "Mẫu mặc định",
   "maxUserTemplatesErr": "Đã đạt giới hạn tối đa {max} mẫu người dùng",
-  "posterBgApplied": "Đã chọn ảnh làm nền"
+  "posterBgApplied": "Đã chọn ảnh làm nền",
+  "fontCatCinema": "Điện ảnh & Tiêu đề",
+  "fontCatSans": "Không chân (Sans-Serif)",
+  "fontCatSerif": "Có chân & Slab",
+  "fontCatOther": "Khác",
+  "unsavedTemplateOption": "Mẫu chưa lưu",
+  "posterEmblemOpacityLbl": "Độ mờ biểu tượng Nexus",
+  "posterEmojisBtn": "Biểu tượng cảm xúc",
+  "emojiDragHint": "Kéo trực tiếp trên bản xem trước",
+  "clearBtn": "Xóa hết",
+  "posterEmojiScaleLbl": "Kích thước",
+  "posterEmojiRotLbl": "Xoay",
+  "posterEmojiZLbl": "Thứ tự",
+  "emojiAboveTextBtn": "Trên chữ",
+  "emojiBelowTextBtn": "Dưới chữ",
+  "maxEmojisErr": "Đã đạt tối đa {max} lớp biểu tượng cảm xúc"
 }

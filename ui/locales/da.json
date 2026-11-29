@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Brug denne skabelon som standard",
   "defaultTemplateActiveLbl": "Standardskabelon",
   "maxUserTemplatesErr": "Maksimalt {max} brugerskabeloner kan gemmes",
-  "posterBgApplied": "Cover valgt som baggrund"
+  "posterBgApplied": "Cover valgt som baggrund",
+  "fontCatCinema": "Biograf og display",
+  "fontCatSans": "Sans-serif",
+  "fontCatSerif": "Serif og slab",
+  "fontCatOther": "Øvrige",
+  "unsavedTemplateOption": "Ikke-gemt skabelon",
+  "posterEmblemOpacityLbl": "Nexus-emblem opacitet",
+  "posterEmojisBtn": "Emojis",
+  "emojiDragHint": "Træk direkte på forhåndsvisning",
+  "clearBtn": "Ryd",
+  "posterEmojiScaleLbl": "Størrelse",
+  "posterEmojiRotLbl": "Rotation",
+  "posterEmojiZLbl": "Rækkefølge",
+  "emojiAboveTextBtn": "Over tekst",
+  "emojiBelowTextBtn": "Under tekst",
+  "maxEmojisErr": "Maksimum {max} emoji-lag nået"
 }

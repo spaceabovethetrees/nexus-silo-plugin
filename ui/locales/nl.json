@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Dit sjabloon als standaard gebruiken",
   "defaultTemplateActiveLbl": "Standaardsjabloon",
   "maxUserTemplatesErr": "Maximaal {max} opgeslagen gebruikerssjablonen bereikt",
-  "posterBgApplied": "Hoes gekozen als achtergrond"
+  "posterBgApplied": "Hoes gekozen als achtergrond",
+  "fontCatCinema": "Bioscoop & Display",
+  "fontCatSans": "Schreefloos",
+  "fontCatSerif": "Schreef & Slab",
+  "fontCatOther": "Overig",
+  "unsavedTemplateOption": "Niet-opgeslagen sjabloon",
+  "posterEmblemOpacityLbl": "Doorzichtigheid Nexus-embleem",
+  "posterEmojisBtn": "Emoji's",
+  "emojiDragHint": "Sleep direct op het voorbeeld",
+  "clearBtn": "Wissen",
+  "posterEmojiScaleLbl": "Grootte",
+  "posterEmojiRotLbl": "Rotatie",
+  "posterEmojiZLbl": "Volgorde",
+  "emojiAboveTextBtn": "Boven tekst",
+  "emojiBelowTextBtn": "Onder tekst",
+  "maxEmojisErr": "Maximaal {max} emoji-lagen bereikt"
 }

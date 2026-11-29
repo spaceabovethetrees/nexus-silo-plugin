@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "このテンプレートを既定にする",
   "defaultTemplateActiveLbl": "既定テンプレート",
   "maxUserTemplatesErr": "保存できるユーザーテンプレートは最大{max}件です",
-  "posterBgApplied": "カバーを背景に設定しました"
+  "posterBgApplied": "カバーを背景に設定しました",
+  "fontCatCinema": "シネマ・見出し",
+  "fontCatSans": "サンセリフ",
+  "fontCatSerif": "セリフ・スラブ",
+  "fontCatOther": "その他",
+  "unsavedTemplateOption": "未保存のテンプレート",
+  "posterEmblemOpacityLbl": "Nexus エンブレムの不透明度",
+  "posterEmojisBtn": "絵文字",
+  "emojiDragHint": "プレビュー上で直接ドラッグ",
+  "clearBtn": "クリア",
+  "posterEmojiScaleLbl": "サイズ",
+  "posterEmojiRotLbl": "回転",
+  "posterEmojiZLbl": "重なり順",
+  "emojiAboveTextBtn": "テキストの上",
+  "emojiBelowTextBtn": "テキストの下",
+  "maxEmojisErr": "絵文字レイヤーは最大 {max} 個までです"
 }

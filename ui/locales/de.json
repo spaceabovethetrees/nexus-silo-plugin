@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Diese Vorlage als Standard verwenden",
   "defaultTemplateActiveLbl": "Standardvorlage",
   "maxUserTemplatesErr": "Maximal {max} gespeicherte Benutzervorlagen erreicht",
-  "posterBgApplied": "Cover als Hintergrund gewählt"
+  "posterBgApplied": "Cover als Hintergrund gewählt",
+  "fontCatCinema": "Kino & Display",
+  "fontCatSans": "Serifenlos",
+  "fontCatSerif": "Serif & Slab",
+  "fontCatOther": "Andere",
+  "unsavedTemplateOption": "Ungespeicherte Vorlage",
+  "posterEmblemOpacityLbl": "Nexus-Emblem-Deckkraft",
+  "posterEmojisBtn": "Emojis",
+  "emojiDragHint": "Direkt auf der Vorschau ziehen",
+  "clearBtn": "Leeren",
+  "posterEmojiScaleLbl": "Größe",
+  "posterEmojiRotLbl": "Drehung",
+  "posterEmojiZLbl": "Ebene",
+  "emojiAboveTextBtn": "Über Text",
+  "emojiBelowTextBtn": "Unter Text",
+  "maxEmojisErr": "Maximal {max} Emoji-Ebenen erreicht"
 }

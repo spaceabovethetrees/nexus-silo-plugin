@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Folosește ca șablon implicit",
   "defaultTemplateActiveLbl": "Șablon implicit",
   "maxUserTemplatesErr": "S-a atins limita de {max} șabloane personale",
-  "posterBgApplied": "Copertă setată ca fundal"
+  "posterBgApplied": "Copertă setată ca fundal",
+  "fontCatCinema": "Cinema și titluri",
+  "fontCatSans": "Sans-serif",
+  "fontCatSerif": "Serif și Slab",
+  "fontCatOther": "Altele",
+  "unsavedTemplateOption": "Șablon nesalvat",
+  "posterEmblemOpacityLbl": "Opacitate emblemă Nexus",
+  "posterEmojisBtn": "Emoji",
+  "emojiDragHint": "Trageți direct pe previzualizare",
+  "clearBtn": "Golește",
+  "posterEmojiScaleLbl": "Dimensiune",
+  "posterEmojiRotLbl": "Rotație",
+  "posterEmojiZLbl": "Ordine",
+  "emojiAboveTextBtn": "Deasupra textului",
+  "emojiBelowTextBtn": "Sub text",
+  "maxEmojisErr": "S-a atins limita de {max} straturi emoji"
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -132,6 +133,10 @@ func (a *App) runJobWorker() {
 			case next := <-a.jobQueue:
 				if next.Kind == "sync" && next.SingleListID == 0 {
 					req = next
+				} else if next.Kind == "posters" && req.Kind == "posters" {
+					if next.SingleListID != 0 {
+						req.SingleListID = next.SingleListID
+					}
 				}
 			default:
 				break drainLoop
@@ -843,6 +848,7 @@ func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) err
 		}
 	}
 	a.mu.RUnlock()
+	sort.Ints(targets)
 
 	var firstErr error
 	failCount := 0
@@ -865,6 +871,12 @@ func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) err
 				firstErr = err
 			}
 		}
+	}
+	if failCount == 0 && len(targets) > 0 {
+		a.mu.Lock()
+		a.state.LastFullSync = time.Now().UTC().Format(time.RFC3339)
+		_ = a.saveStateLocked()
+		a.mu.Unlock()
 	}
 	a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Completed poster update pass for %d active collection(s) (failures=%d)", len(targets), failCount), "")
 	if firstErr != nil {

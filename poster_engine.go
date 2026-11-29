@@ -54,36 +54,36 @@ type fontRegistryEntry struct {
 }
 
 var posterFontCatalog = []fontRegistryEntry{
-	{Info: PosterFontInfo{ID: "bebas", Label: "Bebas Neue", Style: "Cinema Display"}, Filename: "assets/fonts/BebasNeue-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "anton", Label: "Anton", Style: "Impact Poster"}, Filename: "assets/fonts/Anton-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "oswald", Label: "Oswald", Style: "Condensed Display"}, Filename: "assets/fonts/Oswald-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "fjallaone", Label: "Fjalla One", Style: "Punchy Condensed"}, Filename: "assets/fonts/FjallaOne-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "barlow", Label: "Barlow Condensed", Style: "Editorial Condensed"}, Filename: "assets/fonts/BarlowCondensed-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "staatliches", Label: "Staatliches", Style: "Sharp Marquee"}, Filename: "assets/fonts/Staatliches-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "francoisone", Label: "Francois One", Style: "Bold Grotesque"}, Filename: "assets/fonts/FrancoisOne-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "squadaone", Label: "Squada One", Style: "Industrial Display"}, Filename: "assets/fonts/SquadaOne-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "passionone", Label: "Passion One", Style: "Heavy Headline"}, Filename: "assets/fonts/PassionOne-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "titanone", Label: "Titan One", Style: "Heavy Poster"}, Filename: "assets/fonts/TitanOne-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "lilitaone", Label: "Lilita One", Style: "Playful Heavy Display"}, Filename: "assets/fonts/LilitaOne-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "bungee", Label: "Bungee", Style: "Urban Blocky"}, Filename: "assets/fonts/Bungee-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "blackopsone", Label: "Black Ops One", Style: "Tactical Stencil"}, Filename: "assets/fonts/BlackOpsOne-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "russoone", Label: "Russo One", Style: "Action Technical"}, Filename: "assets/fonts/RussoOne-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "audiowide", Label: "Audiowide", Style: "Futuristic Sci-Fi"}, Filename: "assets/fonts/Audiowide-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "chakrapetch", Label: "Chakra Petch", Style: "Cyber Geometric"}, Filename: "assets/fonts/ChakraPetch-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "rajdhani", Label: "Rajdhani", Style: "Crisp Sci-Fi Sans"}, Filename: "assets/fonts/Rajdhani-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "righteous", Label: "Righteous", Style: "Retro Deco Display"}, Filename: "assets/fonts/Righteous-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "archivoblack", Label: "Archivo Black", Style: "Ultra Bold Grotesk"}, Filename: "assets/fonts/ArchivoBlack-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "montserrat", Label: "Montserrat", Style: "Geometric Sans"}, Filename: "assets/fonts/Montserrat-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "poppins", Label: "Poppins", Style: "Modern Sans"}, Filename: "assets/fonts/Poppins-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "kanit", Label: "Kanit", Style: "Modern Wide Sans"}, Filename: "assets/fonts/Kanit-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "lato", Label: "Lato", Style: "Humanist Sans"}, Filename: "assets/fonts/Lato-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "opensans", Label: "Open Sans", Style: "Clean Sans"}, Filename: "assets/fonts/OpenSans-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "ptsans", Label: "PT Sans", Style: "Neutral Sans"}, Filename: "assets/fonts/PT_Sans-Web-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "alfaslabone", Label: "Alfa Slab One", Style: "Vintage Slab Serif"}, Filename: "assets/fonts/AlfaSlabOne-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "abrilfatface", Label: "Abril Fatface", Style: "Dramatic Serif"}, Filename: "assets/fonts/AbrilFatface-Regular.ttf"},
-	{Info: PosterFontInfo{ID: "cormorant", Label: "Cormorant", Style: "Editorial Serif"}, Filename: "assets/fonts/Cormorant-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "crimson", Label: "Crimson Text", Style: "Classic Serif"}, Filename: "assets/fonts/CrimsonText-Bold.ttf"},
-	{Info: PosterFontInfo{ID: "ptserif", Label: "PT Serif", Style: "Prestige Book Serif"}, Filename: "assets/fonts/PT_Serif-Web-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "bebas", Label: "Bebas Neue", Style: "Cinema Display", Category: "Cinema & Display"}, Filename: "assets/fonts/BebasNeue-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "anton", Label: "Anton", Style: "Impact Poster", Category: "Cinema & Display"}, Filename: "assets/fonts/Anton-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "oswald", Label: "Oswald", Style: "Condensed Display", Category: "Cinema & Display"}, Filename: "assets/fonts/Oswald-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "fjallaone", Label: "Fjalla One", Style: "Punchy Condensed", Category: "Cinema & Display"}, Filename: "assets/fonts/FjallaOne-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "barlow", Label: "Barlow Condensed", Style: "Editorial Condensed", Category: "Cinema & Display"}, Filename: "assets/fonts/BarlowCondensed-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "staatliches", Label: "Staatliches", Style: "Sharp Marquee", Category: "Cinema & Display"}, Filename: "assets/fonts/Staatliches-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "francoisone", Label: "Francois One", Style: "Bold Grotesque", Category: "Cinema & Display"}, Filename: "assets/fonts/FrancoisOne-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "squadaone", Label: "Squada One", Style: "Industrial Display", Category: "Cinema & Display"}, Filename: "assets/fonts/SquadaOne-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "passionone", Label: "Passion One", Style: "Heavy Headline", Category: "Cinema & Display"}, Filename: "assets/fonts/PassionOne-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "titanone", Label: "Titan One", Style: "Heavy Poster", Category: "Cinema & Display"}, Filename: "assets/fonts/TitanOne-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "lilitaone", Label: "Lilita One", Style: "Playful Heavy Display", Category: "Cinema & Display"}, Filename: "assets/fonts/LilitaOne-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "bungee", Label: "Bungee", Style: "Urban Blocky", Category: "Cinema & Display"}, Filename: "assets/fonts/Bungee-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "blackopsone", Label: "Black Ops One", Style: "Tactical Stencil", Category: "Cinema & Display"}, Filename: "assets/fonts/BlackOpsOne-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "russoone", Label: "Russo One", Style: "Action Technical", Category: "Cinema & Display"}, Filename: "assets/fonts/RussoOne-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "audiowide", Label: "Audiowide", Style: "Futuristic Sci-Fi", Category: "Cinema & Display"}, Filename: "assets/fonts/Audiowide-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "chakrapetch", Label: "Chakra Petch", Style: "Cyber Geometric", Category: "Cinema & Display"}, Filename: "assets/fonts/ChakraPetch-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "rajdhani", Label: "Rajdhani", Style: "Crisp Sci-Fi Sans", Category: "Cinema & Display"}, Filename: "assets/fonts/Rajdhani-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "righteous", Label: "Righteous", Style: "Retro Deco Display", Category: "Cinema & Display"}, Filename: "assets/fonts/Righteous-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "archivoblack", Label: "Archivo Black", Style: "Ultra Bold Grotesk", Category: "Sans-Serif"}, Filename: "assets/fonts/ArchivoBlack-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "montserrat", Label: "Montserrat", Style: "Geometric Sans", Category: "Sans-Serif"}, Filename: "assets/fonts/Montserrat-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "poppins", Label: "Poppins", Style: "Modern Sans", Category: "Sans-Serif"}, Filename: "assets/fonts/Poppins-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "kanit", Label: "Kanit", Style: "Modern Wide Sans", Category: "Sans-Serif"}, Filename: "assets/fonts/Kanit-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "lato", Label: "Lato", Style: "Humanist Sans", Category: "Sans-Serif"}, Filename: "assets/fonts/Lato-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "opensans", Label: "Open Sans", Style: "Clean Sans", Category: "Sans-Serif"}, Filename: "assets/fonts/OpenSans-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "ptsans", Label: "PT Sans", Style: "Neutral Sans", Category: "Sans-Serif"}, Filename: "assets/fonts/PT_Sans-Web-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "alfaslabone", Label: "Alfa Slab One", Style: "Vintage Slab Serif", Category: "Serif & Slab"}, Filename: "assets/fonts/AlfaSlabOne-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "abrilfatface", Label: "Abril Fatface", Style: "Dramatic Serif", Category: "Serif & Slab"}, Filename: "assets/fonts/AbrilFatface-Regular.ttf"},
+	{Info: PosterFontInfo{ID: "cormorant", Label: "Cormorant", Style: "Editorial Serif", Category: "Serif & Slab"}, Filename: "assets/fonts/Cormorant-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "crimson", Label: "Crimson Text", Style: "Classic Serif", Category: "Serif & Slab"}, Filename: "assets/fonts/CrimsonText-Bold.ttf"},
+	{Info: PosterFontInfo{ID: "ptserif", Label: "PT Serif", Style: "Prestige Book Serif", Category: "Serif & Slab"}, Filename: "assets/fonts/PT_Serif-Web-Bold.ttf"},
 }
 
 var (
@@ -151,6 +151,7 @@ func BuiltinPosterTemplates() []PosterTemplate {
 				GradientAngle:        180,
 				Vignette:             0.28,
 				ShowEmblem:           boolPtr(true),
+				EmblemOpacity:        floatPtr(1.0),
 				ShowStatusDot:        boolPtr(true),
 			},
 		},
@@ -179,6 +180,7 @@ func BuiltinPosterTemplates() []PosterTemplate {
 				GradientAngle:        135,
 				Vignette:             0.45,
 				ShowEmblem:           boolPtr(true),
+				EmblemOpacity:        floatPtr(1.0),
 				ShowStatusDot:        boolPtr(true),
 			},
 		},
@@ -207,6 +209,7 @@ func BuiltinPosterTemplates() []PosterTemplate {
 				GradientAngle:        145,
 				Vignette:             0.50,
 				ShowEmblem:           boolPtr(true),
+				EmblemOpacity:        floatPtr(1.0),
 				ShowStatusDot:        boolPtr(true),
 			},
 		},
@@ -235,6 +238,7 @@ func BuiltinPosterTemplates() []PosterTemplate {
 				GradientAngle:        145,
 				Vignette:             0.42,
 				ShowEmblem:           boolPtr(true),
+				EmblemOpacity:        floatPtr(1.0),
 				ShowStatusDot:        boolPtr(true),
 			},
 		},
@@ -263,6 +267,7 @@ func BuiltinPosterTemplates() []PosterTemplate {
 				GradientAngle:        130,
 				Vignette:             0.45,
 				ShowEmblem:           boolPtr(true),
+				EmblemOpacity:        floatPtr(1.0),
 				ShowStatusDot:        boolPtr(true),
 			},
 		},
@@ -291,6 +296,7 @@ func BuiltinPosterTemplates() []PosterTemplate {
 				GradientAngle:        135,
 				Vignette:             0.48,
 				ShowEmblem:           boolPtr(true),
+				EmblemOpacity:        floatPtr(1.0),
 				ShowStatusDot:        boolPtr(true),
 			},
 		},
@@ -319,6 +325,7 @@ func BuiltinPosterTemplates() []PosterTemplate {
 				GradientAngle:        150,
 				Vignette:             0.45,
 				ShowEmblem:           boolPtr(true),
+				EmblemOpacity:        floatPtr(1.0),
 				ShowStatusDot:        boolPtr(true),
 			},
 		},
@@ -440,7 +447,7 @@ func normalizePosterConfig(cfg PosterConfig) PosterConfig {
 	if cfg.BlurAmount <= 0 {
 		cfg.BlurAmount = def.BlurAmount
 	}
-	cfg.BlurAmount = clampFloat(cfg.BlurAmount, 0.20, 0.80)
+	cfg.BlurAmount = clampFloat(cfg.BlurAmount, 0.10, 0.90)
 
 	cfg.OverlayTopColor = normalizeHexColor(cfg.OverlayTopColor, def.OverlayTopColor)
 	if cfg.OverlayTopOpacity == nil {
@@ -469,11 +476,17 @@ func normalizePosterConfig(cfg PosterConfig) PosterConfig {
 	} else {
 		cfg.ShowEmblem = boolPtr(*cfg.ShowEmblem)
 	}
+	if cfg.EmblemOpacity == nil {
+		cfg.EmblemOpacity = floatPtr(1.0)
+	} else {
+		cfg.EmblemOpacity = floatPtr(clampFloat(*cfg.EmblemOpacity, 0.10, 1.0))
+	}
 	if cfg.ShowStatusDot == nil {
 		cfg.ShowStatusDot = boolPtr(true)
 	} else {
 		cfg.ShowStatusDot = boolPtr(*cfg.ShowStatusDot)
 	}
+	cfg.EmojiLayers = normalizeEmojiLayers(cfg.EmojiLayers)
 	return cfg
 }
 
@@ -677,30 +690,55 @@ func truncatePosterTitle(raw string, maxRunes int) string {
 	return trimmed + "..."
 }
 
+func inlineEmojiDrawSize(face font.Face) float64 {
+	ascent := float64(face.Metrics().Ascent) / 64.0
+	return math.Max(ascent*0.96, 16.0)
+}
+
 func measureTrackedWidth(face font.Face, text string, trackingPx float64) float64 {
 	if text == "" {
 		return 0
 	}
-	runes := []rune(text)
+	tokens := tokenizeTrackedString(text)
+	if len(tokens) == 0 {
+		return 0
+	}
+	emojiSizeFixed := fixed.Int26_6(math.Round(inlineEmojiDrawSize(face) * 64.0))
+	trackFixed := fixed.Int26_6(math.Round(trackingPx * 64.0))
 	var total fixed.Int26_6
-	var prev rune
-	for i, r := range runes {
-		if i > 0 {
-			total += face.Kern(prev, r)
-			total += fixed.Int26_6(math.Round(trackingPx * 64.0))
+	var prevToken *textToken
+	for idx := range tokens {
+		tok := tokens[idx]
+		if idx > 0 {
+			if prevToken != nil && !prevToken.IsEmoji && !tok.IsEmoji {
+				total += face.Kern(prevToken.RuneVal, tok.RuneVal)
+			}
+			total += trackFixed
 		}
-		if adv, ok := face.GlyphAdvance(r); ok {
+		if tok.IsEmoji {
+			total += emojiSizeFixed
+		} else if adv, ok := face.GlyphAdvance(tok.RuneVal); ok {
 			total += adv
 		}
-		prev = r
+		prevToken = &tokens[idx]
 	}
 	return float64(total) / 64.0
 }
 
-func drawTrackedLine(dst *image.RGBA, src image.Image, face font.Face, text string, x, y, trackingPx float64) {
+func drawTrackedLine(dst *image.RGBA, src image.Image, face font.Face, text string, x, y, trackingPx float64, isShadow bool) {
 	if text == "" {
 		return
 	}
+	tokens := tokenizeTrackedString(text)
+	if len(tokens) == 0 {
+		return
+	}
+	atlas, _, _ := loadEmojiAtlas()
+	ascent := float64(face.Metrics().Ascent) / 64.0
+	emojiSize := inlineEmojiDrawSize(face)
+	emojiSizeFixed := fixed.Int26_6(math.Round(emojiSize * 64.0))
+	trackFixed := fixed.Int26_6(math.Round(trackingPx * 64.0))
+
 	d := &font.Drawer{
 		Dst:  dst,
 		Src:  src,
@@ -708,23 +746,34 @@ func drawTrackedLine(dst *image.RGBA, src image.Image, face font.Face, text stri
 	}
 	dotX := fixed.Int26_6(math.Round(x * 64.0))
 	dotY := fixed.Int26_6(math.Round(y * 64.0))
-	if math.Abs(trackingPx) < 0.05 {
-		d.Dot = fixed.Point26_6{X: dotX, Y: dotY}
-		d.DrawString(text)
-		return
-	}
-	var prev rune
-	for i, r := range []rune(text) {
-		if i > 0 {
-			dotX += face.Kern(prev, r)
-			dotX += fixed.Int26_6(math.Round(trackingPx * 64.0))
+	var prevToken *textToken
+	for idx := range tokens {
+		tok := tokens[idx]
+		if idx > 0 {
+			if prevToken != nil && !prevToken.IsEmoji && !tok.IsEmoji {
+				dotX += face.Kern(prevToken.RuneVal, tok.RuneVal)
+			}
+			dotX += trackFixed
 		}
-		d.Dot = fixed.Point26_6{X: dotX, Y: dotY}
-		d.DrawString(string(r))
-		if adv, ok := face.GlyphAdvance(r); ok {
-			dotX += adv
+		if tok.IsEmoji {
+			cx := float64(dotX)/64.0 + emojiSize*0.5
+			cy := y - ascent*0.44
+			if emImg := atlas[tok.EmojiSlug]; emImg != nil {
+				if isShadow {
+					compositePremulEmoji(dst, emImg, cx, cy, emojiSize, emojiSize, 0.0, 0.42)
+				} else {
+					compositePremulEmoji(dst, emImg, cx, cy, emojiSize, emojiSize, 0.0, 0.0)
+				}
+			}
+			dotX += emojiSizeFixed
+		} else {
+			d.Dot = fixed.Point26_6{X: dotX, Y: dotY}
+			d.DrawString(string(tok.RuneVal))
+			if adv, ok := face.GlyphAdvance(tok.RuneVal); ok {
+				dotX += adv
+			}
 		}
-		prev = r
+		prevToken = &tokens[idx]
 	}
 }
 
@@ -1181,11 +1230,12 @@ func drawAASegment(dst *image.RGBA, x1, y1, x2, y2, stroke float64, c color.NRGB
 	}
 }
 
-func drawNexusEmblem(dst *image.RGBA, centerX, centerY, size float64, col color.NRGBA) {
+func drawNexusEmblem(dst *image.RGBA, centerX, centerY, size, opacity float64) {
+	opacity = clampFloat(opacity, 0.10, 1.0)
 	scale := size / 24.0
 	ox := centerX - 12.0*scale
 	oy := centerY - 12.0*scale
-	stroke := math.Max(4.0, 1.85*scale)
+	stroke := math.Max(3.6, 1.85*scale)
 
 	segments := [][4]float64{
 		{12.342, 9.316, 14.106, 5.789},
@@ -1203,15 +1253,15 @@ func drawNexusEmblem(dst *image.RGBA, centerX, centerY, size float64, col color.
 		{4, 4, 2},
 	}
 
-	shadowCol := color.NRGBA{R: 0, G: 0, B: 0, A: 110}
+	shadowCol := color.NRGBA{R: 0, G: 0, B: 0, A: uint8(math.Round(105.0 * opacity))}
 	for _, seg := range segments {
-		drawAASegment(dst, ox+seg[0]*scale, oy+seg[1]*scale+4, ox+seg[2]*scale, oy+seg[3]*scale+4, stroke+2, shadowCol)
+		drawAASegment(dst, ox+seg[0]*scale, oy+seg[1]*scale+3.5, ox+seg[2]*scale, oy+seg[3]*scale+3.5, stroke+1.5, shadowCol)
 	}
 	for _, n := range nodes {
-		drawAARing(dst, ox+n[0]*scale, oy+n[1]*scale+4, n[2]*scale, stroke+2, shadowCol)
+		drawAARing(dst, ox+n[0]*scale, oy+n[1]*scale+3.5, n[2]*scale, stroke+1.5, shadowCol)
 	}
 
-	emblemColor := color.NRGBA{R: col.R, G: col.G, B: col.B, A: 230}
+	emblemColor := color.NRGBA{R: 255, G: 255, B: 255, A: uint8(math.Round(255.0 * opacity))}
 	for _, seg := range segments {
 		drawAASegment(dst, ox+seg[0]*scale, oy+seg[1]*scale, ox+seg[2]*scale, oy+seg[3]*scale, stroke, emblemColor)
 	}
@@ -1286,9 +1336,10 @@ func renderBlurredArtworkBase(data []byte, blurAmount float64) (*image.RGBA, boo
 		}
 	}
 
-	radius := int(math.Round(6.0 + ((blurAmount-0.20)/0.60)*26.0))
-	if radius < 4 {
-		radius = 4
+	blurAmount = clampFloat(blurAmount, 0.10, 0.90)
+	radius := int(math.Round(3.0 + ((blurAmount-0.10)/0.80)*34.0))
+	if radius < 2 {
+		radius = 2
 	}
 	tmp := make([]float64, len(buf))
 	boxBlurPass := func() {
@@ -1540,6 +1591,13 @@ func RenderPosterJPEG(spec CollectionPosterSpec) ([]byte, error) {
 		}
 	}
 
+	// Strict Layer 3: Emojis rendered BELOW title typography.
+	for _, layer := range spec.Config.EmojiLayers {
+		if layer.AboveText != nil && !*layer.AboveText {
+			renderEmojiLayerToCanvas(canvas, layer)
+		}
+	}
+
 	const marginX = 68.0
 	const contentW = float64(posterWidth) - 2*marginX
 	const topPad = 76.0
@@ -1548,6 +1606,7 @@ func RenderPosterJPEG(spec CollectionPosterSpec) ([]byte, error) {
 	lines := layoutPosterLines(parsedFont, spec.Text, spec.Config, contentW, maxTextH)
 	defer closeRenderedLines(lines)
 
+	// Strict Layer 4: Title typography & full-color inline Twemoji rendering.
 	if len(lines) > 0 {
 		shadowImg := image.NewUniform(color.NRGBA{R: 0, G: 0, B: 0, A: 135})
 		textImg := image.NewUniform(txtCol)
@@ -1579,22 +1638,32 @@ func RenderPosterJPEG(spec CollectionPosterSpec) ([]byte, error) {
 				xPos = marginX
 			}
 			yBaseline := curTop + ln.Ascent
-			drawTrackedLine(canvas, shadowImg, ln.Face, ln.Text, xPos, yBaseline+5, spec.Config.LetterSpacing)
-			drawTrackedLine(canvas, textImg, ln.Face, ln.Text, xPos, yBaseline, spec.Config.LetterSpacing)
+			drawTrackedLine(canvas, shadowImg, ln.Face, ln.Text, xPos, yBaseline+5, spec.Config.LetterSpacing, true)
+			drawTrackedLine(canvas, textImg, ln.Face, ln.Text, xPos, yBaseline, spec.Config.LetterSpacing, false)
 			curTop += ln.LineHeight
 		}
 	}
 
-	// Bottom-left status indicator dot: 5x larger (~60px diameter -> radius 30), 75% opacity.
+	// Strict Layer 5: Emojis rendered ABOVE title typography.
+	for _, layer := range spec.Config.EmojiLayers {
+		if layer.AboveText == nil || *layer.AboveText {
+			renderEmojiLayerToCanvas(canvas, layer)
+		}
+	}
+
+	// Strict Layer 6 (Absolute Top-Most): Bottom-left Status Dot (75% opacity, 5x size) & Bottom-right Nexus Emblem (20% smaller, increased padding, 10%-100% white opacity).
 	if spec.Config.ShowStatusDot == nil || *spec.Config.ShowStatusDot {
 		dotCol := resolveStatusDotColor(spec)
 		drawAADisk(canvas, 86, float64(posterHeight)-86, 35.0, color.NRGBA{R: 0, G: 0, B: 0, A: 95})
 		drawAADisk(canvas, 86, float64(posterHeight)-86, 30.0, dotCol)
 	}
 
-	// Bottom-right Nexus emblem: 2x larger than v1.3.0-beta.2.
 	if spec.Config.ShowEmblem == nil || *spec.Config.ShowEmblem {
-		drawNexusEmblem(canvas, float64(posterWidth)-116, float64(posterHeight)-116, 216, txtCol)
+		emOp := 1.0
+		if spec.Config.EmblemOpacity != nil {
+			emOp = *spec.Config.EmblemOpacity
+		}
+		drawNexusEmblem(canvas, float64(posterWidth)-124, float64(posterHeight)-124, 172, emOp)
 	}
 
 	var out bytes.Buffer

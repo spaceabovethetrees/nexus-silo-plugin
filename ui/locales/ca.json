@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Utilitza aquesta plantilla per defecte",
   "defaultTemplateActiveLbl": "Plantilla predeterminada",
   "maxUserTemplatesErr": "S'ha arribat al màxim de {max} plantilles d'usuari",
-  "posterBgApplied": "Portada seleccionada com a fons"
+  "posterBgApplied": "Portada seleccionada com a fons",
+  "fontCatCinema": "Cinema i Display",
+  "fontCatSans": "Sense serifa",
+  "fontCatSerif": "Serifa i Slab",
+  "fontCatOther": "Altres",
+  "unsavedTemplateOption": "Plantilla sense desar",
+  "posterEmblemOpacityLbl": "Opacitat de l'emblema Nexus",
+  "posterEmojisBtn": "Emojis",
+  "emojiDragHint": "Arrossega directament a la previsualització",
+  "clearBtn": "Neteja",
+  "posterEmojiScaleLbl": "Mida",
+  "posterEmojiRotLbl": "Rotació",
+  "posterEmojiZLbl": "Ordre",
+  "emojiAboveTextBtn": "Sobre el text",
+  "emojiBelowTextBtn": "Sota el text",
+  "maxEmojisErr": "Màxim de {max} capes d'emoji assolit"
 }

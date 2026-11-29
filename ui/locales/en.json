@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Use this template as default",
   "defaultTemplateActiveLbl": "Default template",
   "maxUserTemplatesErr": "Maximum {max} saved user templates reached",
-  "posterBgApplied": "Cover selected as background"
+  "posterBgApplied": "Cover selected as background",
+  "fontCatCinema": "Cinema & Display",
+  "fontCatSans": "Sans-Serif",
+  "fontCatSerif": "Serif & Slab",
+  "fontCatOther": "Other",
+  "unsavedTemplateOption": "Unsaved Template",
+  "posterEmblemOpacityLbl": "Nexus emblem opacity",
+  "posterEmojisBtn": "Emojis",
+  "emojiDragHint": "Drag directly on preview",
+  "clearBtn": "Clear",
+  "posterEmojiScaleLbl": "Size",
+  "posterEmojiRotLbl": "Rotation",
+  "posterEmojiZLbl": "Order",
+  "emojiAboveTextBtn": "Above text",
+  "emojiBelowTextBtn": "Below text",
+  "maxEmojisErr": "Maximum {max} emoji layers reached"
 }

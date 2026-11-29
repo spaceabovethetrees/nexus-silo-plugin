@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Použiť túto šablónu ako predvolenú",
   "defaultTemplateActiveLbl": "Predvolená šablóna",
   "maxUserTemplatesErr": "Dosiahnutý limit {max} uložených šablón",
-  "posterBgApplied": "Obal vybraný ako pozadie"
+  "posterBgApplied": "Obal vybraný ako pozadie",
+  "fontCatCinema": "Filmové a titulkové",
+  "fontCatSans": "Bezserifové",
+  "fontCatSerif": "Serifové a Slab",
+  "fontCatOther": "Ostatné",
+  "unsavedTemplateOption": "Neuložená šablóna",
+  "posterEmblemOpacityLbl": "Krytie emblému Nexus",
+  "posterEmojisBtn": "Emoji",
+  "emojiDragHint": "Potiahnite priamo v náhľade",
+  "clearBtn": "Vymazať",
+  "posterEmojiScaleLbl": "Veľkosť",
+  "posterEmojiRotLbl": "Otočenie",
+  "posterEmojiZLbl": "Poradie",
+  "emojiAboveTextBtn": "Nad textom",
+  "emojiBelowTextBtn": "Pod textom",
+  "maxEmojisErr": "Dosiahnuté maximum {max} vrstiev emoji"
 }

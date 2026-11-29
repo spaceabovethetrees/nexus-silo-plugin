@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Sablon beállítása alapértelmezettként",
   "defaultTemplateActiveLbl": "Alapértelmezett sablon",
   "maxUserTemplatesErr": "Legfeljebb {max} saját sablon menthető",
-  "posterBgApplied": "Borító beállítva háttérként"
+  "posterBgApplied": "Borító beállítva háttérként",
+  "fontCatCinema": "Mozi és címek",
+  "fontCatSans": "Talpatlan (Sans)",
+  "fontCatSerif": "Talpas és Slab",
+  "fontCatOther": "Egyéb",
+  "unsavedTemplateOption": "Nem mentett sablon",
+  "posterEmblemOpacityLbl": "Nexus embléma átlátszósága",
+  "posterEmojisBtn": "Emojik",
+  "emojiDragHint": "Húzza közvetlenül az előnézeten",
+  "clearBtn": "Törlés",
+  "posterEmojiScaleLbl": "Méret",
+  "posterEmojiRotLbl": "Forgatás",
+  "posterEmojiZLbl": "Sorrend",
+  "emojiAboveTextBtn": "Szöveg felett",
+  "emojiBelowTextBtn": "Szöveg alatt",
+  "maxEmojisErr": "Elérte a legfeljebb {max} emoji réteget"
 }

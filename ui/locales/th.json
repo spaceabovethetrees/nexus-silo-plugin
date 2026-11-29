@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "ใช้เทมเพลตนี้เป็นค่าเริ่มต้น",
   "defaultTemplateActiveLbl": "เทมเพลตเริ่มต้น",
   "maxUserTemplatesErr": "บันทึกเทมเพลตผู้ใช้ได้สูงสุด {max} รายการ",
-  "posterBgApplied": "เลือกปกเป็นพื้นหลังแล้ว"
+  "posterBgApplied": "เลือกปกเป็นพื้นหลังแล้ว",
+  "fontCatCinema": "ภาพยนตร์และหัวเรื่อง",
+  "fontCatSans": "ไม่มีเชิง (Sans-Serif)",
+  "fontCatSerif": "มีเชิงและ Slab",
+  "fontCatOther": "อื่นๆ",
+  "unsavedTemplateOption": "เทมเพลตที่ยังไม่บันทึก",
+  "posterEmblemOpacityLbl": "ความทึบตราสัญลักษณ์ Nexus",
+  "posterEmojisBtn": "อีโมจิ",
+  "emojiDragHint": "ลากบนภาพตัวอย่างได้โดยตรง",
+  "clearBtn": "ล้าง",
+  "posterEmojiScaleLbl": "ขนาด",
+  "posterEmojiRotLbl": "การหมุน",
+  "posterEmojiZLbl": "ลำดับ",
+  "emojiAboveTextBtn": "เหนือข้อความ",
+  "emojiBelowTextBtn": "ใต้ข้อความ",
+  "maxEmojisErr": "ถึงจำนวนสูงสุด {max} เลเยอร์อีโมจิแล้ว"
 }

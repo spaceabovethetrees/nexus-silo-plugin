@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Użyj tego szablonu jako domyślnego",
   "defaultTemplateActiveLbl": "Domyślny szablon",
   "maxUserTemplatesErr": "Osiągnięto limit {max} zapisanych szablonów",
-  "posterBgApplied": "Wybrano okładkę jako tło"
+  "posterBgApplied": "Wybrano okładkę jako tło",
+  "fontCatCinema": "Kinowe i nagłówkowe",
+  "fontCatSans": "Bezszeryfowe",
+  "fontCatSerif": "Szeryfowe i Slab",
+  "fontCatOther": "Inne",
+  "unsavedTemplateOption": "Niezapisany szablon",
+  "posterEmblemOpacityLbl": "Krycie emblematu Nexus",
+  "posterEmojisBtn": "Emoji",
+  "emojiDragHint": "Przeciągnij bezpośrednio na podglądzie",
+  "clearBtn": "Wyczyść",
+  "posterEmojiScaleLbl": "Rozmiar",
+  "posterEmojiRotLbl": "Obrót",
+  "posterEmojiZLbl": "Kolejność",
+  "emojiAboveTextBtn": "Nad tekstem",
+  "emojiBelowTextBtn": "Pod tekstem",
+  "maxEmojisErr": "Osiągnięto limit {max} warstw emoji"
 }

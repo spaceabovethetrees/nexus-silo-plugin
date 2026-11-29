@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Définir comme modèle par défaut",
   "defaultTemplateActiveLbl": "Modèle par défaut",
   "maxUserTemplatesErr": "Limite de {max} modèles utilisateur atteinte",
-  "posterBgApplied": "Jaquette sélectionnée comme fond"
+  "posterBgApplied": "Jaquette sélectionnée comme fond",
+  "fontCatCinema": "Cinéma & Titres",
+  "fontCatSans": "Sans-serif",
+  "fontCatSerif": "Serif & Slab",
+  "fontCatOther": "Autres",
+  "unsavedTemplateOption": "Modèle non enregistré",
+  "posterEmblemOpacityLbl": "Opacité de l'emblème Nexus",
+  "posterEmojisBtn": "Émojis",
+  "emojiDragHint": "Glisser directement sur l'aperçu",
+  "clearBtn": "Effacer",
+  "posterEmojiScaleLbl": "Taille",
+  "posterEmojiRotLbl": "Rotation",
+  "posterEmojiZLbl": "Ordre",
+  "emojiAboveTextBtn": "Au-dessus du texte",
+  "emojiBelowTextBtn": "Sous le texte",
+  "maxEmojisErr": "Maximum de {max} calques d'émoji atteint"
 }

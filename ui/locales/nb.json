@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Bruk denne malen som standard",
   "defaultTemplateActiveLbl": "Standardmal",
   "maxUserTemplatesErr": "Maksimalt {max} lagrede brukermaler nådd",
-  "posterBgApplied": "Omslag valgt som bakgrunn"
+  "posterBgApplied": "Omslag valgt som bakgrunn",
+  "fontCatCinema": "Kino og display",
+  "fontCatSans": "Sans-serif",
+  "fontCatSerif": "Serif og slab",
+  "fontCatOther": "Annet",
+  "unsavedTemplateOption": "Ulagret mal",
+  "posterEmblemOpacityLbl": "Nexus-emblem opasitet",
+  "posterEmojisBtn": "Emojier",
+  "emojiDragHint": "Dra direkte på forhåndsvisningen",
+  "clearBtn": "Tøm",
+  "posterEmojiScaleLbl": "Størrelse",
+  "posterEmojiRotLbl": "Rotasjon",
+  "posterEmojiZLbl": "Rekkefølge",
+  "emojiAboveTextBtn": "Over tekst",
+  "emojiBelowTextBtn": "Under tekst",
+  "maxEmojisErr": "Maksimalt {max} emoji-lag nådd"
 }

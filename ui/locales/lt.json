@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Naudoti šį šabloną kaip numatytąjį",
   "defaultTemplateActiveLbl": "Numatytasis šablonas",
   "maxUserTemplatesErr": "Pasiektas {max} naudotojo šablonų limitas",
-  "posterBgApplied": "Viršelis pasirinktas fonui"
+  "posterBgApplied": "Viršelis pasirinktas fonui",
+  "fontCatCinema": "Kino ir antraštiniai",
+  "fontCatSans": "Be užkaitų (Sans)",
+  "fontCatSerif": "Su užkaitais ir Slab",
+  "fontCatOther": "Kiti",
+  "unsavedTemplateOption": "Neišsaugotas šablonas",
+  "posterEmblemOpacityLbl": "„Nexus“ emblemos nepermatomumas",
+  "posterEmojisBtn": "Jaustukai",
+  "emojiDragHint": "Tempkite tiesiai peržiūroje",
+  "clearBtn": "Išvalyti",
+  "posterEmojiScaleLbl": "Dydis",
+  "posterEmojiRotLbl": "Pasukimas",
+  "posterEmojiZLbl": "Tvarka",
+  "emojiAboveTextBtn": "Virš teksto",
+  "emojiBelowTextBtn": "Po tekstu",
+  "maxEmojisErr": "Pasiektas maksimalus {max} jaustukų sluoksnių skaičius"
 }

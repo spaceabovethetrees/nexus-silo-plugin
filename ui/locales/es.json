@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Usar esta plantilla por defecto",
   "defaultTemplateActiveLbl": "Plantilla predeterminada",
   "maxUserTemplatesErr": "Máximo de {max} plantillas de usuario alcanzado",
-  "posterBgApplied": "Portada seleccionada como fondo"
+  "posterBgApplied": "Portada seleccionada como fondo",
+  "fontCatCinema": "Cine y Títulos",
+  "fontCatSans": "Sans-serif",
+  "fontCatSerif": "Serif y Slab",
+  "fontCatOther": "Otros",
+  "unsavedTemplateOption": "Plantilla sin guardar",
+  "posterEmblemOpacityLbl": "Opacidad del emblema Nexus",
+  "posterEmojisBtn": "Emojis",
+  "emojiDragHint": "Arrastra directamente en la vista previa",
+  "clearBtn": "Limpiar",
+  "posterEmojiScaleLbl": "Tamaño",
+  "posterEmojiRotLbl": "Rotación",
+  "posterEmojiZLbl": "Orden",
+  "emojiAboveTextBtn": "Encima del texto",
+  "emojiBelowTextBtn": "Debajo del texto",
+  "maxEmojisErr": "Máximo de {max} capas de emoji alcanzado"
 }

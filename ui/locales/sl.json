@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Uporabi to predlogo kot privzeto",
   "defaultTemplateActiveLbl": "Privzeta predloga",
   "maxUserTemplatesErr": "Dosežena omejitev {max} uporabniških predlog",
-  "posterBgApplied": "Naslovnica izbrana za ozadje"
+  "posterBgApplied": "Naslovnica izbrana za ozadje",
+  "fontCatCinema": "Kino in naslovi",
+  "fontCatSans": "Brez serifa",
+  "fontCatSerif": "Serif in Slab",
+  "fontCatOther": "Drugo",
+  "unsavedTemplateOption": "Neshranjena predloga",
+  "posterEmblemOpacityLbl": "Prosojnost emblema Nexus",
+  "posterEmojisBtn": "Emojiji",
+  "emojiDragHint": "Povlecite neposredno na predogledu",
+  "clearBtn": "Počisti",
+  "posterEmojiScaleLbl": "Velikost",
+  "posterEmojiRotLbl": "Vrtenje",
+  "posterEmojiZLbl": "Vrstni red",
+  "emojiAboveTextBtn": "Nad besedilom",
+  "emojiBelowTextBtn": "Pod besedilom",
+  "maxEmojisErr": "Dosežena omejitev {max} slojev emoji"
 }

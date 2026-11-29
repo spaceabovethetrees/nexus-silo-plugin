@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Bu şablonu varsayılan yap",
   "defaultTemplateActiveLbl": "Varsayılan şablon",
   "maxUserTemplatesErr": "En fazla {max} kullanıcı şablonu kaydedilebilir",
-  "posterBgApplied": "Kapak arka plan olarak seçildi"
+  "posterBgApplied": "Kapak arka plan olarak seçildi",
+  "fontCatCinema": "Sinema ve Başlık",
+  "fontCatSans": "Sans-Serif",
+  "fontCatSerif": "Serif ve Slab",
+  "fontCatOther": "Diğer",
+  "unsavedTemplateOption": "Kaydedilmemiş Şablon",
+  "posterEmblemOpacityLbl": "Nexus amblem opaklığı",
+  "posterEmojisBtn": "Emojiler",
+  "emojiDragHint": "Doğrudan önizleme üzerinde sürükleyin",
+  "clearBtn": "Temizle",
+  "posterEmojiScaleLbl": "Boyut",
+  "posterEmojiRotLbl": "Döndürme",
+  "posterEmojiZLbl": "Sıra",
+  "emojiAboveTextBtn": "Metnin üstünde",
+  "emojiBelowTextBtn": "Metnin altında",
+  "maxEmojisErr": "En fazla {max} emoji katmanına ulaşıldı"
 }

@@ -2124,3 +2124,269 @@ func TestSiloPosterUploadDeleteAndHTTPRoutes(t *testing.T) {
 		t.Fatalf("expected updated Master Settings persisted, got %+v", app.state.PosterSettings)
 	}
 }
+
+func TestPosterBlurAndEmblemOpacityBounds(t *testing.T) {
+	cLow := normalizePosterConfig(PosterConfig{
+		BlurAmount:    0.02,
+		EmblemOpacity: floatPtr(0.01),
+	})
+	if cLow.BlurAmount != 0.10 {
+		t.Fatalf("expected min blur_amount clamp 0.10, got %v", cLow.BlurAmount)
+	}
+	if cLow.EmblemOpacity == nil || *cLow.EmblemOpacity != 0.10 {
+		t.Fatalf("expected min emblem_opacity clamp 0.10, got %+v", cLow.EmblemOpacity)
+	}
+
+	cHigh := normalizePosterConfig(PosterConfig{
+		BlurAmount:    0.99,
+		EmblemOpacity: floatPtr(1.50),
+	})
+	if cHigh.BlurAmount != 0.90 {
+		t.Fatalf("expected max blur_amount clamp 0.90, got %v", cHigh.BlurAmount)
+	}
+	if cHigh.EmblemOpacity == nil || *cHigh.EmblemOpacity != 1.0 {
+		t.Fatalf("expected max emblem_opacity clamp 1.0, got %+v", cHigh.EmblemOpacity)
+	}
+
+	// Render synthetic source artwork JPEG for blur range testing (10% and 90%).
+	art := image.NewRGBA(image.Rect(0, 0, 120, 180))
+	for y := 0; y < 180; y++ {
+		for x := 0; x < 120; x++ {
+			art.SetRGBA(x, y, color.RGBA{R: uint8((x * 2) % 255), G: uint8((y * 2) % 255), B: 180, A: 255})
+		}
+	}
+	var artBuf bytes.Buffer
+	if err := jpeg.Encode(&artBuf, art, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatalf("jpeg encode synthetic art failed: %v", err)
+	}
+
+	for _, b := range []float64{0.10, 0.45, 0.90} {
+		cfg := defaultPosterConfig()
+		cfg.BackgroundType = "artwork"
+		cfg.BlurAmount = b
+		out, err := RenderPosterJPEG(CollectionPosterSpec{
+			Text:            "Sci-Fi Thrillers",
+			Config:          cfg,
+			BackgroundBytes: artBuf.Bytes(),
+			SyncEnabled:     true,
+			AutoSyncLibrary: true,
+		})
+		if err != nil {
+			t.Fatalf("RenderPosterJPEG blur=%.2f failed: %v", b, err)
+		}
+		meta, err := jpeg.DecodeConfig(bytes.NewReader(out))
+		if err != nil || meta.Width != posterWidth || meta.Height != posterHeight {
+			t.Fatalf("unexpected decoded poster dimensions for blur=%.2f: %+v (%v)", b, meta, err)
+		}
+	}
+
+	// Verify pure-white Nexus emblem brightness increases with emblem_opacity on solid dark canvas.
+	renderSolidWithEmblemOpacity := func(op float64) uint32 {
+		cfg := defaultPosterConfig()
+		cfg.BackgroundType = "gradient"
+		cfg.GradientStyle = "solid"
+		cfg.PrimaryColor = "#000000"
+		cfg.SecondaryColor = "#000000"
+		cfg.Vignette = 0
+		cfg.ShowEmblem = boolPtr(true)
+		cfg.ShowStatusDot = boolPtr(false)
+		cfg.EmblemOpacity = floatPtr(op)
+		jpg, err := RenderPosterJPEG(CollectionPosterSpec{
+			Text:   "",
+			Config: cfg,
+		})
+		if err != nil {
+			t.Fatalf("render emblem opacity=%.2f failed: %v", op, err)
+		}
+		img, err := jpeg.Decode(bytes.NewReader(jpg))
+		if err != nil {
+			t.Fatalf("decode poster failed: %v", err)
+		}
+		var sum uint32
+		cx, cy := posterWidth-124, posterHeight-124
+		for y := cy - 90; y <= cy+90; y++ {
+			for x := cx - 90; x <= cx+90; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				sum += (r >> 8) + (g >> 8) + (b >> 8)
+			}
+		}
+		return sum
+	}
+	sumLow := renderSolidWithEmblemOpacity(0.10)
+	sumFull := renderSolidWithEmblemOpacity(1.00)
+	if sumFull <= sumLow*3 {
+		t.Fatalf("expected 100%% white emblem opacity to be substantially brighter than 10%%: low=%d full=%d", sumLow, sumFull)
+	}
+}
+
+func TestPosterColorEmojiRenderingAndZOrder(t *testing.T) {
+	// Verify tokenizeTrackedString handles variation selectors & multi-rune flag emojis cleanly.
+	toks := tokenizeTrackedString("Danish Flag 🇩🇰 Favoritter ⭐️ Knives 🔪")
+	emojiCount := 0
+	for _, tk := range toks {
+		if tk.IsEmoji {
+			emojiCount++
+		}
+	}
+	if emojiCount != 3 {
+		t.Fatalf("expected 3 color Twemoji tokens parsed (DK, star, knife), got %d (%+v)", emojiCount, toks)
+	}
+
+	fonts, err := loadParsedFonts()
+	if err != nil || fonts["bebas"] == nil {
+		t.Fatalf("failed to load parsed font bebas: %v", err)
+	}
+	face, err := newPosterFace(fonts["bebas"], 96)
+	if err != nil {
+		t.Fatalf("newPosterFace failed: %v", err)
+	}
+	defer face.Close()
+	if w := measureTrackedWidth(face, "Favoritter ⭐️ 🇩🇰", 2); w <= 0 {
+		t.Fatalf("expected positive tracked width with inline emojis, got %.2f", w)
+	}
+
+	// Verify layer normalization caps at 10 and clamps coords/scale/rotation cleanly.
+	rawLayers := make([]PosterEmojiLayer, 0, 14)
+	for i := 0; i < 14; i++ {
+		rawLayers = append(rawLayers, PosterEmojiLayer{
+			ID:        fmt.Sprintf("l-%d", i),
+			Emoji:     "🔥",
+			X:         -1.2,
+			Y:         2.4,
+			Scale:     9.0,
+			Rotation:  320,
+			AboveText: boolPtr(i%2 == 0),
+		})
+	}
+	norm := normalizeEmojiLayers(rawLayers)
+	if len(norm) != posterMaxEmojiLayers {
+		t.Fatalf("expected %d normalized emoji layers max, got %d", posterMaxEmojiLayers, len(norm))
+	}
+	if norm[0].X != -0.45 || norm[0].Y != 1.45 || norm[0].Scale != 3.0 || norm[0].Rotation != 180 {
+		t.Fatalf("unexpected clamped layer values: %+v", norm[0])
+	}
+
+	// Render with edge-clipped emojis and inline title emojis.
+	cfg := defaultPosterConfig()
+	cfg.BackgroundType = "gradient"
+	cfg.GradientStyle = "solid"
+	cfg.PrimaryColor = "#0A0A0A"
+	cfg.SecondaryColor = "#0A0A0A"
+	cfg.ShowEmblem = boolPtr(true)
+	cfg.ShowStatusDot = boolPtr(true)
+	cfg.EmojiLayers = []PosterEmojiLayer{
+		{ID: "edge", Emoji: "🎬", X: -0.20, Y: 1.15, Scale: 2.0, Rotation: -35, AboveText: boolPtr(false)},
+		// Deliberately place a huge red-ish emoji directly behind the bottom-left status dot
+		// and right over the bottom-right Nexus emblem to assert both remain top-most.
+		{ID: "over-dot", Emoji: "🔥", X: float64(96) / float64(posterWidth), Y: float64(posterHeight-96) / float64(posterHeight), Scale: 2.5, Rotation: 15, AboveText: boolPtr(true)},
+		{ID: "over-emb", Emoji: "⭐", X: float64(posterWidth-124) / float64(posterWidth), Y: float64(posterHeight-124) / float64(posterHeight), Scale: 2.5, Rotation: -20, AboveText: boolPtr(true)},
+	}
+	jpg, err := RenderPosterJPEG(CollectionPosterSpec{
+		Text:            "Thriller Movies 🔪 Danish 🇩🇰",
+		Config:          cfg,
+		SyncEnabled:     true,
+		AutoSyncLibrary: true,
+	})
+	if err != nil {
+		t.Fatalf("RenderPosterJPEG with emoji layers failed: %v", err)
+	}
+	decoded, err := jpeg.Decode(bytes.NewReader(jpg))
+	if err != nil {
+		t.Fatalf("jpeg decode failed: %v", err)
+	}
+	// Pixel at bottom-left status dot center (96, posterHeight-96) must still be emerald green (#22c55e -> G > R).
+	dotPx := decoded.At(96, posterHeight-96)
+	dr, dg, db, _ := dotPx.RGBA()
+	if (dg >> 8) <= (dr >> 8) || (dg >> 8) < 140 {
+		t.Fatalf("expected green status dot on top of AboveText emoji at bottom-left, got RGB=(%d,%d,%d)", dr>>8, dg>>8, db>>8)
+	}
+}
+
+func TestPosterEmojiAndSkipJobEndpoints(t *testing.T) {
+	tmpDir := t.TempDir()
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			rec.WriteHeader(http.StatusOK)
+			_, _ = rec.WriteString("[]")
+			return rec.Result(), nil
+		}),
+	}
+	app := &App{
+		statePath:   filepath.Join(tmpDir, "state.json"),
+		logPath:     filepath.Join(tmpDir, "sync.log"),
+		siloCli:     cli,
+		httpCli:     cli,
+		logger:      hclog.NewNullLogger(),
+		seenEvents:  make(map[string]time.Time),
+		jobQueue:    make(chan JobRequest, 4),
+		metaSyncing: true,
+		state: PluginState{
+			SiloBaseURL: "https://mock.silo.local",
+			SiloAPIKey:  "silo-test-key",
+			Rules:       make(map[int]*ListSyncRule),
+		},
+	}
+	mux := app.buildHTTPMux()
+
+	// 1. GET /api/poster/emoji by code and raw emoji character
+	for _, q := range []string{"/api/poster/emoji?code=1f1e9-1f1f0", "/api/poster/emoji?emoji=%F0%9F%94%AA"} {
+		req := httptest.NewRequest(http.MethodGet, q, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+			t.Fatalf("GET %s unexpected status=%d content-type=%q", q, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		if !bytes.HasPrefix(rec.Body.Bytes(), []byte{0x89, 'P', 'N', 'G'}) {
+			t.Fatalf("GET %s body is not a valid PNG", q)
+		}
+	}
+
+	missReq := httptest.NewRequest(http.MethodGet, "/api/poster/emoji?code=nonexistent", nil)
+	missRec := httptest.NewRecorder()
+	mux.ServeHTTP(missRec, missReq)
+	if missRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown emoji code, got %d", missRec.Code)
+	}
+
+	// 2. GET /api/state exposes poster_emojis catalog and categorized poster_fonts
+	stReq := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	stRec := httptest.NewRecorder()
+	mux.ServeHTTP(stRec, stReq)
+	if stRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state status=%d", stRec.Code)
+	}
+	var stResp StateResponse
+	if err := json.Unmarshal(stRec.Body.Bytes(), &stResp); err != nil {
+		t.Fatalf("decode state response failed: %v", err)
+	}
+	if len(stResp.PosterEmojis) < 70 {
+		t.Fatalf("expected >= 70 bundled Twemoji entries, got %d", len(stResp.PosterEmojis))
+	}
+	for _, f := range stResp.PosterFonts {
+		if strings.TrimSpace(f.Category) == "" {
+			t.Fatalf("expected font %q to have non-empty category", f.ID)
+		}
+	}
+
+	// 3. PUT /api/poster/settings?skip_job=1 saves cleanly without enqueueing a job.
+	skipReq := httptest.NewRequest(http.MethodPut, "/api/poster/settings?skip_job=1", strings.NewReader(`{"default_template_id":"nexus-standard","default_config":{"blur_amount":0.75,"emblem_opacity":0.5}}`))
+	skipRec := httptest.NewRecorder()
+	mux.ServeHTTP(skipRec, skipReq)
+	if skipRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/poster/settings?skip_job=1 status=%d body=%s", skipRec.Code, skipRec.Body.String())
+	}
+	if got := len(app.jobQueue); got != 0 {
+		t.Fatalf("expected skip_job=1 not to enqueue job, got queue len=%d", got)
+	}
+
+	normReq := httptest.NewRequest(http.MethodPut, "/api/poster/settings", strings.NewReader(`{"default_template_id":"nexus-standard","default_config":{"blur_amount":0.60,"emblem_opacity":0.8}}`))
+	normRec := httptest.NewRecorder()
+	mux.ServeHTTP(normRec, normReq)
+	if normRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/poster/settings status=%d", normRec.Code)
+	}
+	if got := len(app.jobQueue); got != 1 {
+		t.Fatalf("expected normal PUT /api/poster/settings to enqueue 1 job, got len=%d", got)
+	}
+}

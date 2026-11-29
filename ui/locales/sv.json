@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Använd denna mall som standard",
   "defaultTemplateActiveLbl": "Standardmall",
   "maxUserTemplatesErr": "Maximalt {max} sparade användarmallar nått",
-  "posterBgApplied": "Omslag valt som bakgrund"
+  "posterBgApplied": "Omslag valt som bakgrund",
+  "fontCatCinema": "Bio och display",
+  "fontCatSans": "Sans-serif",
+  "fontCatSerif": "Serif och slab",
+  "fontCatOther": "Övrigt",
+  "unsavedTemplateOption": "Osparad mall",
+  "posterEmblemOpacityLbl": "Nexus-emblem opacitet",
+  "posterEmojisBtn": "Emojis",
+  "emojiDragHint": "Dra direkt på förhandsgranskningen",
+  "clearBtn": "Rensa",
+  "posterEmojiScaleLbl": "Storlek",
+  "posterEmojiRotLbl": "Rotation",
+  "posterEmojiZLbl": "Ordning",
+  "emojiAboveTextBtn": "Ovanför text",
+  "emojiBelowTextBtn": "Nedanför text",
+  "maxEmojisErr": "Maximalt {max} emoji-lager uppnått"
 }

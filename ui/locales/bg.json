@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Използвай този шаблон по подразбиране",
   "defaultTemplateActiveLbl": "Шаблон по подразбиране",
   "maxUserTemplatesErr": "Достигнат е максимумът от {max} шаблона",
-  "posterBgApplied": "Обложката е избрана за фон"
+  "posterBgApplied": "Обложката е избрана за фон",
+  "fontCatCinema": "Кино и заглавни",
+  "fontCatSans": "Безсерифни (Sans)",
+  "fontCatSerif": "Серифни и Slab",
+  "fontCatOther": "Други",
+  "unsavedTemplateOption": "Незаписан шаблон",
+  "posterEmblemOpacityLbl": "Плътност на емблемата Nexus",
+  "posterEmojisBtn": "Емоджита",
+  "emojiDragHint": "Плъзнете директно върху прегледа",
+  "clearBtn": "Изчисти",
+  "posterEmojiScaleLbl": "Размер",
+  "posterEmojiRotLbl": "Завъртане",
+  "posterEmojiZLbl": "Ред",
+  "emojiAboveTextBtn": "Над текста",
+  "emojiBelowTextBtn": "Под текста",
+  "maxEmojisErr": "Достигнат е максимумът от {max} емоджи слоя"
 }

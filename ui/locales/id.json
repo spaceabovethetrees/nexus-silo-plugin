@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Gunakan templat ini sebagai default",
   "defaultTemplateActiveLbl": "Templat default",
   "maxUserTemplatesErr": "Batas maksimum {max} templat pengguna tercapai",
-  "posterBgApplied": "Sampul dipilih sebagai latar"
+  "posterBgApplied": "Sampul dipilih sebagai latar",
+  "fontCatCinema": "Sinema & Display",
+  "fontCatSans": "Sans-Serif",
+  "fontCatSerif": "Serif & Slab",
+  "fontCatOther": "Lainnya",
+  "unsavedTemplateOption": "Templat Belum Disimpan",
+  "posterEmblemOpacityLbl": "Opasitas lambang Nexus",
+  "posterEmojisBtn": "Emoji",
+  "emojiDragHint": "Seret langsung di pratinjau",
+  "clearBtn": "Bersihkan",
+  "posterEmojiScaleLbl": "Ukuran",
+  "posterEmojiRotLbl": "Rotasi",
+  "posterEmojiZLbl": "Urutan",
+  "emojiAboveTextBtn": "Di atas teks",
+  "emojiBelowTextBtn": "Di bawah teks",
+  "maxEmojisErr": "Batas maksimum {max} lapisan emoji tercapai"
 }

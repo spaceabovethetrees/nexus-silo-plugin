@@ -5,10 +5,14 @@ let availableLocales = [{ tag: "en", name: "English", dir: "ltr" }];
 let baseStrings = {};
 let activeStrings = {};
 let currentLang = "en";
-let posterPreviewNonce = 1;
-let state = { lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, cache_epoch: 0, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+const cardPosterVersion = new Map();
+const listSaveQueues = new Map();
+let globalPosterEpoch = 1;
+let state = { lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, cache_epoch: 0, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let heroEnabled = localStorage.getItem(HERO_STORAGE_KEY) !== "off";
 let heroIndex = -1;
+let sessionHeroLockedUrl = "";
+let renderedHeroUrl = "";
 let heroRetryScheduled = false;
 let activeTab = "all";
 let initialActiveOrder = new Set();
@@ -262,9 +266,9 @@ function renderAutoEventSwitch() {
 async function toggleAutoEvent() {
   const next = !(state.auto_sync_on_event !== false);
   state.auto_sync_on_event = next;
-  posterPreviewNonce++;
+  globalPosterEpoch++;
   renderAutoEventSwitch();
-  render();
+  patchAllActiveCardPosters();
   const res = await apiFetch("api/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -321,6 +325,8 @@ function applyJobUI() {
       const clk = formatClock(state.last_full_sync);
       const msg = clk ? t("syncedAt", { time: clk }) : t("synced");
       setActionStatus(`✓ ${msg}`, "ok", false);
+    } else if (job.kind === "posters") {
+      setActionStatus(`✓ ${t("synced")}`, "ok", false);
     } else {
       setActionStatus("", "", false);
     }
@@ -328,25 +334,45 @@ function applyJobUI() {
 }
 
 let activePollToken = 0;
+let isJobPollingActive = false;
 function startJobPolling() {
+  if (isJobPollingActive) return;
+  isJobPollingActive = true;
   const token = ++activePollToken;
   (async () => {
-    for (let i = 0; i < 240; i++) {
-      await new Promise(r => setTimeout(r, i === 0 ? 350 : 600));
-      if (token !== activePollToken) return;
-      try {
-        await loadState(false);
-      } catch (_) {}
-      try { renderKPIs(); } catch (_) {}
-      try { renderTabs(); } catch (_) {}
-      try { renderStatusFilter(); } catch (_) {}
-      try { render(); } catch (_) {}
-      if (!state.job || !state.job.running) {
-        if (state.job) state.job.running = false;
+    try {
+      for (let i = 0; i < 500; i++) {
+        await new Promise(r => setTimeout(r, i === 0 ? 350 : 600));
+        if (token !== activePollToken) return;
+        const prevSnap = captureCardLayoutSnapshot();
+        try {
+          await loadState(false, { skipJobPollKick: true });
+        } catch (_) {}
+        try { renderKPIs(); } catch (_) {}
+        try { renderTabs(); } catch (_) {}
+        try { renderStatusFilter(); } catch (_) {}
+        try {
+          if (shouldFullRenderAfterSync(prevSnap)) {
+            render();
+          } else {
+            patchVisibleCardsFromState();
+          }
+        } catch (_) {}
+        if (!state.job || !state.job.running) {
+          // One final clean state pull so completed timestamp / clear detail settles cleanly.
+          try { await loadState(false, { skipJobPollKick: true }); } catch (_) {}
+          if (state.job) state.job.running = false;
+          try { renderKPIs(); } catch (_) {}
+          try { patchVisibleCardsFromState(); } catch (_) {}
+          applyJobUI();
+          return;
+        }
         applyJobUI();
-        return;
       }
-      applyJobUI();
+    } finally {
+      if (token === activePollToken) {
+        isJobPollingActive = false;
+      }
     }
   })();
 }
@@ -543,7 +569,7 @@ async function submitGitHubIssue() {
   closeIssueModal();
 }
 
-async function loadState(captureInitialOrder = false) {
+async function loadState(captureInitialOrder = false, opts = {}) {
   const res = await apiFetch("api/state?_t=" + Date.now());
   if (!res.ok) return;
   state = await res.json();
@@ -553,8 +579,6 @@ async function loadState(captureInitialOrder = false) {
       discoverPosterRequestedIds.clear();
       discoverPendingIds.clear();
       discoverLoadedKey = "";
-      heroIndex = -1;
-      heroRetryScheduled = false;
       if (discoverPopoverOpen) {
         runDiscoverSearch();
       }
@@ -579,6 +603,9 @@ async function loadState(captureInitialOrder = false) {
     });
   }
   applyJobUI();
+  if (!opts.skipJobPollKick && state.job && state.job.running) {
+    startJobPolling();
+  }
   scheduleBackfillPoll();
 }
 
@@ -594,7 +621,7 @@ function scheduleBackfillPoll() {
     posterBackfillPollTimer = null;
     await loadState(false);
     renderKPIs();
-    render();
+    patchVisibleCardsFromState();
   }, 2200);
 }
 
@@ -606,14 +633,21 @@ function renderHeroBackdrop() {
   if (!backdropEl || !imgEl) return;
 
   const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
-  if (list.length > 0 && (heroIndex < 0 || heroIndex >= list.length)) {
-    heroIndex = Math.floor(Math.random() * list.length);
+  if (!sessionHeroLockedUrl && list.length > 0) {
+    if (heroIndex < 0 || heroIndex >= list.length) {
+      heroIndex = Math.floor(Math.random() * list.length);
+    }
+    sessionHeroLockedUrl = list[heroIndex]?.backdrop_url || "";
   }
-  const activeItem = list.length > 0 ? list[heroIndex] : null;
+  const activeItem = list.find(x => x && x.backdrop_url === sessionHeroLockedUrl) || (heroIndex >= 0 && heroIndex < list.length ? list[heroIndex] : null);
+  const targetUrl = sessionHeroLockedUrl || (activeItem ? activeItem.backdrop_url : "");
 
-  if (heroEnabled && activeItem && activeItem.backdrop_url) {
-    const safeUrl = encodeURI(activeItem.backdrop_url).replace(/"/g, "%22");
-    imgEl.style.backgroundImage = `url("${safeUrl}")`;
+  if (heroEnabled && targetUrl) {
+    if (renderedHeroUrl !== targetUrl) {
+      const safeUrl = encodeURI(targetUrl).replace(/"/g, "%22");
+      imgEl.style.backgroundImage = `url("${safeUrl}")`;
+      renderedHeroUrl = targetUrl;
+    }
     backdropEl.classList.add("active");
   } else {
     backdropEl.classList.remove("active");
@@ -650,6 +684,7 @@ function cycleHeroBackdrop() {
   const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
   if (list.length <= 1) return;
   heroIndex = (heroIndex + 1) % list.length;
+  sessionHeroLockedUrl = list[heroIndex]?.backdrop_url || "";
   renderHeroBackdrop();
 }
 
@@ -1323,14 +1358,14 @@ function renderCard(l) {
   let statusBadge = "";
   if (rule.enabled) {
     if (rule.last_sync_at || rule.silo_collection_id) {
-      statusBadge = `<span class="badge matched">✓ ${escapeHtml(t("matchedRatio", { matched: matchedItems, total: totalItems, pct }))}</span>`;
+      statusBadge = `<span id="listStatusBadge-${Number(l.id)}" class="badge matched">✓ ${escapeHtml(t("matchedRatio", { matched: matchedItems, total: totalItems, pct }))}</span>`;
     } else {
-      statusBadge = `<span class="badge">${escapeHtml(t("awaitingFirstSync"))}</span>`;
+      statusBadge = `<span id="listStatusBadge-${Number(l.id)}" class="badge">${escapeHtml(t("awaitingFirstSync"))}</span>`;
     }
   }
 
   return `
-    <div class="card list-card ${isWatchlist ? "pinned-watchlist " : ""}${rule.enabled ? "enabled" : ""} ${rule.deleted_in_silo ? "warn-border" : ""}">
+    <div id="listCard-${Number(l.id)}" data-list-id="${Number(l.id)}" class="card list-card ${isWatchlist ? "pinned-watchlist " : ""}${rule.enabled ? "enabled" : ""} ${rule.deleted_in_silo ? "warn-border" : ""}">
       <div class="list-top">
         <div class="list-top-main">
           ${renderCoverflow(l.preview_posters)}
@@ -1352,7 +1387,7 @@ function renderCard(l) {
           </div>
         </div>
         <div class="list-card-actions">
-          ${rule.enabled ? `<button class="sm" ${isCardSyncing ? "disabled" : ""} onclick="syncNow(${Number(l.id)})">${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}</button>` : ""}
+          ${rule.enabled ? `<button id="syncNowBtn-${Number(l.id)}" class="sm" ${isCardSyncing ? "disabled" : ""} onclick="syncNow(${Number(l.id)})">${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}</button>` : ""}
           <button type="button" role="switch" aria-checked="${Boolean(rule.enabled)}" class="silo-switch ${rule.enabled ? "on" : ""}" onclick="toggleEnable(${Number(l.id)})"></button>
         </div>
       </div>
@@ -1360,7 +1395,7 @@ function renderCard(l) {
         const posterEnabled = isPosterEnabled(rule);
         const posterAutoTitle = isPosterAutoTitle(rule);
         const posterUseDefault = isPosterUseDefault(rule);
-        const posterPreviewSrc = `api/poster/preview?list_id=${Number(l.id)}&v=${encodeURIComponent(String(state.cache_epoch || 0) + "_" + String(posterPreviewNonce))}`;
+        const posterPreviewSrc = getCardPosterSrc(Number(l.id), rule);
         return `
         <div class="rule-panel">
           <div class="field-stack">
@@ -1375,7 +1410,7 @@ function renderCard(l) {
           </div>
 
           <div class="poster-card-panel">
-            <div class="poster-card-thumb-wrap${posterEnabled ? "" : " disabled"}">
+            <div id="posterThumbWrap-${Number(l.id)}" class="poster-card-thumb-wrap${posterEnabled ? "" : " disabled"}">
               <img id="posterCardImg-${Number(l.id)}" src="${posterPreviewSrc}" alt="" loading="lazy" />
             </div>
             <div class="poster-card-controls">
@@ -1393,7 +1428,7 @@ function renderCard(l) {
               <label>${escapeHtml(t("matchLibsLabel"))}</label>
               <div class="lib-dropdown" onclick="event.stopPropagation()">
                 <button type="button" class="lib-trigger" onclick="toggleLibMenu(${Number(l.id)})">
-                  <span>${escapeHtml(getLibSummary(rule))}</span>
+                  <span id="libSummary-${Number(l.id)}">${escapeHtml(getLibSummary(rule))}</span>
                   <span class="dropdown-caret">▾</span>
                 </button>
                 <div id="libMenu-${Number(l.id)}" class="lib-menu">
@@ -1431,6 +1466,119 @@ function renderCard(l) {
       `; })() : ""}
     </div>
   `;
+}
+
+function simpleHashStr(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function getCardPosterSrc(listId, rule) {
+  const bump = cardPosterVersion.get(listId) || 0;
+  const r = rule || getRule(listId);
+  const ms = getMasterPosterSettings();
+  const key = JSON.stringify({
+    bump,
+    g: globalPosterEpoch,
+    h: r.last_poster_hash || "",
+    en: r.enabled !== false,
+    pe: isPosterEnabled(r),
+    pa: isPosterAutoTitle(r),
+    pt: r.poster_text || "",
+    ct: r.custom_title || "",
+    ud: isPosterUseDefault(r),
+    pc: r.poster_use_default === false ? (r.poster_custom || null) : ms.default_config,
+    tid: r.poster_use_default === false ? (r.poster_template_id || "") : ms.default_template_id,
+    aa: r.poster_auto_artwork_url || "",
+    ase: state.auto_sync_on_event !== false
+  });
+  return `api/poster/preview?list_id=${Number(listId)}&v=${encodeURIComponent(simpleHashStr(key))}`;
+}
+
+function preloadAndSwapCardPoster(listId, nextSrc) {
+  const img = document.getElementById(`posterCardImg-${listId}`);
+  if (!img) return;
+  if (img.getAttribute("src") === nextSrc) return;
+  const probe = new Image();
+  probe.onload = () => {
+    const live = document.getElementById(`posterCardImg-${listId}`);
+    if (live) live.src = nextSrc;
+  };
+  probe.src = nextSrc;
+}
+
+function patchAllActiveCardPosters() {
+  const rules = state.rules || {};
+  for (const l of (state.lists || [])) {
+    const r = rules[l.id];
+    if (!r || !r.enabled) continue;
+    const thumbWrap = document.getElementById(`posterThumbWrap-${l.id}`);
+    if (thumbWrap) thumbWrap.classList.toggle("disabled", !isPosterEnabled(r));
+    preloadAndSwapCardPoster(l.id, getCardPosterSrc(l.id, r));
+  }
+}
+
+function captureCardLayoutSnapshot() {
+  const snap = new Map();
+  const rules = state.rules || {};
+  for (const l of (state.lists || [])) {
+    snap.set(l.id, Boolean(rules[l.id] && rules[l.id].enabled));
+  }
+  return snap;
+}
+
+function shouldFullRenderAfterSync(prevSnap) {
+  const lists = state.lists || [];
+  if (prevSnap.size !== lists.length) return true;
+  const rules = state.rules || {};
+  for (const l of lists) {
+    if (!prevSnap.has(l.id)) return true;
+    if (prevSnap.get(l.id) !== Boolean(rules[l.id] && rules[l.id].enabled)) return true;
+  }
+  return false;
+}
+
+function patchVisibleCardsFromState() {
+  const rules = state.rules || {};
+  for (const l of (state.lists || [])) {
+    const card = document.getElementById(`listCard-${l.id}`);
+    if (!card) continue;
+    const rule = rules[l.id] || getRule(l.id);
+    card.classList.toggle("warn-border", Boolean(rule.deleted_in_silo));
+
+    const badge = document.getElementById(`listStatusBadge-${l.id}`);
+    if (badge && rule.enabled) {
+      const matchedItems = rule.last_matched_count || 0;
+      const totalItems = Number(l.items) || rule.last_total_count || 0;
+      const pct = totalItems > 0 ? Math.round((matchedItems * 100) / totalItems) : 0;
+      if (rule.last_sync_at || rule.silo_collection_id) {
+        badge.className = "badge matched";
+        badge.textContent = `✓ ${t("matchedRatio", { matched: matchedItems, total: totalItems, pct })}`;
+      } else {
+        badge.className = "badge";
+        badge.textContent = t("awaitingFirstSync");
+      }
+    }
+
+    const syncBtn = document.getElementById(`syncNowBtn-${l.id}`);
+    if (syncBtn) {
+      const isCardSyncing = syncingListIds.has(l.id);
+      syncBtn.disabled = isCardSyncing;
+      syncBtn.innerHTML = `${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}`;
+    }
+
+    const thumbWrap = document.getElementById(`posterThumbWrap-${l.id}`);
+    if (thumbWrap) {
+      thumbWrap.classList.toggle("disabled", !isPosterEnabled(rule));
+    }
+    if (rule.enabled) {
+      preloadAndSwapCardPoster(l.id, getCardPosterSrc(l.id, rule));
+    }
+  }
 }
 
 function render() {
@@ -1630,19 +1778,24 @@ function toggleLibMenu(listId) {
   if (target && !wasOpen) target.classList.add("open");
 }
 
-function saveRule(rule) {
+function saveRule(rule, opts = {}) {
   if (!state.rules) state.rules = {};
   state.rules[rule.list_id] = rule;
   renderStatusFilter();
   renderKPIs();
-  render();
-  const p = apiFetch("api/rules", {
+  if (!opts.skipRender) {
+    render();
+  }
+  const snapshot = JSON.parse(JSON.stringify(rule));
+  const prevQ = listSaveQueues.get(rule.list_id) || Promise.resolve();
+  const nextP = prevQ.catch(() => {}).then(() => apiFetch("api/rules", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(rule)
-  });
-  pendingSaves.set(rule.list_id, p);
-  return p;
+    body: JSON.stringify(snapshot)
+  }));
+  listSaveQueues.set(rule.list_id, nextP);
+  pendingSaves.set(rule.list_id, nextP);
+  return nextP;
 }
 
 function getRule(listId) {
@@ -1686,19 +1839,52 @@ function updateField(listId, key, val) {
   const r = getRule(listId);
   r[key] = val;
   if (key === "custom_title") {
-    posterPreviewNonce++;
+    cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
   }
-  const p = saveRule(r);
-  if (key === "custom_title" && p && typeof p.then === "function") {
+  const p = saveRule(r, { skipRender: true });
+  if (key === "custom_title") {
+    const nextSrc = getCardPosterSrc(listId, r);
     p.then(() => {
-      posterPreviewNonce++;
-      const img = document.getElementById(`posterCardImg-${listId}`);
-      if (img) {
-        img.src = `api/poster/preview?list_id=${Number(listId)}&v=${encodeURIComponent(String(state.cache_epoch || 0) + "_" + String(posterPreviewNonce))}`;
-      }
+      cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
+      preloadAndSwapCardPoster(listId, getCardPosterSrc(listId, r));
     }).catch(() => {});
+    preloadAndSwapCardPoster(listId, nextSrc);
   }
   scheduleRuleSync(listId);
+}
+
+const MAX_USER_TEMPLATES = 10;
+const MAX_EMOJI_LAYERS = 10;
+const UNSAVED_TEMPLATE_ID = "__unsaved__";
+
+function normalizeClientEmojiLayers(layers) {
+  if (!Array.isArray(layers)) return [];
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < layers.length && out.length < MAX_EMOJI_LAYERS; i++) {
+    const l = layers[i];
+    if (!l || typeof l.emoji !== "string" || !l.emoji.trim()) continue;
+    const emoji = l.emoji.trim();
+    let id = typeof l.id === "string" ? l.id.trim() : "";
+    if (!id || seen.has(id)) {
+      id = `emj-${i + 1}-${Math.random().toString(36).slice(2, 6)}`;
+    }
+    seen.add(id);
+    const xRaw = Number(l.x);
+    const yRaw = Number(l.y);
+    const scaleRaw = Number(l.scale);
+    const rotRaw = Number(l.rotation);
+    out.push({
+      id,
+      emoji,
+      x: Number.isFinite(xRaw) ? Math.round(Math.max(-0.45, Math.min(1.45, xRaw)) * 10000) / 10000 : 0.5,
+      y: Number.isFinite(yRaw) ? Math.round(Math.max(-0.45, Math.min(1.45, yRaw)) * 10000) / 10000 : 0.24,
+      scale: Number.isFinite(scaleRaw) && scaleRaw > 0 ? Math.round(Math.max(0.25, Math.min(3.0, scaleRaw)) * 1000) / 1000 : 1.0,
+      rotation: Number.isFinite(rotRaw) ? Math.round(Math.max(-180, Math.min(180, rotRaw)) * 10) / 10 : 0,
+      above_text: l.above_text !== false
+    });
+  }
+  return out;
 }
 
 function getDefaultPosterConfig() {
@@ -1723,8 +1909,10 @@ function getDefaultPosterConfig() {
     gradient_style: "linear",
     gradient_angle: 180,
     vignette: 0.28,
+    emblem_opacity: 1.0,
     show_emblem: true,
-    show_status_dot: true
+    show_status_dot: true,
+    emoji_layers: []
   };
 }
 
@@ -1739,6 +1927,7 @@ function normalizeClientPosterConfig(cfg) {
   const botOp = c.overlay_bottom_opacity;
   const angle = Number(c.gradient_angle);
   const vig = Number(c.vignette);
+  const embOp = Number(c.emblem_opacity);
   const align = ["fit", "left", "center", "right"].includes(c.align) ? c.align : d.align;
   return {
     font_family: (c.font_family || d.font_family).trim().toLowerCase(),
@@ -1752,7 +1941,7 @@ function normalizeClientPosterConfig(cfg) {
     auto_line_break: c.auto_line_break !== false,
     background_type: ["artwork", "gradient"].includes(c.background_type) ? c.background_type : d.background_type,
     artwork_url: (c.artwork_url || "").trim(),
-    blur_amount: Number.isFinite(blurAmt) && blurAmt > 0 ? Math.max(0.20, Math.min(0.80, blurAmt)) : d.blur_amount,
+    blur_amount: c.blur_amount != null && Number.isFinite(blurAmt) && blurAmt > 0 ? Math.max(0.10, Math.min(0.90, blurAmt)) : d.blur_amount,
     overlay_top_color: c.overlay_top_color || d.overlay_top_color,
     overlay_top_opacity: typeof topOp === "number" && Number.isFinite(topOp) ? Math.max(0, Math.min(1, topOp)) : d.overlay_top_opacity,
     overlay_bottom_opacity: typeof botOp === "number" && Number.isFinite(botOp) ? Math.max(0, Math.min(1, botOp)) : d.overlay_bottom_opacity,
@@ -1761,8 +1950,10 @@ function normalizeClientPosterConfig(cfg) {
     gradient_style: ["linear", "radial", "solid"].includes(c.gradient_style) ? c.gradient_style : d.gradient_style,
     gradient_angle: Number.isFinite(angle) ? Math.max(0, Math.min(360, Math.round(angle))) : d.gradient_angle,
     vignette: Number.isFinite(vig) ? Math.max(0, Math.min(1, vig)) : d.vignette,
+    emblem_opacity: c.emblem_opacity != null && Number.isFinite(embOp) ? Math.max(0.10, Math.min(1.0, embOp)) : d.emblem_opacity,
     show_emblem: c.show_emblem !== false,
-    show_status_dot: c.show_status_dot !== false
+    show_status_dot: c.show_status_dot !== false,
+    emoji_layers: normalizeClientEmojiLayers(c.emoji_layers)
   };
 }
 
@@ -1808,11 +1999,29 @@ function getPosterFonts() {
     return state.poster_fonts;
   }
   return [
-    { id: "bebas", label: "Bebas Neue", style: "Cinema Display" },
-    { id: "anton", label: "Anton", style: "Impact Poster" },
-    { id: "oswald", label: "Oswald", style: "Condensed Display" },
-    { id: "montserrat", label: "Montserrat", style: "Geometric Sans" }
+    { id: "bebas", label: "Bebas Neue", style: "Cinema Display", category: "Cinema & Display" },
+    { id: "anton", label: "Anton", style: "Impact Poster", category: "Cinema & Display" },
+    { id: "oswald", label: "Oswald", style: "Condensed Display", category: "Cinema & Display" },
+    { id: "montserrat", label: "Montserrat", style: "Geometric Sans", category: "Sans-Serif" }
   ];
+}
+
+function getPosterEmojis() {
+  if (Array.isArray(state.poster_emojis) && state.poster_emojis.length > 0) {
+    return state.poster_emojis;
+  }
+  return [
+    { code: "1f3ac", emoji: "🎬", label: "Clapper", category: "Cinema" },
+    { code: "1f525", emoji: "🔥", label: "Fire", category: "Mood" },
+    { code: "2b50", emoji: "⭐", label: "Star", category: "Awards" },
+    { code: "1f52a", emoji: "🔪", label: "Knife", category: "Genre" },
+    { code: "1f1e9-1f1f0", emoji: "🇩🇰", label: "Denmark", category: "Flags" }
+  ];
+}
+
+function getEmojiIconURL(emoji, code) {
+  if (code) return `api/poster/emoji?code=${encodeURIComponent(code)}`;
+  return `api/poster/emoji?emoji=${encodeURIComponent(emoji)}`;
 }
 
 function isPosterEnabled(rule) {
@@ -1835,6 +2044,27 @@ function getEffectiveRuleTitle(listId, rule) {
   return meta && meta.name ? meta.name : `List ${listId}`;
 }
 
+function refreshLibDropdownDOM(listId, rule) {
+  const sumEl = document.getElementById(`libSummary-${listId}`);
+  if (sumEl) sumEl.textContent = getLibSummary(rule);
+  const menu = document.getElementById(`libMenu-${listId}`);
+  if (!menu) return;
+  const libs = state.libraries || [];
+  const selectedIds = new Set(rule.library_ids || []);
+  const allSelected = libs.length > 0 && libs.every(lb => selectedIds.has(lb.id));
+  const opts = menu.querySelectorAll(".lib-opt");
+  if (opts[0]) {
+    const chk = opts[0].querySelector(".chk");
+    if (chk) chk.textContent = allSelected ? "✓" : "";
+  }
+  libs.forEach((lb, idx) => {
+    const optEl = opts[idx + 1];
+    if (!optEl) return;
+    const chk = optEl.querySelector(".chk");
+    if (chk) chk.textContent = selectedIds.has(lb.id) ? "✓" : "";
+  });
+}
+
 function togglePosterCheck(listId, field, checked) {
   const r = getRule(listId);
   if (field === "poster_enabled") {
@@ -1850,24 +2080,25 @@ function togglePosterCheck(listId, field, checked) {
       r.poster_custom = normalizeClientPosterConfig(getMasterPosterSettings().default_config);
     }
   }
-  posterPreviewNonce++;
-  const p = saveRule(r);
-  if (p && typeof p.then === "function") {
-    p.then(() => {
-      posterPreviewNonce++;
-      const img = document.getElementById(`posterCardImg-${listId}`);
-      if (img) {
-        img.src = `api/poster/preview?list_id=${Number(listId)}&v=${encodeURIComponent(String(state.cache_epoch || 0) + "_" + String(posterPreviewNonce))}`;
-      }
-    }).catch(() => {});
+
+  // Instant 0ms local visual feedback without full-page DOM teardown.
+  const thumbWrap = document.getElementById(`posterThumbWrap-${listId}`);
+  if (thumbWrap) {
+    thumbWrap.classList.toggle("disabled", !isPosterEnabled(r));
   }
+  cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
+  const p = saveRule(r, { skipRender: true });
+  p.then(() => {
+    cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
+    preloadAndSwapCardPoster(listId, getCardPosterSrc(listId, r));
+  }).catch(() => {});
   scheduleRuleSync(listId);
 }
 
 function updateDescription(listId, val) {
   const r = getRule(listId);
   r.description = sanitizeRuleDesc(val);
-  saveRule(r);
+  saveRule(r, { skipRender: true });
   scheduleRuleSync(listId);
 }
 
@@ -1875,10 +2106,9 @@ function selectAllLibs(ev, listId) {
   ev.stopPropagation();
   const r = getRule(listId);
   r.library_ids = (state.libraries || []).map(x => x.id);
-  saveRule(r);
+  refreshLibDropdownDOM(listId, r);
+  saveRule(r, { skipRender: true });
   scheduleRuleSync(listId);
-  const menu = document.getElementById(`libMenu-${listId}`);
-  if (menu) menu.classList.add("open");
 }
 
 function toggleLib(ev, listId, libId) {
@@ -1888,11 +2118,10 @@ function toggleLib(ev, listId, libId) {
   if (set.has(libId)) set.delete(libId); else set.add(libId);
   if (set.size > 0) {
     r.library_ids = Array.from(set);
-    saveRule(r);
+    refreshLibDropdownDOM(listId, r);
+    saveRule(r, { skipRender: true });
     scheduleRuleSync(listId);
   }
-  const menu = document.getElementById(`libMenu-${listId}`);
-  if (menu) menu.classList.add("open");
 }
 
 // --- Dark Silo Confirmation Dialog ---
@@ -1958,7 +2187,7 @@ async function syncNow(listId) {
   if (btnRef) btnRef.disabled = true;
   if (listId) {
     syncingListIds.add(listId);
-    render();
+    patchVisibleCardsFromState();
   }
   state.job = { running: true, kind: "sync", detail: "" };
   setActionStatus(t("bgSyncing"), "", true);
@@ -1972,7 +2201,7 @@ async function syncNow(listId) {
     state.job = { running: false };
     btn.disabled = false;
     if (btnRef) btnRef.disabled = false;
-    render();
+    patchVisibleCardsFromState();
     setActionStatus(await res.text(), "err", false);
     return;
   }
@@ -2902,30 +3131,28 @@ function exportLogs(fmt) {
 
 // --- Master Settings & Poster Designer Studio (Unified Controller) ---
 
-const MAX_USER_TEMPLATES = 10;
 let activePosterListId = null;
 
+function createDefaultStudioContext() {
+  return {
+    listId: 0,
+    align: "fit",
+    bgType: "artwork",
+    artworkURL: "",
+    artworkMode: "bg",
+    emojiLayers: [],
+    selectedEmojiId: null,
+    unsavedDraft: null,
+    currentTemplateId: "nexus-standard",
+    timer: null,
+    token: 0,
+    objURL: null
+  };
+}
+
 const studioCtx = {
-  master: {
-    listId: 0,
-    align: "fit",
-    bgType: "artwork",
-    artworkURL: "",
-    artworkMode: "bg",
-    timer: null,
-    token: 0,
-    objURL: null
-  },
-  studio: {
-    listId: 0,
-    align: "fit",
-    bgType: "artwork",
-    artworkURL: "",
-    artworkMode: "bg",
-    timer: null,
-    token: 0,
-    objURL: null
-  }
+  master: createDefaultStudioContext(),
+  studio: createDefaultStudioContext()
 };
 
 function setTextById(id, text) {
@@ -2937,12 +3164,80 @@ function elByPrefix(prefix, suffix) {
   return document.getElementById(`${prefix}${suffix}`);
 }
 
+function capPrefix(p) {
+  return p === "master" ? "Master" : "Studio";
+}
+
+function getUnsavedStorageKey(prefix) {
+  return `nexus_poster_unsaved_${prefix}`;
+}
+
+function loadUnsavedDraft(prefix) {
+  try {
+    const raw = localStorage.getItem(getUnsavedStorageKey(prefix));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    return normalizeClientPosterConfig(parsed);
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveUnsavedDraft(prefix, cfg) {
+  const norm = normalizeClientPosterConfig(cfg);
+  studioCtx[prefix].unsavedDraft = norm;
+  try {
+    localStorage.setItem(getUnsavedStorageKey(prefix), JSON.stringify(norm));
+  } catch (_) {}
+}
+
+function clearUnsavedDraft(prefix) {
+  studioCtx[prefix].unsavedDraft = null;
+  try {
+    localStorage.removeItem(getUnsavedStorageKey(prefix));
+  } catch (_) {}
+}
+
+function posterConfigsEqual(a, b) {
+  return JSON.stringify(normalizeClientPosterConfig(a)) === JSON.stringify(normalizeClientPosterConfig(b));
+}
+
+function getTranslatedFontCategory(rawCat) {
+  switch (rawCat) {
+    case "Cinema & Display":
+      return t("fontCatCinema");
+    case "Sans-Serif":
+      return t("fontCatSans");
+    case "Serif & Slab":
+      return t("fontCatSerif");
+    default:
+      return rawCat || t("fontCatOther");
+  }
+}
+
 function populatePosterFontSelect(selectEl, selectedId) {
   if (!selectEl) return;
   const fonts = getPosterFonts();
-  selectEl.innerHTML = fonts.map(f =>
-    `<option value="${escapeHtml(f.id)}">${escapeHtml(f.label)} — ${escapeHtml(f.style)}</option>`
-  ).join("");
+  const groupOrder = [];
+  const groups = new Map();
+  for (const f of fonts) {
+    const cat = f.category || "Other";
+    if (!groups.has(cat)) {
+      groups.set(cat, []);
+      groupOrder.push(cat);
+    }
+    groups.get(cat).push(f);
+  }
+
+  selectEl.innerHTML = groupOrder.map(cat => {
+    const label = getTranslatedFontCategory(cat);
+    const opts = groups.get(cat).map(f =>
+      `<option value="${escapeHtml(f.id)}">${escapeHtml(f.label)} — ${escapeHtml(f.style)}</option>`
+    ).join("");
+    return `<optgroup label="${escapeHtml(label)}">${opts}</optgroup>`;
+  }).join("");
+
   if (selectedId && fonts.some(f => f.id === selectedId)) {
     selectEl.value = selectedId;
   } else if (fonts.length > 0) {
@@ -2950,16 +3245,27 @@ function populatePosterFontSelect(selectEl, selectedId) {
   }
 }
 
-function populatePosterTemplateSelect(selectEl, selectedId) {
+function populatePosterTemplateSelect(selectEl, selectedId, prefix) {
   if (!selectEl) return;
   const tpls = getAllPosterTemplates();
   const userSuffix = t("templateUserTag");
   const builtinSuffix = t("templateBuiltinTag");
-  selectEl.innerHTML = tpls.map(tpl => {
+  const ctx = prefix ? studioCtx[prefix] : null;
+  const hasUnsaved = Boolean(ctx && ctx.unsavedDraft) || selectedId === UNSAVED_TEMPLATE_ID;
+
+  let html = "";
+  if (hasUnsaved) {
+    html += `<option value="${UNSAVED_TEMPLATE_ID}">${escapeHtml(t("unsavedTemplateOption"))}</option>`;
+  }
+  html += tpls.map(tpl => {
     const tag = tpl.built_in ? ` (${builtinSuffix})` : ` (${userSuffix})`;
     return `<option value="${escapeHtml(tpl.id)}">${escapeHtml(tpl.name)}${escapeHtml(tag)}</option>`;
   }).join("");
-  if (selectedId && tpls.some(tpl => tpl.id === selectedId)) {
+  selectEl.innerHTML = html;
+
+  if (selectedId === UNSAVED_TEMPLATE_ID && hasUnsaved) {
+    selectEl.value = UNSAVED_TEMPLATE_ID;
+  } else if (selectedId && tpls.some(tpl => tpl.id === selectedId)) {
     selectEl.value = selectedId;
   } else if (tpls.length > 0) {
     selectEl.value = tpls[0].id;
@@ -2977,8 +3283,14 @@ function populateGradientStyleSelect(selectEl) {
   selectEl.value = ["linear", "radial", "solid"].includes(prev) ? prev : "linear";
 }
 
-function capPrefix(p) {
-  return p === "master" ? "Master" : "Studio";
+function populateEmojiPickerGrid(prefix) {
+  const picker = elByPrefix(prefix, "EmojiPicker");
+  if (!picker) return;
+  const emojis = getPosterEmojis();
+  picker.innerHTML = emojis.map(em => {
+    const src = getEmojiIconURL(em.emoji, em.code);
+    return `<button type="button" class="emoji-pick-btn" title="${escapeHtml(em.label || em.emoji)}" onclick="addEmojiLayer('${prefix}', '${escapeHtml(em.emoji)}', '${escapeHtml(em.code || "")}')"><img src="${src}" alt="${escapeHtml(em.emoji)}" loading="lazy" /></button>`;
+  }).join("");
 }
 
 function applyPosterStudioTranslations() {
@@ -2998,6 +3310,18 @@ function applyPosterStudioTranslations() {
 
   for (const p of ["master", "studio"]) {
     const Cap = capPrefix(p);
+    setTextById(`lbl${Cap}Templates`, t("posterTemplatesLbl"));
+    setTextById(`btn${Cap}DeleteTemplate`, "");
+    const delBtn = document.getElementById(`btn${Cap}DeleteTemplate`);
+    if (delBtn) {
+      delBtn.title = t("deleteTemplateBtn");
+      delBtn.setAttribute("aria-label", t("deleteTemplateBtn"));
+    }
+    setTextById(`btn${Cap}SetDefaultTemplate`, t("useTemplateDefaultBtn"));
+    setTextById(`btn${Cap}SaveTemplate`, t("saveTemplateBtn"));
+    const tplIn = document.getElementById(`${p}TemplateNameInput`);
+    if (tplIn) tplIn.placeholder = t("newTemplatePlaceholder");
+
     setTextById(`lbl${Cap}Uppercase`, t("posterUppercaseLbl"));
     setTextById(`lbl${Cap}AutoFit`, t("posterAutoFitLbl"));
     setTextById(`lbl${Cap}AutoBreak`, t("posterAutoBreakLbl"));
@@ -3023,25 +3347,26 @@ function applyPosterStudioTranslations() {
     setTextById(`lbl${Cap}GradStyle`, t("posterGradStyleLbl"));
     setTextById(`lbl${Cap}GradAngle`, t("posterGradAngleLbl"));
     setTextById(`lbl${Cap}Vignette`, t("posterVignetteLbl"));
+    setTextById(`lbl${Cap}EmblemOpacity`, t("posterEmblemOpacityLbl"));
     setTextById(`lbl${Cap}ShowEmblem`, t("posterShowEmblemLbl"));
     setTextById(`lbl${Cap}ShowStatusDot`, t("posterShowStatusDotLbl"));
+
+    setTextById(`lbl${Cap}EmojisBtn`, t("posterEmojisBtn"));
+    setTextById(`${p}EmojiDragHint`, t("emojiDragHint"));
+    setTextById(`btn${Cap}ClearEmojis`, t("clearBtn"));
+    setTextById(`lbl${Cap}EmojiScale`, t("posterEmojiScaleLbl"));
+    setTextById(`lbl${Cap}EmojiRot`, t("posterEmojiRotLbl"));
+    setTextById(`lbl${Cap}EmojiZ`, t("posterEmojiZLbl"));
+    setTextById(`${p}EmojiAboveBtn`, t("emojiAboveTextBtn"));
+    setTextById(`${p}EmojiBelowBtn`, t("emojiBelowTextBtn"));
+
     setTextById(`lbl${Cap}Artwork`, t("posterArtworkLbl"));
     setTextById(`${p}ArtModeBg`, t("artModeUseBg"));
     setTextById(`${p}ArtModePalette`, t("artModeExtractColors"));
     setTextById(`lbl${Cap}Shuffle`, t("shuffleArtworkBtn"));
-    setTextById(`lbl${Cap}Templates`, t("posterTemplatesLbl"));
-    setTextById(`btn${Cap}ApplyTemplate`, t("applyTemplateBtn"));
-    setTextById(`btn${Cap}DeleteTemplate`, "");
-    const delBtn = document.getElementById(`btn${Cap}DeleteTemplate`);
-    if (delBtn) {
-      delBtn.title = t("deleteTemplateBtn");
-      delBtn.setAttribute("aria-label", t("deleteTemplateBtn"));
-    }
-    setTextById(`btn${Cap}SetDefaultTemplate`, t("useTemplateDefaultBtn"));
-    setTextById(`btn${Cap}SaveTemplate`, t("saveTemplateBtn"));
-    const tplIn = document.getElementById(`${p}TemplateNameInput`);
-    if (tplIn) tplIn.placeholder = t("newTemplatePlaceholder");
+
     populateGradientStyleSelect(document.getElementById(`${p}GradStyleSelect`));
+    populateEmojiPickerGrid(p);
   }
 }
 
@@ -3086,6 +3411,7 @@ function readStudioConfigFromControls(prefix) {
   const botPct = Number(elByPrefix(prefix, "OverlayBottomOpacityInput")?.value ?? 20);
   const angle = Number(elByPrefix(prefix, "GradAngleInput")?.value ?? 180);
   const vigPct = Number(elByPrefix(prefix, "VignetteInput")?.value ?? 28);
+  const embPct = Number(elByPrefix(prefix, "EmblemOpacityInput")?.value ?? 100);
 
   setTextById(`${prefix}TextScaleVal`, `${Math.round(scalePct)}%`);
   setTextById(`${prefix}MinFontVal`, `${Math.round(minFontPx)}px`);
@@ -3095,6 +3421,7 @@ function readStudioConfigFromControls(prefix) {
   setTextById(`${prefix}OverlayBottomVal`, `${Math.round(botPct)}%`);
   setTextById(`${prefix}GradAngleVal`, `${Math.round(angle)}°`);
   setTextById(`${prefix}VignetteVal`, `${Math.round(vigPct)}%`);
+  setTextById(`${prefix}EmblemOpacityVal`, `${Math.round(embPct)}%`);
 
   return normalizeClientPosterConfig({
     font_family: elByPrefix(prefix, "FontSelect")?.value || "bebas",
@@ -3117,9 +3444,241 @@ function readStudioConfigFromControls(prefix) {
     gradient_style: elByPrefix(prefix, "GradStyleSelect")?.value || "linear",
     gradient_angle: Math.round(angle),
     vignette: vigPct / 100,
+    emblem_opacity: embPct / 100,
     show_emblem: Boolean(elByPrefix(prefix, "ShowEmblemChk")?.checked),
-    show_status_dot: Boolean(elByPrefix(prefix, "ShowStatusDotChk")?.checked)
+    show_status_dot: Boolean(elByPrefix(prefix, "ShowStatusDotChk")?.checked),
+    emoji_layers: ctx.emojiLayers
   });
+}
+
+function getSelectedEmojiLayer(prefix) {
+  const ctx = studioCtx[prefix];
+  if (!ctx.selectedEmojiId) return null;
+  return ctx.emojiLayers.find(l => l.id === ctx.selectedEmojiId) || null;
+}
+
+function syncEmojiInspectorUI(prefix) {
+  const insp = elByPrefix(prefix, "EmojiInspector");
+  if (!insp) return;
+  const layer = getSelectedEmojiLayer(prefix);
+  if (!layer) {
+    insp.classList.add("hidden");
+    return;
+  }
+  insp.classList.remove("hidden");
+  const scPct = Math.round((layer.scale || 1) * 100);
+  const rotDeg = Math.round(layer.rotation || 0);
+  const scEl = elByPrefix(prefix, "EmojiScaleInput");
+  const rotEl = elByPrefix(prefix, "EmojiRotInput");
+  if (scEl) scEl.value = String(scPct);
+  if (rotEl) rotEl.value = String(rotDeg);
+  setTextById(`${prefix}EmojiScaleVal`, `${scPct}%`);
+  setTextById(`${prefix}EmojiRotVal`, `${rotDeg}°`);
+  const above = layer.above_text !== false;
+  elByPrefix(prefix, "EmojiAboveBtn")?.classList.toggle("active", above);
+  elByPrefix(prefix, "EmojiBelowBtn")?.classList.toggle("active", !above);
+}
+
+function bindEmojiOverlayInteractions(prefix, overlayEl) {
+  if (!overlayEl || overlayEl.dataset.bound === "1") return;
+  overlayEl.dataset.bound = "1";
+
+  overlayEl.addEventListener("pointerdown", e => {
+    const itemEl = e.target.closest(".emoji-stage-item");
+    if (!itemEl) {
+      studioCtx[prefix].selectedEmojiId = null;
+      renderEmojiStudioUI(prefix);
+      return;
+    }
+    const layerId = itemEl.dataset.layerId;
+    const ctx = studioCtx[prefix];
+    const layer = ctx.emojiLayers.find(l => l.id === layerId);
+    if (!layer) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    ctx.selectedEmojiId = layerId;
+    overlayEl.querySelectorAll(".emoji-stage-item").forEach(el => {
+      el.classList.toggle("selected", el.dataset.layerId === layerId);
+    });
+    const listEl = elByPrefix(prefix, "PlacedEmojiList");
+    if (listEl) {
+      listEl.querySelectorAll(".placed-emoji-chip").forEach(el => {
+        el.classList.toggle("selected", el.dataset.layerId === layerId);
+      });
+    }
+    syncEmojiInspectorUI(prefix);
+
+    const rect = overlayEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const pointerId = e.pointerId;
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const startX = layer.x;
+    const startY = layer.y;
+    let moved = false;
+
+    itemEl.classList.add("dragging");
+    try {
+      itemEl.setPointerCapture(pointerId);
+    } catch (_) {}
+
+    const onMove = ev => {
+      if (ev.pointerId !== pointerId) return;
+      const dxPx = ev.clientX - startClientX;
+      const dyPx = ev.clientY - startClientY;
+      if (Math.abs(dxPx) > 2 || Math.abs(dyPx) > 2) moved = true;
+      const nextX = Math.max(-0.45, Math.min(1.45, startX + dxPx / rect.width));
+      const nextY = Math.max(-0.45, Math.min(1.45, startY + dyPx / rect.height));
+      layer.x = Math.round(nextX * 10000) / 10000;
+      layer.y = Math.round(nextY * 10000) / 10000;
+      itemEl.style.left = `${layer.x * 100}%`;
+      itemEl.style.top = `${layer.y * 100}%`;
+    };
+
+    const onEnd = ev => {
+      if (ev.pointerId !== pointerId) return;
+      itemEl.classList.remove("dragging");
+      itemEl.removeEventListener("pointermove", onMove);
+      itemEl.removeEventListener("pointerup", onEnd);
+      itemEl.removeEventListener("pointercancel", onEnd);
+      try {
+        if (itemEl.hasPointerCapture(pointerId)) itemEl.releasePointerCapture(pointerId);
+      } catch (_) {}
+      if (moved) {
+        markStudioDirty(prefix);
+        refreshStudioPreview(prefix, true);
+      }
+    };
+
+    itemEl.addEventListener("pointermove", onMove);
+    itemEl.addEventListener("pointerup", onEnd);
+    itemEl.addEventListener("pointercancel", onEnd);
+  });
+}
+
+function renderEmojiStageOverlay(prefix) {
+  const overlayEl = elByPrefix(prefix, "EmojiOverlay");
+  if (!overlayEl) return;
+  bindEmojiOverlayInteractions(prefix, overlayEl);
+  const ctx = studioCtx[prefix];
+  overlayEl.innerHTML = ctx.emojiLayers.map(layer => {
+    const isSel = layer.id === ctx.selectedEmojiId ? " selected" : "";
+    const wPct = (14 * (layer.scale || 1)).toFixed(3);
+    const hPct = (9.3333 * (layer.scale || 1)).toFixed(3);
+    const leftPct = (layer.x * 100).toFixed(3);
+    const topPct = (layer.y * 100).toFixed(3);
+    const rot = Math.round(layer.rotation || 0);
+    const src = getEmojiIconURL(layer.emoji, "");
+    return `<div class="emoji-stage-item${isSel}" data-layer-id="${escapeHtml(layer.id)}" style="left:${leftPct}%;top:${topPct}%;width:${wPct}%;height:${hPct}%;transform:translate(-50%,-50%) rotate(${rot}deg);"><img src="${src}" alt="${escapeHtml(layer.emoji)}" draggable="false" /></div>`;
+  }).join("");
+}
+
+function renderEmojiStudioUI(prefix) {
+  const ctx = studioCtx[prefix];
+  const cap = capPrefix(prefix);
+  const badge = elByPrefix(prefix, "EmojiCountBadge");
+  if (badge) badge.textContent = `${ctx.emojiLayers.length}/${MAX_EMOJI_LAYERS}`;
+
+  const clearBtn = document.getElementById(`btn${cap}ClearEmojis`);
+  if (clearBtn) clearBtn.disabled = ctx.emojiLayers.length === 0;
+
+  if (ctx.selectedEmojiId && !ctx.emojiLayers.some(l => l.id === ctx.selectedEmojiId)) {
+    ctx.selectedEmojiId = ctx.emojiLayers.length > 0 ? ctx.emojiLayers[ctx.emojiLayers.length - 1].id : null;
+  }
+
+  const listEl = elByPrefix(prefix, "PlacedEmojiList");
+  if (listEl) {
+    listEl.innerHTML = ctx.emojiLayers.map(layer => {
+      const isSel = layer.id === ctx.selectedEmojiId ? " selected" : "";
+      const src = getEmojiIconURL(layer.emoji, "");
+      const pct = Math.round((layer.scale || 1) * 100);
+      return `<div class="placed-emoji-chip${isSel}" data-layer-id="${escapeHtml(layer.id)}" onclick="selectEmojiLayer('${prefix}', '${escapeHtml(layer.id)}')"><img src="${src}" alt="${escapeHtml(layer.emoji)}" /><span>${pct}%</span><button type="button" class="chip-del" aria-label="Remove" onclick="event.stopPropagation(); removeEmojiLayer('${prefix}', '${escapeHtml(layer.id)}')">×</button></div>`;
+    }).join("");
+  }
+
+  syncEmojiInspectorUI(prefix);
+  renderEmojiStageOverlay(prefix);
+}
+
+function toggleEmojiPicker(prefix) {
+  const picker = elByPrefix(prefix, "EmojiPicker");
+  if (!picker) return;
+  if (!picker.innerHTML) populateEmojiPickerGrid(prefix);
+  picker.classList.toggle("hidden");
+}
+
+function addEmojiLayer(prefix, emoji, code) {
+  const ctx = studioCtx[prefix];
+  if (ctx.emojiLayers.length >= MAX_EMOJI_LAYERS) {
+    setActionStatus(t("maxEmojisErr", { max: MAX_EMOJI_LAYERS }), "err", false);
+    return;
+  }
+  const idx = ctx.emojiLayers.length;
+  const cols = 4;
+  const col = idx % cols;
+  const row = Math.floor(idx / cols);
+  const x = Math.round((0.20 + col * 0.19) * 10000) / 10000;
+  const y = Math.round((0.18 + row * 0.15) * 10000) / 10000;
+  const id = `emj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  ctx.emojiLayers = [
+    ...ctx.emojiLayers,
+    { id, emoji, x, y, scale: 1.0, rotation: 0, above_text: true }
+  ];
+  ctx.selectedEmojiId = id;
+  markStudioDirty(prefix);
+  renderEmojiStudioUI(prefix);
+  refreshStudioPreview(prefix, true);
+}
+
+function selectEmojiLayer(prefix, layerId) {
+  studioCtx[prefix].selectedEmojiId = layerId;
+  renderEmojiStudioUI(prefix);
+}
+
+function removeEmojiLayer(prefix, layerId) {
+  const ctx = studioCtx[prefix];
+  ctx.emojiLayers = ctx.emojiLayers.filter(l => l.id !== layerId);
+  if (ctx.selectedEmojiId === layerId) {
+    ctx.selectedEmojiId = ctx.emojiLayers.length > 0 ? ctx.emojiLayers[ctx.emojiLayers.length - 1].id : null;
+  }
+  markStudioDirty(prefix);
+  renderEmojiStudioUI(prefix);
+  refreshStudioPreview(prefix, true);
+}
+
+function clearAllEmojis(prefix) {
+  const ctx = studioCtx[prefix];
+  if (ctx.emojiLayers.length === 0) return;
+  ctx.emojiLayers = [];
+  ctx.selectedEmojiId = null;
+  markStudioDirty(prefix);
+  renderEmojiStudioUI(prefix);
+  refreshStudioPreview(prefix, true);
+}
+
+function onEmojiInspectorInput(prefix) {
+  const layer = getSelectedEmojiLayer(prefix);
+  if (!layer) return;
+  const scPct = Number(elByPrefix(prefix, "EmojiScaleInput")?.value ?? 100);
+  const rotDeg = Number(elByPrefix(prefix, "EmojiRotInput")?.value ?? 0);
+  layer.scale = Math.round(Math.max(0.25, Math.min(3.0, scPct / 100)) * 1000) / 1000;
+  layer.rotation = Math.round(Math.max(-180, Math.min(180, rotDeg)) * 10) / 10;
+  syncEmojiInspectorUI(prefix);
+  renderEmojiStageOverlay(prefix);
+  markStudioDirty(prefix);
+  refreshStudioPreview(prefix, false);
+}
+
+function setSelectedEmojiZ(prefix, above) {
+  const layer = getSelectedEmojiLayer(prefix);
+  if (!layer) return;
+  layer.above_text = Boolean(above);
+  syncEmojiInspectorUI(prefix);
+  markStudioDirty(prefix);
+  refreshStudioPreview(prefix, true);
 }
 
 function applyConfigToControls(prefix, cfg) {
@@ -3128,6 +3687,10 @@ function applyConfigToControls(prefix, cfg) {
   ctx.align = c.align || (c.auto_fit_lines ? "fit" : "left");
   ctx.bgType = c.background_type || "artwork";
   ctx.artworkURL = c.artwork_url || "";
+  ctx.emojiLayers = normalizeClientEmojiLayers(c.emoji_layers);
+  if (ctx.selectedEmojiId && !ctx.emojiLayers.some(l => l.id === ctx.selectedEmojiId)) {
+    ctx.selectedEmojiId = null;
+  }
 
   populatePosterFontSelect(elByPrefix(prefix, "FontSelect"), c.font_family);
   populateGradientStyleSelect(elByPrefix(prefix, "GradStyleSelect"));
@@ -3150,10 +3713,12 @@ function applyConfigToControls(prefix, cfg) {
   elByPrefix(prefix, "GradStyleSelect").value = c.gradient_style;
   elByPrefix(prefix, "GradAngleInput").value = String(c.gradient_angle);
   elByPrefix(prefix, "VignetteInput").value = String(Math.round(c.vignette * 100));
+  elByPrefix(prefix, "EmblemOpacityInput").value = String(Math.round((c.emblem_opacity ?? 1.0) * 100));
   elByPrefix(prefix, "ShowEmblemChk").checked = c.show_emblem !== false;
   elByPrefix(prefix, "ShowStatusDotChk").checked = c.show_status_dot !== false;
 
   updateStudioVisibility(prefix);
+  renderEmojiStudioUI(prefix);
   readStudioConfigFromControls(prefix);
 
   // Sync artwork strip active border if present.
@@ -3178,24 +3743,43 @@ function updateTemplateToolbarUI(prefix) {
   if (badge) badge.textContent = `${userCount}/${MAX_USER_TEMPLATES}`;
   if (saveBtn) saveBtn.disabled = userCount >= MAX_USER_TEMPLATES;
 
-  const tpl = sel ? getAllPosterTemplates().find(x => x.id === sel.value) : null;
+  const isUnsaved = !sel || sel.value === UNSAVED_TEMPLATE_ID;
+  const tpl = !isUnsaved ? getAllPosterTemplates().find(x => x.id === sel.value) : null;
   if (delBtn) delBtn.disabled = !tpl || Boolean(tpl.built_in);
   if (defBtn) {
     const isDef = Boolean(tpl) && tpl.id === ms.default_template_id;
+    defBtn.disabled = !tpl;
     defBtn.classList.toggle("is-default", isDef);
     defBtn.textContent = isDef ? `✓ ${t("defaultTemplateActiveLbl")}` : t("useTemplateDefaultBtn");
   }
 }
 
-function onTemplateSelectChange(prefix) {
+function markStudioDirty(prefix) {
+  const ctx = studioCtx[prefix];
+  const cfg = readStudioConfigFromControls(prefix);
+  saveUnsavedDraft(prefix, cfg);
+  ctx.currentTemplateId = UNSAVED_TEMPLATE_ID;
+  populatePosterTemplateSelect(elByPrefix(prefix, "TemplateSelect"), UNSAVED_TEMPLATE_ID, prefix);
   updateTemplateToolbarUI(prefix);
 }
 
-function applySelectedTemplate(prefix) {
-  const sel = elByPrefix(prefix, "TemplateSelect");
-  if (!sel) return;
-  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
+function onTemplateSelect(prefix, val) {
+  const ctx = studioCtx[prefix];
+  if (!val) return;
+  if (val === UNSAVED_TEMPLATE_ID) {
+    const draft = ctx.unsavedDraft || loadUnsavedDraft(prefix);
+    ctx.currentTemplateId = UNSAVED_TEMPLATE_ID;
+    if (draft) {
+      applyConfigToControls(prefix, draft);
+    }
+    updateTemplateToolbarUI(prefix);
+    refreshStudioPreview(prefix, true);
+    return;
+  }
+  const tpl = getAllPosterTemplates().find(x => x.id === val);
   if (!tpl) return;
+  // Switching to a named template loads immediately while keeping unsavedDraft intact for undo.
+  ctx.currentTemplateId = tpl.id;
   applyConfigToControls(prefix, tpl.config);
   updateTemplateToolbarUI(prefix);
   refreshStudioPreview(prefix, true);
@@ -3226,7 +3810,7 @@ async function saveCurrentAsTemplate(prefix) {
   const btn = document.getElementById(`btn${cap}SaveTemplate`);
   if (btn) btn.disabled = true;
   try {
-    const res = await apiFetch("api/poster/settings", {
+    const res = await apiFetch("api/poster/settings?skip_job=1", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
@@ -3238,8 +3822,10 @@ async function saveCurrentAsTemplate(prefix) {
     const data = await res.json();
     if (data && data.poster_settings) state.poster_settings = data.poster_settings;
     if (input) input.value = "";
-    populatePosterTemplateSelect(elByPrefix("master", "TemplateSelect"), newId);
-    populatePosterTemplateSelect(elByPrefix("studio", "TemplateSelect"), newId);
+    clearUnsavedDraft(prefix);
+    studioCtx[prefix].currentTemplateId = newId;
+    populatePosterTemplateSelect(elByPrefix("master", "TemplateSelect"), prefix === "master" ? newId : studioCtx.master.currentTemplateId, "master");
+    populatePosterTemplateSelect(elByPrefix("studio", "TemplateSelect"), prefix === "studio" ? newId : studioCtx.studio.currentTemplateId, "studio");
     updateTemplateToolbarUI("master");
     updateTemplateToolbarUI("studio");
   } finally {
@@ -3249,7 +3835,7 @@ async function saveCurrentAsTemplate(prefix) {
 
 async function deleteSelectedTemplate(prefix) {
   const sel = elByPrefix(prefix, "TemplateSelect");
-  if (!sel || !sel.value) return;
+  if (!sel || !sel.value || sel.value === UNSAVED_TEMPLATE_ID) return;
   const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
   if (!tpl || tpl.built_in) return;
   const ms = getMasterPosterSettings();
@@ -3263,7 +3849,7 @@ async function deleteSelectedTemplate(prefix) {
     default_config: nextDefaultCfg,
     templates: nextTemplates
   };
-  const res = await apiFetch("api/poster/settings", {
+  const res = await apiFetch("api/poster/settings?skip_job=1", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
@@ -3274,15 +3860,23 @@ async function deleteSelectedTemplate(prefix) {
   }
   const data = await res.json();
   if (data && data.poster_settings) state.poster_settings = data.poster_settings;
-  populatePosterTemplateSelect(elByPrefix("master", "TemplateSelect"), nextDefaultId);
-  populatePosterTemplateSelect(elByPrefix("studio", "TemplateSelect"), nextDefaultId);
+  if (studioCtx[prefix].currentTemplateId === tpl.id) {
+    studioCtx[prefix].currentTemplateId = nextDefaultId;
+    const nextTpl = getAllPosterTemplates().find(x => x.id === nextDefaultId);
+    if (nextTpl) {
+      applyConfigToControls(prefix, nextTpl.config);
+      refreshStudioPreview(prefix, true);
+    }
+  }
+  populatePosterTemplateSelect(elByPrefix("master", "TemplateSelect"), studioCtx.master.currentTemplateId || nextDefaultId, "master");
+  populatePosterTemplateSelect(elByPrefix("studio", "TemplateSelect"), studioCtx.studio.currentTemplateId || nextDefaultId, "studio");
   updateTemplateToolbarUI("master");
   updateTemplateToolbarUI("studio");
 }
 
 async function setSelectedAsGlobalDefault(prefix) {
   const sel = elByPrefix(prefix, "TemplateSelect");
-  if (!sel || !sel.value) return;
+  if (!sel || !sel.value || sel.value === UNSAVED_TEMPLATE_ID) return;
   const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
   if (!tpl) return;
   const ms = getMasterPosterSettings();
@@ -3309,10 +3903,11 @@ async function setSelectedAsGlobalDefault(prefix) {
   applyConfigToControls(prefix, tpl.config);
   updateTemplateToolbarUI("master");
   updateTemplateToolbarUI("studio");
-  posterPreviewNonce++;
-  render();
+  globalPosterEpoch++;
+  patchAllActiveCardPosters();
   refreshStudioPreview(prefix, true);
   setActionStatus(`✓ ${t("masterSettingsSaved")}`, "ok", false);
+  startJobPolling();
 }
 
 function setStudioAlign(prefix, align) {
@@ -3323,6 +3918,7 @@ function setStudioAlign(prefix, align) {
     autoChk.checked = align === "fit";
   }
   updateStudioVisibility(prefix);
+  markStudioDirty(prefix);
   refreshStudioPreview(prefix, true);
 }
 
@@ -3334,12 +3930,14 @@ function onAutoFitToggle(prefix, checked) {
     ctx.align = "left";
   }
   updateStudioVisibility(prefix);
+  markStudioDirty(prefix);
   refreshStudioPreview(prefix, true);
 }
 
 function setStudioBgType(prefix, bgType) {
   studioCtx[prefix].bgType = bgType === "gradient" ? "gradient" : "artwork";
   updateStudioVisibility(prefix);
+  markStudioDirty(prefix);
   refreshStudioPreview(prefix, true);
 }
 
@@ -3349,6 +3947,7 @@ function resetStudioAutoArtwork(prefix) {
   const strip = elByPrefix(prefix, "ArtworkStrip");
   if (strip) strip.querySelectorAll(".artwork-thumb-btn").forEach(b => b.classList.remove("selected"));
   updateStudioVisibility(prefix);
+  markStudioDirty(prefix);
   refreshStudioPreview(prefix, true);
 }
 
@@ -3369,6 +3968,7 @@ async function onArtworkThumbClick(prefix, url, btnEl) {
     ctx.artworkURL = url;
     ctx.bgType = "artwork";
     updateStudioVisibility(prefix);
+    markStudioDirty(prefix);
     refreshStudioPreview(prefix, true);
     if (statusEl) statusEl.textContent = `✓ ${t("posterBgApplied")}`;
     return;
@@ -3391,7 +3991,7 @@ async function onArtworkThumbClick(prefix, url, btnEl) {
     }
     ctx.bgType = "gradient";
     updateStudioVisibility(prefix);
-    readStudioConfigFromControls(prefix);
+    markStudioDirty(prefix);
     refreshStudioPreview(prefix, true);
     if (statusEl) statusEl.textContent = `✓ ${t("posterColorsApplied")}`;
   } catch (e) {
@@ -3444,7 +4044,7 @@ function onPosterStudioInput(prefix) {
       if (txtEl) txtEl.value = getEffectiveRuleTitle(activePosterListId, getRule(activePosterListId));
     }
   }
-  readStudioConfigFromControls(prefix);
+  markStudioDirty(prefix);
   refreshStudioPreview(prefix, false);
 }
 
@@ -3505,13 +4105,30 @@ function openMasterSettingsModal() {
   const ms = getMasterPosterSettings();
   studioCtx.master.listId = 0;
   studioCtx.master.artworkMode = "bg";
+  studioCtx.master.selectedEmojiId = null;
   applyPosterStudioTranslations();
 
   const elEn = document.getElementById("masterPosterEnabledDefault");
   if (elEn) elEn.checked = ms.enabled_by_default !== false;
 
+  const picker = document.getElementById("masterEmojiPicker");
+  if (picker) picker.classList.add("hidden");
+
+  const storedDraft = loadUnsavedDraft("master");
+  const baseTpl = getAllPosterTemplates().find(x => x.id === ms.default_template_id);
+  const differsFromTpl = !baseTpl || !posterConfigsEqual(ms.default_config, baseTpl.config);
+
+  let initialSelId = ms.default_template_id || "nexus-standard";
+  if (differsFromTpl) {
+    saveUnsavedDraft("master", ms.default_config);
+    initialSelId = UNSAVED_TEMPLATE_ID;
+  } else if (storedDraft) {
+    studioCtx.master.unsavedDraft = storedDraft;
+  }
+  studioCtx.master.currentTemplateId = initialSelId;
+
   applyConfigToControls("master", ms.default_config);
-  populatePosterTemplateSelect(document.getElementById("masterTemplateSelect"), ms.default_template_id);
+  populatePosterTemplateSelect(document.getElementById("masterTemplateSelect"), initialSelId, "master");
   const tplIn = document.getElementById("masterTemplateNameInput");
   if (tplIn) tplIn.value = "";
   updateTemplateToolbarUI("master");
@@ -3537,10 +4154,10 @@ async function saveMasterSettings() {
     const ms = getMasterPosterSettings();
     const cfg = readStudioConfigFromControls("master");
     const selTplId = document.getElementById("masterTemplateSelect")?.value || ms.default_template_id || "nexus-standard";
-    const matchedTpl = getAllPosterTemplates().find(x => x.id === selTplId);
-    const nextDefaultId = matchedTpl && JSON.stringify(normalizeClientPosterConfig(matchedTpl.config)) === JSON.stringify(cfg)
+    const matchedTpl = selTplId !== UNSAVED_TEMPLATE_ID ? getAllPosterTemplates().find(x => x.id === selTplId) : null;
+    const nextDefaultId = matchedTpl && posterConfigsEqual(matchedTpl.config, cfg)
       ? matchedTpl.id
-      : ms.default_template_id;
+      : (ms.default_template_id || "nexus-standard");
     const payload = {
       schema_version: 2,
       enabled_by_default: Boolean(document.getElementById("masterPosterEnabledDefault")?.checked),
@@ -3559,9 +4176,9 @@ async function saveMasterSettings() {
     }
     const data = await res.json();
     if (data && data.poster_settings) state.poster_settings = data.poster_settings;
-    posterPreviewNonce++;
+    globalPosterEpoch++;
     closeMasterSettingsModal();
-    render();
+    patchAllActiveCardPosters();
     setActionStatus(`✓ ${t("masterSettingsSaved")}`, "ok", false);
     startJobPolling();
   } finally {
@@ -3576,10 +4193,10 @@ async function regenerateAllPosters() {
     const ms = getMasterPosterSettings();
     const cfg = readStudioConfigFromControls("master");
     const selTplId = document.getElementById("masterTemplateSelect")?.value || ms.default_template_id || "nexus-standard";
-    const matchedTpl = getAllPosterTemplates().find(x => x.id === selTplId);
-    const nextDefaultId = matchedTpl && JSON.stringify(normalizeClientPosterConfig(matchedTpl.config)) === JSON.stringify(cfg)
+    const matchedTpl = selTplId !== UNSAVED_TEMPLATE_ID ? getAllPosterTemplates().find(x => x.id === selTplId) : null;
+    const nextDefaultId = matchedTpl && posterConfigsEqual(matchedTpl.config, cfg)
       ? matchedTpl.id
-      : ms.default_template_id;
+      : (ms.default_template_id || "nexus-standard");
     const payload = {
       schema_version: 2,
       enabled_by_default: Boolean(document.getElementById("masterPosterEnabledDefault")?.checked),
@@ -3587,7 +4204,7 @@ async function regenerateAllPosters() {
       default_config: cfg,
       templates: (ms.templates || []).filter(x => !x.built_in)
     };
-    const saveRes = await apiFetch("api/poster/settings", {
+    const saveRes = await apiFetch("api/poster/settings?skip_job=1", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
@@ -3604,11 +4221,10 @@ async function regenerateAllPosters() {
       setActionStatus(await regRes.text(), "err", false);
       return;
     }
-    posterPreviewNonce++;
+    globalPosterEpoch++;
     closeMasterSettingsModal();
     state.job = { running: true, kind: "posters", detail: "" };
     applyJobUI();
-    render();
     startJobPolling();
   } finally {
     if (btn) btn.disabled = false;
@@ -3619,6 +4235,7 @@ function openPosterModal(listId) {
   activePosterListId = listId;
   studioCtx.studio.listId = listId;
   studioCtx.studio.artworkMode = "bg";
+  studioCtx.studio.selectedEmojiId = null;
 
   const rule = getRule(listId);
   const master = getMasterPosterSettings();
@@ -3627,21 +4244,37 @@ function openPosterModal(listId) {
 
   setTextById("posterModalSub", colTitle);
 
+  const picker = document.getElementById("studioEmojiPicker");
+  if (picker) picker.classList.add("hidden");
+
   const autoTitle = isPosterAutoTitle(rule);
   document.getElementById("posterAutoTitleChk").checked = autoTitle;
   document.getElementById("posterTextInput").value = autoTitle ? colTitle : ((rule.poster_text || "").trim() || colTitle);
 
   let initialCfg = master.default_config;
+  const selTplId = rule.poster_template_id || master.default_template_id || "nexus-standard";
   if (!isPosterUseDefault(rule) && rule.poster_custom) {
     initialCfg = rule.poster_custom;
   } else if (rule.poster_template_id) {
     const foundTpl = getAllPosterTemplates().find(x => x.id === rule.poster_template_id);
     if (foundTpl) initialCfg = foundTpl.config;
   }
-  applyConfigToControls("studio", initialCfg);
 
-  const selTplId = rule.poster_template_id || master.default_template_id || "nexus-standard";
-  populatePosterTemplateSelect(document.getElementById("studioTemplateSelect"), selTplId);
+  const storedDraft = loadUnsavedDraft("studio");
+  const baseTpl = getAllPosterTemplates().find(x => x.id === selTplId);
+  const differsFromTpl = !isPosterUseDefault(rule) && (!baseTpl || !posterConfigsEqual(initialCfg, baseTpl.config));
+
+  let dropdownId = selTplId;
+  if (differsFromTpl) {
+    saveUnsavedDraft("studio", initialCfg);
+    dropdownId = UNSAVED_TEMPLATE_ID;
+  } else if (storedDraft) {
+    studioCtx.studio.unsavedDraft = storedDraft;
+  }
+  studioCtx.studio.currentTemplateId = dropdownId;
+
+  applyConfigToControls("studio", initialCfg);
+  populatePosterTemplateSelect(document.getElementById("studioTemplateSelect"), dropdownId, "studio");
   const tplIn = document.getElementById("studioTemplateNameInput");
   if (tplIn) tplIn.value = "";
   updateTemplateToolbarUI("studio");
@@ -3673,14 +4306,17 @@ async function savePosterModal() {
     const autoTitle = Boolean(document.getElementById("posterAutoTitleChk")?.checked);
     const rawTxt = (document.getElementById("posterTextInput")?.value || "").trim();
     const selTplId = document.getElementById("studioTemplateSelect")?.value || ms.default_template_id;
+    const effectiveTplId = selTplId === UNSAVED_TEMPLATE_ID
+      ? (ms.default_template_id || "nexus-standard")
+      : selTplId;
 
     r.poster_enabled = true;
     r.poster_auto_title = autoTitle;
     r.poster_text = autoTitle ? "" : (rawTxt || getEffectiveRuleTitle(listId, r));
 
     const matchesMasterDefault =
-      selTplId === ms.default_template_id &&
-      JSON.stringify(normalizeClientPosterConfig(ms.default_config)) === JSON.stringify(cfg);
+      effectiveTplId === ms.default_template_id &&
+      posterConfigsEqual(ms.default_config, cfg);
 
     if (matchesMasterDefault) {
       r.poster_use_default = true;
@@ -3688,15 +4324,16 @@ async function savePosterModal() {
       r.poster_custom = null;
     } else {
       r.poster_use_default = false;
-      r.poster_template_id = selTplId;
+      r.poster_template_id = effectiveTplId;
       r.poster_custom = cfg;
     }
 
-    posterPreviewNonce++;
+    cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
     await saveRule(r);
-    posterPreviewNonce++;
+    cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
     closePosterModal();
-    render();
+    preloadAndSwapCardPoster(listId, getCardPosterSrc(listId, r));
+    patchVisibleCardsFromState();
     if (r.enabled) {
       await syncNow(listId);
     }

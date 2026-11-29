@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Usa questo modello come predefinito",
   "defaultTemplateActiveLbl": "Modello predefinito",
   "maxUserTemplatesErr": "Limite massimo di {max} modelli utente raggiunto",
-  "posterBgApplied": "Copertina impostata come sfondo"
+  "posterBgApplied": "Copertina impostata come sfondo",
+  "fontCatCinema": "Cinema e Display",
+  "fontCatSans": "Sans-serif",
+  "fontCatSerif": "Serif e Slab",
+  "fontCatOther": "Altro",
+  "unsavedTemplateOption": "Modello non salvato",
+  "posterEmblemOpacityLbl": "Opacità emblema Nexus",
+  "posterEmojisBtn": "Emoji",
+  "emojiDragHint": "Trascina direttamente sull'anteprima",
+  "clearBtn": "Cancella",
+  "posterEmojiScaleLbl": "Dimensione",
+  "posterEmojiRotLbl": "Rotazione",
+  "posterEmojiZLbl": "Ordine",
+  "emojiAboveTextBtn": "Sopra il testo",
+  "emojiBelowTextBtn": "Sotto il testo",
+  "maxEmojisErr": "Raggiunto il massimo di {max} livelli emoji"
 }

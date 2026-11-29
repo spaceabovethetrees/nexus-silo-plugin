@@ -124,6 +124,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			PosterSettings:         normalizePosterMasterSettings(a.state.PosterSettings),
 			BuiltinPosterTemplates: BuiltinPosterTemplates(),
 			PosterFonts:            GetPosterFontCatalog(),
+			PosterEmojis:           GetPosterEmojiCatalog(),
 			RateLimit:              a.state.RateLimit,
 			Profile:                a.state.Profile,
 			Stats:                  a.state.Stats,
@@ -593,7 +594,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if hasSiloKey {
+		skipJob := r.URL.Query().Get("skip_job") == "1" || r.URL.Query().Get("skip_job") == "true"
+		if hasSiloKey && !skipJob {
 			a.enqueueJob(JobRequest{Kind: "posters", SingleListID: 0})
 		}
 		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Poster Designer Master Settings (default_enabled=%v, template=%s)", *normalized.EnabledByDefault, normalized.DefaultTemplateID), "")
@@ -705,6 +707,21 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		a.cacheEpoch++
 		a.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
+	})
+
+	mux.HandleFunc("GET /api/poster/emoji", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("code")
+		if q == "" {
+			q = r.URL.Query().Get("emoji")
+		}
+		pngBytes, ok := getEmojiPNGBytes(q)
+		if !ok {
+			http.Error(w, "emoji not found", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		_, _ = w.Write(pngBytes)
 	})
 
 	return mux

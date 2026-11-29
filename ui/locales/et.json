@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Kasuta seda malli vaikimisi",
   "defaultTemplateActiveLbl": "Vaikemall",
   "maxUserTemplatesErr": "Lubatud on kuni {max} kasutajamalli",
-  "posterBgApplied": "Kaanepilt valitud taustaks"
+  "posterBgApplied": "Kaanepilt valitud taustaks",
+  "fontCatCinema": "Kino ja pealkirjad",
+  "fontCatSans": "Sans-serif",
+  "fontCatSerif": "Serif ja Slab",
+  "fontCatOther": "Muud",
+  "unsavedTemplateOption": "Salvestamata mall",
+  "posterEmblemOpacityLbl": "Nexuse embleemi läbipaistmatus",
+  "posterEmojisBtn": "Emojid",
+  "emojiDragHint": "Lohista otse eelvaatel",
+  "clearBtn": "Tühjenda",
+  "posterEmojiScaleLbl": "Suurus",
+  "posterEmojiRotLbl": "Pööramine",
+  "posterEmojiZLbl": "Järjekord",
+  "emojiAboveTextBtn": "Teksti kohal",
+  "emojiBelowTextBtn": "Teksti all",
+  "maxEmojisErr": "Maksimaalselt {max} emoji kihti on lisatud"
 }

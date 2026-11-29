@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Ορισμός προτύπου ως προεπιλογή",
   "defaultTemplateActiveLbl": "Προεπιλεγμένο πρότυπο",
   "maxUserTemplatesErr": "Όριο {max} αποθηκευμένων προτύπων χρήστη",
-  "posterBgApplied": "Το εξώφυλλο ορίστηκε ως φόντο"
+  "posterBgApplied": "Το εξώφυλλο ορίστηκε ως φόντο",
+  "fontCatCinema": "Σινεμά & Τίτλοι",
+  "fontCatSans": "Χωρίς πατούρες (Sans)",
+  "fontCatSerif": "Με πατούρες & Slab",
+  "fontCatOther": "Άλλα",
+  "unsavedTemplateOption": "Μη αποθηκευμένο πρότυπο",
+  "posterEmblemOpacityLbl": "Αδιαφάνεια εμβλήματος Nexus",
+  "posterEmojisBtn": "Emoji",
+  "emojiDragHint": "Σύρετε απευθείας στην προεπισκόπηση",
+  "clearBtn": "Εκκαθάριση",
+  "posterEmojiScaleLbl": "Μέγεθος",
+  "posterEmojiRotLbl": "Περιστροφή",
+  "posterEmojiZLbl": "Σειρά",
+  "emojiAboveTextBtn": "Πάνω από το κείμενο",
+  "emojiBelowTextBtn": "Κάτω από το κείμενο",
+  "maxEmojisErr": "Επιτεύχθηκε το όριο των {max} επιπέδων emoji"
 }

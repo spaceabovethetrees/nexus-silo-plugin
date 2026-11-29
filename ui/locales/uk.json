@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Зробити шаблоном за замовчуванням",
   "defaultTemplateActiveLbl": "Шаблон за замовчуванням",
   "maxUserTemplatesErr": "Досягнуто максимум у {max} шаблонів користувача",
-  "posterBgApplied": "Обкладинку обрано тлом"
+  "posterBgApplied": "Обкладинку обрано тлом",
+  "fontCatCinema": "Кіно та заголовки",
+  "fontCatSans": "Без засічок (Sans)",
+  "fontCatSerif": "Із засічками та Slab",
+  "fontCatOther": "Інші",
+  "unsavedTemplateOption": "Незбережений шаблон",
+  "posterEmblemOpacityLbl": "Непрозорість емблеми Nexus",
+  "posterEmojisBtn": "Емодзі",
+  "emojiDragHint": "Перетягуйте прямо на перегляді",
+  "clearBtn": "Очистити",
+  "posterEmojiScaleLbl": "Розмір",
+  "posterEmojiRotLbl": "Оберт",
+  "posterEmojiZLbl": "Порядок",
+  "emojiAboveTextBtn": "Над текстом",
+  "emojiBelowTextBtn": "Під текстом",
+  "maxEmojisErr": "Досягнуто ліміт шарів емодзі: {max}"
 }

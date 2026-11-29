@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "تعيين هذا القالب كافتراضي",
   "defaultTemplateActiveLbl": "القالب الافتراضي",
   "maxUserTemplatesErr": "تم الوصول إلى الحد الأقصى وهو {max} قوالب",
-  "posterBgApplied": "تم تعيين الغلاف كخلفية"
+  "posterBgApplied": "تم تعيين الغلاف كخلفية",
+  "fontCatCinema": "سينما وعناوين",
+  "fontCatSans": "بلا زوائد (Sans-Serif)",
+  "fontCatSerif": "بزوائد وSlab",
+  "fontCatOther": "أخرى",
+  "unsavedTemplateOption": "قالب غير محفوظ",
+  "posterEmblemOpacityLbl": "عتامة شعار Nexus",
+  "posterEmojisBtn": "الرموز التعبيرية",
+  "emojiDragHint": "اسحب مباشرة على المعاينة",
+  "clearBtn": "مسح",
+  "posterEmojiScaleLbl": "الحجم",
+  "posterEmojiRotLbl": "التدوير",
+  "posterEmojiZLbl": "الترتيب",
+  "emojiAboveTextBtn": "فوق النص",
+  "emojiBelowTextBtn": "تحت النص",
+  "maxEmojisErr": "تم الوصول للحد الأقصى {max} من طبقات الرموز"
 }

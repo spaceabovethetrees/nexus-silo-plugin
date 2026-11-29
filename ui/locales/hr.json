@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Koristi ovaj predložak kao zadani",
   "defaultTemplateActiveLbl": "Zadani predložak",
   "maxUserTemplatesErr": "Dosegnuto ograničenje od {max} korisničkih predložaka",
-  "posterBgApplied": "Naslovnica postavljena kao pozadina"
+  "posterBgApplied": "Naslovnica postavljena kao pozadina",
+  "fontCatCinema": "Kino i naslovi",
+  "fontCatSans": "Bez serifa",
+  "fontCatSerif": "Serif i Slab",
+  "fontCatOther": "Ostalo",
+  "unsavedTemplateOption": "Nespremljeni predložak",
+  "posterEmblemOpacityLbl": "Prozirnost Nexus amblema",
+  "posterEmojisBtn": "Emojiji",
+  "emojiDragHint": "Povucite izravno na pregledu",
+  "clearBtn": "Očisti",
+  "posterEmojiScaleLbl": "Veličina",
+  "posterEmojiRotLbl": "Rotacija",
+  "posterEmojiZLbl": "Redoslijed",
+  "emojiAboveTextBtn": "Iznad teksta",
+  "emojiBelowTextBtn": "Ispod teksta",
+  "maxEmojisErr": "Dosegnuto je najviše {max} emoji slojeva"
 }

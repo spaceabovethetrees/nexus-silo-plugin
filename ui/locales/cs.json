@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Použít tuto šablonu jako výchozí",
   "defaultTemplateActiveLbl": "Výchozí šablona",
   "maxUserTemplatesErr": "Dosažen limit {max} vlastních šablon",
-  "posterBgApplied": "Obal vybrán jako pozadí"
+  "posterBgApplied": "Obal vybrán jako pozadí",
+  "fontCatCinema": "Filmové a titulkové",
+  "fontCatSans": "Bezpatkové",
+  "fontCatSerif": "Patkové a Slab",
+  "fontCatOther": "Ostatní",
+  "unsavedTemplateOption": "Neuložená šablona",
+  "posterEmblemOpacityLbl": "Krytí emblému Nexus",
+  "posterEmojisBtn": "Emoji",
+  "emojiDragHint": "Přetáhněte přímo na náhledu",
+  "clearBtn": "Vymazat",
+  "posterEmojiScaleLbl": "Velikost",
+  "posterEmojiRotLbl": "Otočení",
+  "posterEmojiZLbl": "Pořadí",
+  "emojiAboveTextBtn": "Nad textem",
+  "emojiBelowTextBtn": "Pod textem",
+  "maxEmojisErr": "Dosaženo maxima {max} vrstev emoji"
 }

@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Сделать шаблоном по умолчанию",
   "defaultTemplateActiveLbl": "Шаблон по умолчанию",
   "maxUserTemplatesErr": "Достигнут лимит в {max} пользовательских шаблонов",
-  "posterBgApplied": "Обложка выбрана фоном"
+  "posterBgApplied": "Обложка выбрана фоном",
+  "fontCatCinema": "Кино и заголовки",
+  "fontCatSans": "Без засечек (Sans)",
+  "fontCatSerif": "С засечками и Slab",
+  "fontCatOther": "Другие",
+  "unsavedTemplateOption": "Несохранённый шаблон",
+  "posterEmblemOpacityLbl": "Непрозрачность эмблемы Nexus",
+  "posterEmojisBtn": "Эмодзи",
+  "emojiDragHint": "Перетаскивайте прямо на превью",
+  "clearBtn": "Очистить",
+  "posterEmojiScaleLbl": "Размер",
+  "posterEmojiRotLbl": "Поворот",
+  "posterEmojiZLbl": "Порядок",
+  "emojiAboveTextBtn": "Над текстом",
+  "emojiBelowTextBtn": "Под текстом",
+  "maxEmojisErr": "Достигнут лимит слоёв эмодзи: {max}"
 }

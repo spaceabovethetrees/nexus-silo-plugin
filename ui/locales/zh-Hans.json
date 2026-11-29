@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "将此模板设为默认",
   "defaultTemplateActiveLbl": "默认模板",
   "maxUserTemplatesErr": "最多只能保存 {max} 个用户模板",
-  "posterBgApplied": "已选为模糊背景"
+  "posterBgApplied": "已选为模糊背景",
+  "fontCatCinema": "影院与标题",
+  "fontCatSans": "无衬线体 (Sans-Serif)",
+  "fontCatSerif": "衬线与粗衬线",
+  "fontCatOther": "其他",
+  "unsavedTemplateOption": "未保存的模板",
+  "posterEmblemOpacityLbl": "Nexus 徽标不透明度",
+  "posterEmojisBtn": "表情符号",
+  "emojiDragHint": "直接在预览图上拖动",
+  "clearBtn": "清除",
+  "posterEmojiScaleLbl": "大小",
+  "posterEmojiRotLbl": "旋转",
+  "posterEmojiZLbl": "层级",
+  "emojiAboveTextBtn": "置于文字上方",
+  "emojiBelowTextBtn": "置于文字下方",
+  "maxEmojisErr": "已达最多 {max} 个表情图层上限"
 }

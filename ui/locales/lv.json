@@ -264,5 +264,20 @@
   "useTemplateDefaultBtn": "Iestatīt kā noklusējuma veidni",
   "defaultTemplateActiveLbl": "Noklusējuma veidne",
   "maxUserTemplatesErr": "Sasniegts {max} lietotāja veidņu limits",
-  "posterBgApplied": "Vāks izvēlēts kā fons"
+  "posterBgApplied": "Vāks izvēlēts kā fons",
+  "fontCatCinema": "Kino un virsraksti",
+  "fontCatSans": "Bezserifu (Sans)",
+  "fontCatSerif": "Serifu un Slab",
+  "fontCatOther": "Citi",
+  "unsavedTemplateOption": "Nesaglabāta veidne",
+  "posterEmblemOpacityLbl": "Nexus emblēmas necaurredzamība",
+  "posterEmojisBtn": "Emocijzīmes",
+  "emojiDragHint": "Velciet tieši priekšskatījumā",
+  "clearBtn": "Notīrīt",
+  "posterEmojiScaleLbl": "Izmērs",
+  "posterEmojiRotLbl": "Pagrieziens",
+  "posterEmojiZLbl": "Secība",
+  "emojiAboveTextBtn": "Virs teksta",
+  "emojiBelowTextBtn": "Zem teksta",
+  "maxEmojisErr": "Sasniegts maksimums — {max} emocijzīmju slāņi"
 }
