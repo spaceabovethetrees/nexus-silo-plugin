@@ -1,9 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -1721,5 +1728,218 @@ func TestTwoWayCollectionDescriptionSyncAndBoilerplateCleanup(t *testing.T) {
 	}
 	if siloDesc != newUpstream {
 		t.Fatalf("expected updated upstream %q synced to Silo, got %q (patches=%v)", newUpstream, siloDesc, patchedDescs)
+	}
+}
+
+func TestPosterEngineFontsRenderAndHash(t *testing.T) {
+	fonts, err := loadParsedFonts()
+	if err != nil {
+		t.Fatalf("loadParsedFonts failed: %v", err)
+	}
+	catalog := GetPosterFontCatalog()
+	if len(catalog) != 9 {
+		t.Fatalf("expected 9 bundled fonts, got %d", len(catalog))
+	}
+	for _, info := range catalog {
+		if fonts[info.ID] == nil {
+			t.Fatalf("missing parsed font for catalog ID %q", info.ID)
+		}
+	}
+
+	// Verify 44-rune truncation appends "..." cleanly.
+	longTitle := strings.Repeat("Supercalifragilisticexpialidocious ", 3)
+	trunc := truncatePosterTitle(longTitle, posterMaxTitleRunes)
+	if len([]rune(trunc)) > posterMaxTitleRunes || !strings.HasSuffix(trunc, "...") {
+		t.Fatalf("expected <= %d runes ending with ellipsis, got %q (len=%d)", posterMaxTitleRunes, trunc, len([]rune(trunc)))
+	}
+
+	// Render multiple built-in templates and check 1000x1500 JPEG output.
+	for _, tpl := range BuiltinPosterTemplates() {
+		spec := CollectionPosterSpec{
+			Text:            "Best 4K Sci-Fi & Cyberpunk Cinema Picks",
+			Config:          tpl.Config,
+			SyncEnabled:     true,
+			AutoSyncLibrary: true,
+		}
+		jpgBytes, err := RenderPosterJPEG(spec)
+		if err != nil {
+			t.Fatalf("RenderPosterJPEG(%s) failed: %v", tpl.ID, err)
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(jpgBytes))
+		if err != nil {
+			t.Fatalf("jpeg.DecodeConfig(%s) failed: %v", tpl.ID, err)
+		}
+		if cfg.Width != posterWidth || cfg.Height != posterHeight {
+			t.Fatalf("expected %dx%d JPEG, got %dx%d", posterWidth, posterHeight, cfg.Width, cfg.Height)
+		}
+	}
+
+	// Verify status indicator colors & hash determinism across state variants.
+	base := CollectionPosterSpec{
+		Text:            "Top Thrillers",
+		Config:          defaultPosterConfig(),
+		SyncEnabled:     true,
+		AutoSyncLibrary: true,
+	}
+	h1 := ComputePosterSpecHash(base)
+	h1Again := ComputePosterSpecHash(base)
+	if h1 != h1Again || len(h1) != 64 {
+		t.Fatalf("expected deterministic 64-char sha256 hash, got %q vs %q", h1, h1Again)
+	}
+
+	manual := base
+	manual.AutoSyncLibrary = false
+	paused := base
+	paused.SyncEnabled = false
+	autoHook := base
+	autoHook.AutomateState = "queue_active"
+	if ComputePosterSpecHash(manual) == h1 || ComputePosterSpecHash(paused) == h1 || ComputePosterSpecHash(autoHook) == h1 {
+		t.Fatal("expected ComputePosterSpecHash to differentiate SyncEnabled, AutoSyncLibrary, and AutomateState")
+	}
+
+	if got := resolveStatusDotColor(base); got != (color.NRGBA{R: 34, G: 197, B: 94, A: 191}) {
+		t.Fatalf("unexpected green dot color: %+v", got)
+	}
+	if got := resolveStatusDotColor(manual); got != (color.NRGBA{R: 59, G: 130, B: 246, A: 191}) {
+		t.Fatalf("unexpected blue dot color: %+v", got)
+	}
+	if got := resolveStatusDotColor(paused); got != (color.NRGBA{R: 156, G: 163, B: 175, A: 191}) {
+		t.Fatalf("unexpected grey dot color: %+v", got)
+	}
+}
+
+func TestPosterPaletteExtraction(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 80, 120))
+	for y := 0; y < 120; y++ {
+		for x := 0; x < 80; x++ {
+			if y < 60 {
+				img.SetRGBA(x, y, color.RGBA{R: 180, G: 32, B: 64, A: 255})
+			} else {
+				img.SetRGBA(x, y, color.RGBA{R: 28, G: 76, B: 165, A: 255})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatalf("encode synthetic jpeg: %v", err)
+	}
+	pri, sec, err := extractPaletteFromImageBytes(buf.Bytes())
+	if err != nil {
+		t.Fatalf("extractPaletteFromImageBytes failed: %v", err)
+	}
+	if !strings.HasPrefix(pri, "#") || len(pri) != 7 || !strings.HasPrefix(sec, "#") || len(sec) != 7 {
+		t.Fatalf("expected #RRGGBB colors, got primary=%q secondary=%q", pri, sec)
+	}
+}
+
+func TestSiloPosterUploadDeleteAndHTTPRoutes(t *testing.T) {
+	var uploadedMethod, uploadedPath, uploadedField, uploadedPartType string
+	var uploadedBytes []byte
+	var deletedMethod, deletedPath, deletedQuery string
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/v2/admin/collections/col-42/poster" {
+				uploadedMethod = r.Method
+				uploadedPath = r.URL.Path
+				_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				if err != nil {
+					t.Fatalf("parse multipart content-type: %v", err)
+				}
+				mr := multipart.NewReader(r.Body, params["boundary"])
+				part, err := mr.NextPart()
+				if err != nil {
+					t.Fatalf("read multipart part: %v", err)
+				}
+				uploadedField = part.FormName()
+				uploadedPartType = part.Header.Get("Content-Type")
+				uploadedBytes, _ = io.ReadAll(part)
+				rec := httptest.NewRecorder()
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.WriteString(`{"poster_is_collage":false,"poster_url":"/api/v2/collections/col-42/poster"}`)
+				return rec.Result(), nil
+			}
+			if r.URL.Path == "/api/v2/admin/collections/col-42/image" {
+				deletedMethod = r.Method
+				deletedPath = r.URL.Path
+				deletedQuery = r.URL.RawQuery
+				rec := httptest.NewRecorder()
+				rec.WriteHeader(http.StatusNoContent)
+				return rec.Result(), nil
+			}
+			rec := httptest.NewRecorder()
+			rec.WriteHeader(http.StatusNotFound)
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:      filepath.Join(tmpDir, "state.json"),
+		logPath:        filepath.Join(tmpDir, "sync.log"),
+		siloCli:        cli,
+		httpCli:        cli,
+		logger:         hclog.NewNullLogger(),
+		seenEvents:     make(map[string]time.Time),
+		jobQueue:       make(chan JobRequest, 4),
+		state: PluginState{
+			SiloBaseURL: "https://mock.silo.local",
+			SiloAPIKey:  "silo-secret",
+			Rules:       make(map[int]*ListSyncRule),
+		},
+	}
+
+	sampleJPG, err := RenderPosterJPEG(CollectionPosterSpec{
+		Text:            "Criterion Favorites",
+		Config:          defaultPosterConfig(),
+		SyncEnabled:     true,
+		AutoSyncLibrary: true,
+	})
+	if err != nil {
+		t.Fatalf("RenderPosterJPEG failed: %v", err)
+	}
+
+	isCollage, posterURL, err := app.UploadCollectionPoster(context.Background(), "col-42", sampleJPG)
+	if err != nil {
+		t.Fatalf("UploadCollectionPoster failed: %v", err)
+	}
+	if uploadedMethod != http.MethodPut || uploadedPath != "/api/v2/admin/collections/col-42/poster" {
+		t.Fatalf("unexpected upload target: %s %s", uploadedMethod, uploadedPath)
+	}
+	if uploadedField != "image" || uploadedPartType != "image/jpeg" || !bytes.Equal(uploadedBytes, sampleJPG) {
+		t.Fatalf("unexpected multipart payload: field=%q type=%q bytes=%d", uploadedField, uploadedPartType, len(uploadedBytes))
+	}
+	if isCollage || posterURL == "" {
+		t.Fatalf("expected custom poster metadata returned, got isCollage=%v url=%q", isCollage, posterURL)
+	}
+
+	if err := app.DeleteCollectionPoster(context.Background(), "col-42"); err != nil {
+		t.Fatalf("DeleteCollectionPoster failed: %v", err)
+	}
+	if deletedMethod != http.MethodDelete || deletedPath != "/api/v2/admin/collections/col-42/image" || deletedQuery != "type=poster" {
+		t.Fatalf("unexpected delete call: %s %s?%s", deletedMethod, deletedPath, deletedQuery)
+	}
+
+	// Verify POST /api/poster/preview and PUT /api/poster/settings HTTP handlers.
+	mux := app.buildHTTPMux()
+	prevReq := httptest.NewRequest(http.MethodPost, "/api/poster/preview", strings.NewReader(`{"text":"4K Sci-Fi Classics","sync_enabled":true,"auto_sync_library":true,"config":{"font_family":"oswald","align":"left"}}`))
+	prevRec := httptest.NewRecorder()
+	mux.ServeHTTP(prevRec, prevReq)
+	if prevRec.Code != http.StatusOK || prevRec.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("POST /api/poster/preview failed: status=%d type=%q", prevRec.Code, prevRec.Header().Get("Content-Type"))
+	}
+	cfg, err := jpeg.DecodeConfig(prevRec.Body)
+	if err != nil || cfg.Width != posterWidth || cfg.Height != posterHeight {
+		t.Fatalf("POST /api/poster/preview did not return %dx%d JPEG: %v (%+v)", posterWidth, posterHeight, err, cfg)
+	}
+
+	setReq := httptest.NewRequest(http.MethodPut, "/api/poster/settings", strings.NewReader(`{"enabled_by_default":false,"default_template_id":"crimson-noir","default_config":{"font_family":"bebas","primary_color":"#111111","secondary_color":"#661122","text_color":"#ffffff"}}`))
+	setRec := httptest.NewRecorder()
+	mux.ServeHTTP(setRec, setReq)
+	if setRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/poster/settings failed: status=%d body=%s", setRec.Code, setRec.Body.String())
+	}
+	if app.state.PosterSettings.DefaultTemplateID != "crimson-noir" || app.state.PosterSettings.EnabledByDefault == nil || *app.state.PosterSettings.EnabledByDefault {
+		t.Fatalf("expected updated Master Settings persisted, got %+v", app.state.PosterSettings)
 	}
 }

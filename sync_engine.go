@@ -152,6 +152,9 @@ func (a *App) runJobWorker() {
 		case "sync":
 			a.setJobStatus(true, "sync", "Syncing collections...", "")
 			err = a.SyncAllEnabled(ctx, req.SingleListID, req.Trigger)
+		case "posters":
+			a.setJobStatus(true, "posters", "Updating collection posters...", "")
+			err = a.RegenerateAllActivePosters(ctx, req.SingleListID != 0)
 		}
 		cancel()
 
@@ -511,6 +514,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		if colID == "" {
 			colID = byMgmtKey[mgmtKey]
 		}
+		isNewCollection := colID == ""
 
 		primaryLib := ""
 		if len(rule.LibraryIDs) > 0 {
@@ -649,6 +653,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		}
 
 		a.recordRuleStatus(rule.ListID, category, colID, len(orderedContentIDs), len(items), posters, "OK")
+		a.syncCollectionPosterIfNeeded(ctx, rule.ListID, meta, hasMeta, colID, isNewCollection, false)
 		a.writeLog("INFO", "SYNC", fmt.Sprintf("Synced '%s' (#%d): %d/%d matched in Silo (+%d, -%d)", title, rule.ListID, len(orderedContentIDs), len(items), addedCount, removedCount), "")
 	}
 
@@ -689,4 +694,101 @@ func (a *App) recordRuleStatus(listID int, category, colID string, matched int, 
 		}
 	}
 	_ = a.saveStateLocked()
+}
+
+func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta MDBListMeta, hasMeta bool, colID string, isNewCollection, force bool) {
+	if colID == "" {
+		return
+	}
+	a.mu.RLock()
+	rulePtr := a.state.Rules[listID]
+	if rulePtr == nil {
+		a.mu.RUnlock()
+		return
+	}
+	ruleCopy := *rulePtr
+	if rulePtr.PosterCustom != nil {
+		cpCfg := *rulePtr.PosterCustom
+		ruleCopy.PosterCustom = &cpCfg
+	}
+	master := normalizePosterMasterSettings(a.state.PosterSettings)
+	autoSyncLibrary := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
+	a.mu.RUnlock()
+
+	if !isPosterEnabledForRule(&ruleCopy, master) {
+		if ruleCopy.PendingPosterPush {
+			a.mu.Lock()
+			if r := a.state.Rules[listID]; r != nil {
+				r.PendingPosterPush = false
+				_ = a.saveStateLocked()
+			}
+			a.mu.Unlock()
+		}
+		return
+	}
+
+	spec := resolvePosterSpec(&ruleCopy, meta, hasMeta, master, autoSyncLibrary)
+	specHash := ComputePosterSpecHash(spec)
+
+	if !force && !isNewCollection && !ruleCopy.PendingPosterPush && !ruleCopy.SiloPosterIsCollage && ruleCopy.LastPosterHash == specHash {
+		return
+	}
+
+	jpgBytes, err := RenderPosterJPEG(spec)
+	if err != nil {
+		a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Failed rendering Nexus poster for list #%d", listID), err.Error())
+		return
+	}
+
+	isCollage, _, upErr := a.UploadCollectionPoster(ctx, colID, jpgBytes)
+	if upErr != nil {
+		a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Failed uploading Nexus poster to Silo collection %s (list #%d)", colID, listID), upErr.Error())
+		return
+	}
+
+	a.mu.Lock()
+	if r := a.state.Rules[listID]; r != nil {
+		r.LastPosterHash = specHash
+		r.PendingPosterPush = false
+		r.SiloPosterIsCollage = isCollage
+		_ = a.saveStateLocked()
+	}
+	a.cacheEpoch++
+	a.mu.Unlock()
+
+	a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Uploaded Nexus poster to Silo collection %s (list #%d, title=%q)", colID, listID, spec.Text), "")
+}
+
+// RegenerateAllActivePosters renders and uploads posters for all active rules with a linked Silo collection.
+func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) error {
+	a.mu.RLock()
+	listMetaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
+	for _, l := range a.state.CachedLists {
+		listMetaMap[l.ID] = l
+	}
+	var targets []int
+	for _, r := range a.state.Rules {
+		if r != nil && r.Enabled && r.SiloCollectionID != "" {
+			targets = append(targets, r.ListID)
+		}
+	}
+	a.mu.RUnlock()
+
+	for idx, listID := range targets {
+		a.mu.RLock()
+		r := a.state.Rules[listID]
+		colID := ""
+		if r != nil {
+			colID = r.SiloCollectionID
+		}
+		a.mu.RUnlock()
+		if colID == "" {
+			continue
+		}
+		meta, hasMeta := listMetaMap[listID]
+		a.setJobStatus(true, "posters", fmt.Sprintf("%d/%d", idx+1, len(targets)), "")
+		a.syncCollectionPosterIfNeeded(ctx, listID, meta, hasMeta, colID, false, forceAll)
+	}
+	a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Completed poster update pass for %d active collection(s)", len(targets)), "")
+	return nil
 }

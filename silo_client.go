@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strings"
 )
@@ -56,6 +58,82 @@ func (a *App) siloRequest(ctx context.Context, method, path string, body any, he
 		return respBytes, resp.StatusCode, fmt.Errorf("Silo %s %s -> HTTP %d: %s", method, path, resp.StatusCode, string(respBytes))
 	}
 	return respBytes, resp.StatusCode, nil
+}
+
+// UploadCollectionPoster uploads a JPEG poster image to Silo via PUT /api/v2/admin/collections/{id}/poster
+// using multipart/form-data field "image" as defined in Silo's OpenAPI specification.
+func (a *App) UploadCollectionPoster(ctx context.Context, colID string, jpegBytes []byte) (bool, string, error) {
+	if strings.TrimSpace(colID) == "" {
+		return false, "", fmt.Errorf("collection id is required")
+	}
+	if len(jpegBytes) == 0 {
+		return false, "", fmt.Errorf("poster image bytes are empty")
+	}
+	baseURL := a.resolveSiloBaseURL()
+	a.mu.RLock()
+	apiKey := a.state.SiloAPIKey
+	a.mu.RUnlock()
+	if apiKey == "" {
+		return false, "", fmt.Errorf("Silo Admin API key is missing in plugin settings")
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", `form-data; name="image"; filename="poster.jpg"`)
+	hdr.Set("Content-Type", "image/jpeg")
+	part, err := mw.CreatePart(hdr)
+	if err != nil {
+		return false, "", err
+	}
+	if _, err := part.Write(jpegBytes); err != nil {
+		return false, "", err
+	}
+	if err := mw.Close(); err != nil {
+		return false, "", err
+	}
+
+	path := "/api/v2/admin/collections/" + url.PathEscape(colID) + "/poster"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, baseURL+path, &body)
+	if err != nil {
+		return false, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	resp, err := a.siloCli.Do(req)
+	if err != nil {
+		return false, "", err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return false, "", err
+	}
+	if resp.StatusCode >= 400 {
+		return false, "", fmt.Errorf("Silo PUT %s -> HTTP %d: %s", path, resp.StatusCode, string(respBytes))
+	}
+
+	var out struct {
+		PosterIsCollage bool   `json:"poster_is_collage"`
+		PosterURL       string `json:"poster_url"`
+	}
+	_ = json.Unmarshal(respBytes, &out)
+	return out.PosterIsCollage, out.PosterURL, nil
+}
+
+// DeleteCollectionPoster removes a custom poster on a Silo collection via DELETE /api/v2/admin/collections/{id}/image?type=poster.
+func (a *App) DeleteCollectionPoster(ctx context.Context, colID string) error {
+	if strings.TrimSpace(colID) == "" {
+		return nil
+	}
+	path := "/api/v2/admin/collections/" + url.PathEscape(colID) + "/image?type=poster"
+	_, code, err := a.siloRequest(ctx, http.MethodDelete, path, nil, nil)
+	if err != nil && code != http.StatusNotFound {
+		return err
+	}
+	return nil
 }
 
 // FetchSiloPrimaryLanguage reads and caches the primary user profile language from Silo.
@@ -247,11 +325,12 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 	}
 	var existingCols struct {
 		Items []struct {
-			ID            string   `json:"id"`
-			Title         string   `json:"title"`
-			Description   string   `json:"description"`
-			ManagementKey string   `json:"management_key"`
-			LibraryIDs    []string `json:"library_ids"`
+			ID              string   `json:"id"`
+			Title           string   `json:"title"`
+			Description     string   `json:"description"`
+			ManagementKey   string   `json:"management_key"`
+			LibraryIDs      []string `json:"library_ids"`
+			PosterIsCollage bool     `json:"poster_is_collage"`
 		} `json:"items"`
 	}
 	if json.Unmarshal(colRaw, &existingCols) != nil {
@@ -259,9 +338,10 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 	}
 
 	type colMeta struct {
-		Title       string
-		Description string
-		LibraryIDs  []string
+		Title           string
+		Description     string
+		LibraryIDs      []string
+		PosterIsCollage bool
 	}
 	existingByID := make(map[string]colMeta)
 	hasID := make(map[string]bool)
@@ -269,9 +349,10 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 		hasID[c.ID] = true
 		normDesc := normalizeDescription(c.Description)
 		existingByID[c.ID] = colMeta{
-			Title:       strings.TrimSpace(c.Title),
-			Description: normDesc,
-			LibraryIDs:  c.LibraryIDs,
+			Title:           strings.TrimSpace(c.Title),
+			Description:     normDesc,
+			LibraryIDs:      c.LibraryIDs,
+			PosterIsCollage: c.PosterIsCollage,
 		}
 		if c.ManagementKey != "" {
 			byMgmtKey[c.ManagementKey] = c.ID
@@ -307,6 +388,10 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 		}
 
 		cm := existingByID[r.SiloCollectionID]
+		if r.SiloPosterIsCollage != cm.PosterIsCollage {
+			r.SiloPosterIsCollage = cm.PosterIsCollage
+			changed = true
+		}
 		if !r.PendingLibraryPush && len(cm.LibraryIDs) > 0 && !sameStringSet(r.LibraryIDs, cm.LibraryIDs) {
 			r.LibraryIDs = append([]string(nil), cm.LibraryIDs...)
 			changed = true
@@ -319,10 +404,17 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 				currentEffective = origNames[r.ListID]
 			}
 			if currentEffective != "" && cm.Title != currentEffective {
+				if r.PosterAutoTitle != nil && !*r.PosterAutoTitle && strings.TrimSpace(r.PosterText) == "" {
+					r.PosterText = currentEffective
+				}
 				if cm.Title == origNames[r.ListID] {
 					r.CustomTitle = ""
 				} else {
 					r.CustomTitle = cm.Title
+				}
+				if r.PosterAutoTitle == nil || *r.PosterAutoTitle {
+					r.LastPosterHash = ""
+					r.PendingPosterPush = true
 				}
 				changed = true
 				a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted collection title '%s' from Silo for list #%d", cm.Title, r.ListID), "")
@@ -402,6 +494,9 @@ func (a *App) DeleteSiloCollection(ctx context.Context, listID int) error {
 		r.PendingLibraryPush = false
 		r.PendingTitlePush = false
 		r.PendingDescriptionPush = false
+		r.PendingPosterPush = false
+		r.LastPosterHash = ""
+		r.SiloPosterIsCollage = false
 		r.LastSyncedDescription = ""
 		r.LastMatchedCount = 0
 		r.LastStatus = ""

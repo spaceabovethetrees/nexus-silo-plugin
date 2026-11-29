@@ -321,26 +321,83 @@ type DiscoverListResult struct {
 	AlreadyLiked bool `json:"already_liked"`
 }
 
+// PosterConfig describes typography, gradient, vignette, emblem, and status-dot styling for Nexus posters.
+type PosterConfig struct {
+	FontFamily     string  `json:"font_family"`
+	TextColor      string  `json:"text_color"`
+	Align          string  `json:"align"` // "left", "center", "right"
+	TextScale      float64 `json:"text_scale"`
+	AutoLineBreak  *bool   `json:"auto_line_break,omitempty"`
+	PrimaryColor   string  `json:"primary_color"`
+	SecondaryColor string  `json:"secondary_color"`
+	GradientStyle  string  `json:"gradient_style"` // "linear", "radial", "solid"
+	GradientAngle  int     `json:"gradient_angle"`
+	Vignette       float64 `json:"vignette"`
+	ShowEmblem     *bool   `json:"show_emblem,omitempty"`
+	ShowStatusDot  *bool   `json:"show_status_dot,omitempty"`
+}
+
+// PosterTemplate stores a reusable poster design preset.
+type PosterTemplate struct {
+	ID      string       `json:"id"`
+	Name    string       `json:"name"`
+	BuiltIn bool         `json:"built_in,omitempty"`
+	Config  PosterConfig `json:"config"`
+}
+
+// PosterMasterSettings stores global Master Settings for Nexus Poster Designer.
+type PosterMasterSettings struct {
+	EnabledByDefault  *bool            `json:"enabled_by_default,omitempty"`
+	DefaultTemplateID string           `json:"default_template_id"`
+	DefaultConfig     PosterConfig     `json:"default_config"`
+	Templates         []PosterTemplate `json:"templates"`
+}
+
+// PosterFontInfo describes an embedded Google Font family available in Poster Designer.
+type PosterFontInfo struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Style string `json:"style"`
+}
+
+// CollectionPosterSpec contains every deterministic input to render and hash a collection poster.
+type CollectionPosterSpec struct {
+	Text            string       `json:"text"`
+	Config          PosterConfig `json:"config"`
+	SyncEnabled     bool         `json:"sync_enabled"`
+	AutoSyncLibrary bool         `json:"auto_sync_library"`
+	AutomateState   string       `json:"automate_state,omitempty"`
+}
+
 // ListSyncRule stores per-list sync configuration and last known Silo collection state.
 type ListSyncRule struct {
-	ListID                 int      `json:"list_id"`
-	Enabled                bool     `json:"enabled"`
-	CustomTitle            string   `json:"custom_title"`
-	Description            string   `json:"description"`
-	LastSyncedDescription  string   `json:"last_synced_description,omitempty"`
-	LibraryIDs             []string `json:"library_ids"`
-	PreserveOrder          bool     `json:"preserve_order"`
-	HideWhenEmpty          bool     `json:"hide_when_empty"`
-	MaxItems               int      `json:"max_items"`
-	SiloCollectionID       string   `json:"silo_collection_id"`
-	DeletedInSilo          bool     `json:"deleted_in_silo"`
-	PendingLibraryPush     bool     `json:"pending_library_push,omitempty"`
-	PendingTitlePush       bool     `json:"pending_title_push,omitempty"`
-	PendingDescriptionPush bool     `json:"pending_description_push,omitempty"`
-	LastSyncAt         string   `json:"last_sync_at"`
-	LastMatchedCount   int      `json:"last_matched_count"`
-	LastTotalCount     int      `json:"last_total_count"`
-	LastStatus         string   `json:"last_status"`
+	ListID                 int           `json:"list_id"`
+	Enabled                bool          `json:"enabled"`
+	CustomTitle            string        `json:"custom_title"`
+	Description            string        `json:"description"`
+	LastSyncedDescription  string        `json:"last_synced_description,omitempty"`
+	LibraryIDs             []string      `json:"library_ids"`
+	PreserveOrder          bool          `json:"preserve_order"`
+	HideWhenEmpty          bool          `json:"hide_when_empty"`
+	MaxItems               int           `json:"max_items"`
+	SiloCollectionID       string        `json:"silo_collection_id"`
+	DeletedInSilo          bool          `json:"deleted_in_silo"`
+	PendingLibraryPush     bool          `json:"pending_library_push,omitempty"`
+	PendingTitlePush       bool          `json:"pending_title_push,omitempty"`
+	PendingDescriptionPush bool          `json:"pending_description_push,omitempty"`
+	PosterEnabled          *bool         `json:"poster_enabled,omitempty"`
+	PosterAutoTitle        *bool         `json:"poster_auto_title,omitempty"`
+	PosterUseDefault       *bool         `json:"poster_use_default,omitempty"`
+	PosterText             string        `json:"poster_text,omitempty"`
+	PosterTemplateID       string        `json:"poster_template_id,omitempty"`
+	PosterCustom           *PosterConfig `json:"poster_custom,omitempty"`
+	LastPosterHash         string        `json:"last_poster_hash,omitempty"`
+	SiloPosterIsCollage    bool          `json:"silo_poster_is_collage,omitempty"`
+	PendingPosterPush      bool          `json:"pending_poster_push,omitempty"`
+	LastSyncAt             string        `json:"last_sync_at"`
+	LastMatchedCount       int           `json:"last_matched_count"`
+	LastTotalCount         int           `json:"last_total_count"`
+	LastStatus             string        `json:"last_status"`
 }
 
 // PluginState is persisted to state.json across plugin restarts.
@@ -349,6 +406,7 @@ type PluginState struct {
 	SiloAPIKey      string                      `json:"silo_api_key"`
 	SiloBaseURL     string                      `json:"silo_base_url"`
 	AutoSyncOnEvent *bool                       `json:"auto_sync_on_event"`
+	PosterSettings  PosterMasterSettings        `json:"poster_settings"`
 	RateLimit       RateLimitInfo               `json:"rate_limit"`
 	Profile         *MDBListProfile             `json:"profile,omitempty"`
 	Stats           *MDBListStats               `json:"stats,omitempty"`
@@ -399,29 +457,32 @@ type HeroBackdrop struct {
 
 // StateResponse models the full JSON payload returned by GET /api/state.
 type StateResponse struct {
-	PluginVersion         string                      `json:"plugin_version"`
-	HasMDBListKey         bool                        `json:"has_mdblist_key"`
-	HasSiloKey            bool                        `json:"has_silo_key"`
-	IsSupporter           bool                        `json:"is_supporter"`
-	CacheEpoch            uint64                      `json:"cache_epoch"`
-	AutoSyncOnEvent       bool                        `json:"auto_sync_on_event"`
-	RateLimit             RateLimitInfo               `json:"rate_limit"`
-	Profile               *MDBListProfile             `json:"profile"`
-	Stats                 *MDBListStats               `json:"stats"`
-	Achievements          *MDBListAchievementsSummary `json:"achievements"`
-	HeroBackdrops         []HeroBackdrop              `json:"hero_backdrops,omitempty"`
-	WatchlistID           int                         `json:"watchlist_id"`
-	PosterBackfillRunning bool                        `json:"poster_backfill_running"`
-	Lists                 []MDBListMeta               `json:"lists"`
-	Rules                 map[int]*ListSyncRule       `json:"rules"`
-	Libraries             []SiloLibrary               `json:"libraries"`
-	Scheduler             SchedulerInfo               `json:"scheduler"`
-	Job                   JobStatus                   `json:"job"`
-	LastFullSync          string                      `json:"last_full_sync"`
-	LastSyncTrigger       string                      `json:"last_sync_trigger"`
-	LastRefreshAt         string                      `json:"last_refresh_at"`
-	SiloPublicURL         string                      `json:"silo_public_url"`
-	HostLanguage          string                      `json:"host_language"`
+	PluginVersion          string                      `json:"plugin_version"`
+	HasMDBListKey          bool                        `json:"has_mdblist_key"`
+	HasSiloKey             bool                        `json:"has_silo_key"`
+	IsSupporter            bool                        `json:"is_supporter"`
+	CacheEpoch             uint64                      `json:"cache_epoch"`
+	AutoSyncOnEvent        bool                        `json:"auto_sync_on_event"`
+	PosterSettings         PosterMasterSettings        `json:"poster_settings"`
+	BuiltinPosterTemplates []PosterTemplate            `json:"builtin_poster_templates"`
+	PosterFonts            []PosterFontInfo            `json:"poster_fonts"`
+	RateLimit              RateLimitInfo               `json:"rate_limit"`
+	Profile                *MDBListProfile             `json:"profile"`
+	Stats                  *MDBListStats               `json:"stats"`
+	Achievements           *MDBListAchievementsSummary `json:"achievements"`
+	HeroBackdrops          []HeroBackdrop              `json:"hero_backdrops,omitempty"`
+	WatchlistID            int                         `json:"watchlist_id"`
+	PosterBackfillRunning  bool                        `json:"poster_backfill_running"`
+	Lists                  []MDBListMeta               `json:"lists"`
+	Rules                  map[int]*ListSyncRule       `json:"rules"`
+	Libraries              []SiloLibrary               `json:"libraries"`
+	Scheduler              SchedulerInfo               `json:"scheduler"`
+	Job                    JobStatus                   `json:"job"`
+	LastFullSync           string                      `json:"last_full_sync"`
+	LastSyncTrigger        string                      `json:"last_sync_trigger"`
+	LastRefreshAt          string                      `json:"last_refresh_at"`
+	SiloPublicURL          string                      `json:"silo_public_url"`
+	HostLanguage           string                      `json:"host_language"`
 }
 
 // JobStatus exposes current background job progress to the Admin UI.

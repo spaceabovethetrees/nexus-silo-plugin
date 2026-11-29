@@ -5,7 +5,8 @@ let availableLocales = [{ tag: "en", name: "English", dir: "ltr" }];
 let baseStrings = {};
 let activeStrings = {};
 let currentLang = "en";
-let state = { lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let posterPreviewNonce = 1;
+let state = { lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, cache_epoch: 0, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let heroEnabled = localStorage.getItem(HERO_STORAGE_KEY) !== "off";
 let heroIndex = -1;
 let heroRetryScheduled = false;
@@ -158,9 +159,11 @@ function applyStaticTranslations() {
 
   document.getElementById("lblAutoEvent").textContent = t("autoSyncEventLabel");
   document.getElementById("btnLogs").textContent = t("logsBtn");
+  document.getElementById("btnMasterSettings").textContent = t("settingsBtn");
   document.getElementById("btnRefresh").textContent = t("refresh");
   document.getElementById("btnSyncAll").textContent = t("syncAll");
   document.getElementById("setupNotice").innerHTML = t("setupNotice");
+  applyPosterStudioTranslations();
 
   document.getElementById("lblKpiActive").textContent = t("kpiActive");
   document.getElementById("lblKpiMatched").textContent = t("kpiMatched");
@@ -259,12 +262,17 @@ function renderAutoEventSwitch() {
 async function toggleAutoEvent() {
   const next = !(state.auto_sync_on_event !== false);
   state.auto_sync_on_event = next;
+  posterPreviewNonce++;
   renderAutoEventSwitch();
-  await apiFetch("api/settings", {
+  render();
+  const res = await apiFetch("api/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ auto_sync_on_event: next })
   });
+  if (res.ok) {
+    startJobPolling();
+  }
 }
 
 function setActionStatus(text, tone = "", spinning = false) {
@@ -295,7 +303,11 @@ function applyJobUI() {
   if (job.running) {
     if (btnRefresh) btnRefresh.disabled = true;
     if (btnSyncAll) btnSyncAll.disabled = true;
-    const label = job.kind === "refresh" ? t("bgRefreshing") : (job.detail ? `${t("bgSyncing")} (${job.detail})` : t("bgSyncing"));
+    const label = job.kind === "refresh"
+      ? t("bgRefreshing")
+      : (job.kind === "posters"
+        ? (job.detail ? `${t("bgPosters")} (${job.detail})` : t("bgPosters"))
+        : (job.detail ? `${t("bgSyncing")} (${job.detail})` : t("bgSyncing")));
     setActionStatus(label, "", true);
   } else {
     if (btnRefresh) btnRefresh.disabled = false;
@@ -1344,7 +1356,12 @@ function renderCard(l) {
           <button type="button" role="switch" aria-checked="${Boolean(rule.enabled)}" class="silo-switch ${rule.enabled ? "on" : ""}" onclick="toggleEnable(${Number(l.id)})"></button>
         </div>
       </div>
-      ${rule.enabled ? `
+      ${rule.enabled ? (() => {
+        const posterEnabled = isPosterEnabled(rule);
+        const posterAutoTitle = isPosterAutoTitle(rule);
+        const posterUseDefault = isPosterUseDefault(rule);
+        const posterPreviewSrc = `api/poster/preview?list_id=${Number(l.id)}&v=${encodeURIComponent(String(state.cache_epoch || 0) + "_" + String(posterPreviewNonce))}`;
+        return `
         <div class="rule-panel">
           <div class="field-stack">
             <div class="field">
@@ -1356,45 +1373,62 @@ function renderCard(l) {
               <textarea id="descInput-${Number(l.id)}" class="desc-textarea" rows="3" placeholder="${escapeHtml(descPlaceholder)}" onchange="updateDescription(${Number(l.id)}, this.value)">${escapeHtml(customDesc)}</textarea>
             </div>
           </div>
-          <div class="field">
-            <label>${escapeHtml(t("matchLibsLabel"))}</label>
-            <div class="lib-dropdown" onclick="event.stopPropagation()">
-              <button type="button" class="lib-trigger" onclick="toggleLibMenu(${Number(l.id)})">
-                <span>${escapeHtml(getLibSummary(rule))}</span>
-                <span class="dropdown-caret">▾</span>
-              </button>
-              <div id="libMenu-${Number(l.id)}" class="lib-menu">
-                <div class="lib-opt" onclick="selectAllLibs(event, ${Number(l.id)})">
-                  <span class="chk">${allSelected ? "✓" : ""}</span>
-                  <span>${escapeHtml(t("allLibraries"))}</span>
-                </div>
-                <div class="lib-sep"></div>
-                ${menuRows}
+
+          <div class="poster-card-panel">
+            <div class="poster-card-thumb-wrap${posterEnabled ? "" : " disabled"}">
+              <img id="posterCardImg-${Number(l.id)}" src="${posterPreviewSrc}" alt="" loading="lazy" />
+            </div>
+            <div class="poster-card-controls">
+              <button type="button" class="primary edit-poster-btn" onclick="openPosterModal(${Number(l.id)})">${escapeHtml(t("editPosterBtn"))}</button>
+              <div class="toggles">
+                <label><input type="checkbox" ${posterEnabled ? "checked" : ""} onchange="togglePosterCheck(${Number(l.id)}, 'poster_enabled', this.checked)" /> ${escapeHtml(t("genPosterChk"))}</label>
+                <label><input type="checkbox" ${posterAutoTitle ? "checked" : ""} onchange="togglePosterCheck(${Number(l.id)}, 'poster_auto_title', this.checked)" /> ${escapeHtml(t("autoPosterTitleChk"))}</label>
+                <label><input type="checkbox" ${posterUseDefault ? "checked" : ""} onchange="togglePosterCheck(${Number(l.id)}, 'poster_use_default', this.checked)" /> ${escapeHtml(t("useDefaultTemplateChk"))}</label>
               </div>
             </div>
           </div>
-          <div class="field">
-            <label>${escapeHtml(t("displayOrderLabel"))}</label>
-            <div class="toggles">
-              <div class="toggle-row">
-                <label><input type="checkbox" ${rule.preserve_order ? "checked" : ""} onchange="updateField(${Number(l.id)}, 'preserve_order', this.checked)" /> ${escapeHtml(t("preserveOrder"))}</label>
-                <button type="button"
-                  class="info-icon-btn${over200OrderWarn ? " warn" : ""}"
-                  data-order-info="${Number(l.id)}"
-                  aria-label="${escapeHtml(t("orderInfoHeading"))}"
-                  aria-expanded="false"
-                  aria-controls="orderInfoPopover"
-                  onpointerenter="onOrderInfoEnter(event, this, ${Number(l.id)})"
-                  onpointerleave="onOrderInfoLeave(event)"
-                  onfocus="onOrderInfoFocus(this, ${Number(l.id)})"
-                  onblur="onOrderInfoBlur(event)"
-                  onclick="onOrderInfoClick(event, this, ${Number(l.id)})">i</button>
+
+          <div class="rule-right-col">
+            <div class="field">
+              <label>${escapeHtml(t("matchLibsLabel"))}</label>
+              <div class="lib-dropdown" onclick="event.stopPropagation()">
+                <button type="button" class="lib-trigger" onclick="toggleLibMenu(${Number(l.id)})">
+                  <span>${escapeHtml(getLibSummary(rule))}</span>
+                  <span class="dropdown-caret">▾</span>
+                </button>
+                <div id="libMenu-${Number(l.id)}" class="lib-menu">
+                  <div class="lib-opt" onclick="selectAllLibs(event, ${Number(l.id)})">
+                    <span class="chk">${allSelected ? "✓" : ""}</span>
+                    <span>${escapeHtml(t("allLibraries"))}</span>
+                  </div>
+                  <div class="lib-sep"></div>
+                  ${menuRows}
+                </div>
               </div>
-              <label><input type="checkbox" ${rule.hide_when_empty ? "checked" : ""} onchange="updateField(${Number(l.id)}, 'hide_when_empty', this.checked)" /> ${escapeHtml(t("hideWhenEmpty"))}</label>
+            </div>
+            <div class="field">
+              <label>${escapeHtml(t("displayOrderLabel"))}</label>
+              <div class="toggles">
+                <div class="toggle-row">
+                  <label><input type="checkbox" ${rule.preserve_order ? "checked" : ""} onchange="updateField(${Number(l.id)}, 'preserve_order', this.checked)" /> ${escapeHtml(t("preserveOrder"))}</label>
+                  <button type="button"
+                    class="info-icon-btn${over200OrderWarn ? " warn" : ""}"
+                    data-order-info="${Number(l.id)}"
+                    aria-label="${escapeHtml(t("orderInfoHeading"))}"
+                    aria-expanded="false"
+                    aria-controls="orderInfoPopover"
+                    onpointerenter="onOrderInfoEnter(event, this, ${Number(l.id)})"
+                    onpointerleave="onOrderInfoLeave(event)"
+                    onfocus="onOrderInfoFocus(this, ${Number(l.id)})"
+                    onblur="onOrderInfoBlur(event)"
+                    onclick="onOrderInfoClick(event, this, ${Number(l.id)})">i</button>
+                </div>
+                <label><input type="checkbox" ${rule.hide_when_empty ? "checked" : ""} onchange="updateField(${Number(l.id)}, 'hide_when_empty', this.checked)" /> ${escapeHtml(t("hideWhenEmpty"))}</label>
+              </div>
             </div>
           </div>
         </div>
-      ` : ""}
+      `; })() : ""}
     </div>
   `;
 }
@@ -1564,6 +1598,8 @@ document.addEventListener("keydown", ev => {
     closeOrderPopover();
     closeReleaseNotesModal();
     closeDiscoverPopover();
+    closeMasterSettingsModal();
+    closePosterModal();
     hideDescTooltip();
     hideAchTooltip();
   }
@@ -1649,7 +1685,160 @@ function dismissDeletedWarn(ev, listId) {
 function updateField(listId, key, val) {
   const r = getRule(listId);
   r[key] = val;
-  saveRule(r);
+  if (key === "custom_title") {
+    posterPreviewNonce++;
+  }
+  const p = saveRule(r);
+  if (key === "custom_title" && p && typeof p.then === "function") {
+    p.then(() => {
+      posterPreviewNonce++;
+      const img = document.getElementById(`posterCardImg-${listId}`);
+      if (img) {
+        img.src = `api/poster/preview?list_id=${Number(listId)}&v=${encodeURIComponent(String(state.cache_epoch || 0) + "_" + String(posterPreviewNonce))}`;
+      }
+    }).catch(() => {});
+  }
+  scheduleRuleSync(listId);
+}
+
+function getDefaultPosterConfig() {
+  return {
+    font_family: "montserrat",
+    text_color: "#F8FAFC",
+    align: "center",
+    text_scale: 1,
+    auto_line_break: true,
+    primary_color: "#0F172A",
+    secondary_color: "#1E3A5F",
+    gradient_style: "linear",
+    gradient_angle: 135,
+    vignette: 0.45,
+    show_emblem: true,
+    show_status_dot: true
+  };
+}
+
+function normalizeClientPosterConfig(cfg) {
+  const d = getDefaultPosterConfig();
+  const c = cfg || {};
+  const scale = Number(c.text_scale);
+  const angle = Number(c.gradient_angle);
+  const vig = Number(c.vignette);
+  return {
+    font_family: (c.font_family || d.font_family).trim(),
+    text_color: c.text_color || d.text_color,
+    align: ["left", "center", "right"].includes(c.align) ? c.align : d.align,
+    text_scale: Number.isFinite(scale) && scale > 0 ? scale : d.text_scale,
+    auto_line_break: c.auto_line_break !== false,
+    primary_color: c.primary_color || d.primary_color,
+    secondary_color: c.secondary_color || d.secondary_color,
+    gradient_style: ["linear", "radial", "solid"].includes(c.gradient_style) ? c.gradient_style : d.gradient_style,
+    gradient_angle: Number.isFinite(angle) ? Math.max(0, Math.min(360, Math.round(angle))) : d.gradient_angle,
+    vignette: Number.isFinite(vig) ? Math.max(0, Math.min(1, vig)) : d.vignette,
+    show_emblem: c.show_emblem !== false,
+    show_status_dot: c.show_status_dot !== false
+  };
+}
+
+function getMasterPosterSettings() {
+  const ms = state.poster_settings || {};
+  return {
+    enabled_by_default: ms.enabled_by_default !== false,
+    default_template_id: ms.default_template_id || "midnight-cinema",
+    default_config: normalizeClientPosterConfig(ms.default_config),
+    templates: Array.isArray(ms.templates) ? ms.templates.map(tpl => ({
+      id: tpl.id,
+      name: tpl.name,
+      built_in: Boolean(tpl.built_in),
+      config: normalizeClientPosterConfig(tpl.config)
+    })) : []
+  };
+}
+
+function getAllPosterTemplates() {
+  const seen = new Set();
+  const list = [];
+  const builtins = Array.isArray(state.builtin_poster_templates) ? state.builtin_poster_templates : [];
+  for (const tpl of builtins) {
+    if (!tpl || !tpl.id || seen.has(tpl.id)) continue;
+    seen.add(tpl.id);
+    list.push({ id: tpl.id, name: tpl.name, built_in: true, config: normalizeClientPosterConfig(tpl.config) });
+  }
+  const ms = getMasterPosterSettings();
+  for (const tpl of ms.templates) {
+    if (!tpl || !tpl.id || seen.has(tpl.id)) continue;
+    seen.add(tpl.id);
+    list.push({ id: tpl.id, name: tpl.name, built_in: Boolean(tpl.built_in), config: normalizeClientPosterConfig(tpl.config) });
+  }
+  if (list.length === 0) {
+    list.push({ id: "midnight-cinema", name: "Midnight Cinema", built_in: true, config: getDefaultPosterConfig() });
+  }
+  return list;
+}
+
+function getPosterFonts() {
+  if (Array.isArray(state.poster_fonts) && state.poster_fonts.length > 0) {
+    return state.poster_fonts;
+  }
+  return [
+    { id: "montserrat", label: "Montserrat", style: "Geometric Sans" },
+    { id: "poppins", label: "Poppins", style: "Modern Sans" },
+    { id: "opensans", label: "Open Sans", style: "Clean Sans" },
+    { id: "oswald", label: "Oswald", style: "Condensed Display" },
+    { id: "bebas", label: "Bebas Neue", style: "Cinema Display" },
+    { id: "barlow", label: "Barlow Condensed", style: "Editorial Condensed" },
+    { id: "cormorant", label: "Cormorant", style: "Editorial Serif" },
+    { id: "crimson", label: "Crimson Text", style: "Classic Serif" },
+    { id: "anton", label: "Anton", style: "Impact Poster" }
+  ];
+}
+
+function isPosterEnabled(rule) {
+  if (rule && typeof rule.poster_enabled === "boolean") return rule.poster_enabled;
+  return getMasterPosterSettings().enabled_by_default;
+}
+
+function isPosterAutoTitle(rule) {
+  return !rule || rule.poster_auto_title !== false;
+}
+
+function isPosterUseDefault(rule) {
+  return !rule || rule.poster_use_default !== false;
+}
+
+function getEffectiveRuleTitle(listId, rule) {
+  const custom = rule && typeof rule.custom_title === "string" ? rule.custom_title.trim() : "";
+  if (custom) return custom;
+  const meta = (state.lists || []).find(x => x.id === listId);
+  return meta && meta.name ? meta.name : `List ${listId}`;
+}
+
+function togglePosterCheck(listId, field, checked) {
+  const r = getRule(listId);
+  if (field === "poster_enabled") {
+    r.poster_enabled = checked;
+  } else if (field === "poster_auto_title") {
+    r.poster_auto_title = checked;
+    if (!checked && !(r.poster_text || "").trim()) {
+      r.poster_text = getEffectiveRuleTitle(listId, r);
+    }
+  } else if (field === "poster_use_default") {
+    r.poster_use_default = checked;
+    if (!checked && !r.poster_custom) {
+      r.poster_custom = normalizeClientPosterConfig(getMasterPosterSettings().default_config);
+    }
+  }
+  posterPreviewNonce++;
+  const p = saveRule(r);
+  if (p && typeof p.then === "function") {
+    p.then(() => {
+      posterPreviewNonce++;
+      const img = document.getElementById(`posterCardImg-${listId}`);
+      if (img) {
+        img.src = `api/poster/preview?list_id=${Number(listId)}&v=${encodeURIComponent(String(state.cache_epoch || 0) + "_" + String(posterPreviewNonce))}`;
+      }
+    }).catch(() => {});
+  }
   scheduleRuleSync(listId);
 }
 
@@ -2687,6 +2876,644 @@ function exportLogs(fmt) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+// --- Master Settings & Poster Designer Studio ---
+
+let masterDraftSettings = null;
+let masterPreviewTimer = null;
+let masterPreviewToken = 0;
+let masterPreviewObjectURL = null;
+
+let activePosterListId = null;
+let studioDraftAlign = "center";
+let studioPreviewTimer = null;
+let studioPreviewToken = 0;
+let studioPreviewObjectURL = null;
+
+function setTextById(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function populatePosterFontSelect(selectEl, selectedId) {
+  if (!selectEl) return;
+  const fonts = getPosterFonts();
+  selectEl.innerHTML = fonts.map(f =>
+    `<option value="${escapeHtml(f.id)}">${escapeHtml(f.label)} — ${escapeHtml(f.style)}</option>`
+  ).join("");
+  if (selectedId && fonts.some(f => f.id === selectedId)) {
+    selectEl.value = selectedId;
+  } else if (fonts.length > 0) {
+    selectEl.value = fonts[0].id;
+  }
+}
+
+function populatePosterTemplateSelect(selectEl, selectedId) {
+  if (!selectEl) return;
+  const tpls = getAllPosterTemplates();
+  selectEl.innerHTML = tpls.map(tpl => {
+    const tag = tpl.built_in ? ` (${t("templateBuiltinTag")})` : "";
+    return `<option value="${escapeHtml(tpl.id)}">${escapeHtml(tpl.name)}${escapeHtml(tag)}</option>`;
+  }).join("");
+  if (selectedId && tpls.some(tpl => tpl.id === selectedId)) {
+    selectEl.value = selectedId;
+  } else if (tpls.length > 0) {
+    selectEl.value = tpls[0].id;
+  }
+}
+
+function populateGradientStyleSelect(selectEl) {
+  if (!selectEl) return;
+  const prev = selectEl.value || "linear";
+  selectEl.innerHTML = `
+    <option value="linear">${escapeHtml(t("gradStyleLinear"))}</option>
+    <option value="radial">${escapeHtml(t("gradStyleRadial"))}</option>
+    <option value="solid">${escapeHtml(t("gradStyleSolid"))}</option>
+  `;
+  selectEl.value = ["linear", "radial", "solid"].includes(prev) ? prev : "linear";
+}
+
+function applyPosterStudioTranslations() {
+  setTextById("masterSettingsTitle", t("masterSettingsTitle"));
+  setTextById("masterSettingsSub", t("masterSettingsSub"));
+  setTextById("masterTabPoster", t("masterTabPoster"));
+  setTextById("btnRegenerateAllPosters", t("regenAllPostersBtn"));
+  setTextById("lblMasterPosterEnabled", t("masterPosterEnabledLbl"));
+  setTextById("lblMasterDefaultTemplate", t("masterDefaultTemplateLbl"));
+  setTextById("lblMasterFont", t("masterFontLbl"));
+  setTextById("lblMasterPrimaryColor", t("posterPrimaryColorLbl"));
+  setTextById("lblMasterSecondaryColor", t("posterSecondaryColorLbl"));
+  setTextById("lblMasterTextColor", t("posterTextColorLbl"));
+  setTextById("lblMasterGradStyle", t("posterGradStyleLbl"));
+  setTextById("lblMasterGradAngle", t("posterGradAngleLbl"));
+  setTextById("lblMasterVignette", t("posterVignetteLbl"));
+  setTextById("lblMasterShowEmblem", t("posterShowEmblemLbl"));
+  setTextById("lblMasterShowStatusDot", t("posterShowStatusDotLbl"));
+  setTextById("btnMasterSettingsCancel", t("cancelBtn"));
+  setTextById("btnMasterSettingsSave", t("saveSettingsBtn"));
+
+  setTextById("posterModalTitle", t("posterModalTitle"));
+  setTextById("lblPosterText", t("posterTextLbl"));
+  setTextById("lblPosterAutoTitle", t("posterAutoTitleLbl"));
+  setTextById("lblPosterAutoBreak", t("posterAutoBreakLbl"));
+  setTextById("lblPosterFont", t("posterFontLbl"));
+  setTextById("lblPosterTextColor", t("posterTextColorLbl"));
+  setTextById("lblPosterAlign", t("posterAlignLbl"));
+  setTextById("posterAlignLeft", t("posterAlignLeft"));
+  setTextById("posterAlignCenter", t("posterAlignCenter"));
+  setTextById("posterAlignRight", t("posterAlignRight"));
+  setTextById("lblPosterTextScale", t("posterTextScaleLbl"));
+  setTextById("lblPosterPrimaryColor", t("posterPrimaryColorLbl"));
+  setTextById("lblPosterSecondaryColor", t("posterSecondaryColorLbl"));
+  setTextById("lblPosterGradStyle", t("posterGradStyleLbl"));
+  setTextById("lblPosterGradAngle", t("posterGradAngleLbl"));
+  setTextById("lblPosterVignette", t("posterVignetteLbl"));
+  setTextById("lblPosterShowEmblem", t("posterShowEmblemLbl"));
+  setTextById("lblPosterShowStatusDot", t("posterShowStatusDotLbl"));
+  setTextById("lblPosterArtwork", t("posterArtworkLbl"));
+  setTextById("lblPosterTemplates", t("posterTemplatesLbl"));
+  setTextById("btnApplyTemplate", t("applyTemplateBtn"));
+  setTextById("btnDeleteTemplate", t("deleteTemplateBtn"));
+  setTextById("btnSaveTemplate", t("saveTemplateBtn"));
+  setTextById("lblPosterAlwaysDefault", t("alwaysUseDefaultLbl"));
+  setTextById("btnPosterModalCancel", t("cancelBtn"));
+  setTextById("btnPosterModalSave", t("saveApplyBtn"));
+
+  const tplNameInput = document.getElementById("posterTemplateNameInput");
+  if (tplNameInput) tplNameInput.placeholder = t("newTemplatePlaceholder");
+
+  populateGradientStyleSelect(document.getElementById("masterGradStyleSelect"));
+  populateGradientStyleSelect(document.getElementById("posterGradStyleSelect"));
+}
+
+async function fetchPosterPreviewBlobURL(payload) {
+  const res = await apiFetch("api/poster/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) throw new Error(await res.text());
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+function readMasterFormIntoDraft() {
+  if (!masterDraftSettings) masterDraftSettings = getMasterPosterSettings();
+  const cfg = normalizeClientPosterConfig(masterDraftSettings.default_config);
+  masterDraftSettings.enabled_by_default = Boolean(document.getElementById("masterPosterEnabledDefault")?.checked);
+  masterDraftSettings.default_template_id = document.getElementById("masterDefaultTemplateSelect")?.value || masterDraftSettings.default_template_id || "midnight-cinema";
+  cfg.font_family = document.getElementById("masterFontSelect")?.value || cfg.font_family;
+  cfg.primary_color = document.getElementById("masterPrimaryColorInput")?.value || cfg.primary_color;
+  cfg.secondary_color = document.getElementById("masterSecondaryColorInput")?.value || cfg.secondary_color;
+  cfg.text_color = document.getElementById("masterTextColorInput")?.value || cfg.text_color;
+  cfg.gradient_style = document.getElementById("masterGradStyleSelect")?.value || cfg.gradient_style;
+  cfg.gradient_angle = Number(document.getElementById("masterGradAngleInput")?.value ?? cfg.gradient_angle);
+  cfg.vignette = Number(document.getElementById("masterVignetteInput")?.value ?? 45) / 100;
+  cfg.show_emblem = Boolean(document.getElementById("masterShowEmblem")?.checked);
+  cfg.show_status_dot = Boolean(document.getElementById("masterShowStatusDot")?.checked);
+  masterDraftSettings.default_config = cfg;
+  setTextById("masterGradAngleVal", `${cfg.gradient_angle}°`);
+  setTextById("masterVignetteVal", `${Math.round(cfg.vignette * 100)}%`);
+  return masterDraftSettings;
+}
+
+function applyMasterDraftToForm(draft) {
+  const cfg = normalizeClientPosterConfig(draft.default_config);
+  const elEn = document.getElementById("masterPosterEnabledDefault");
+  if (elEn) elEn.checked = draft.enabled_by_default !== false;
+
+  populatePosterTemplateSelect(document.getElementById("masterDefaultTemplateSelect"), draft.default_template_id);
+  populatePosterFontSelect(document.getElementById("masterFontSelect"), cfg.font_family);
+  populateGradientStyleSelect(document.getElementById("masterGradStyleSelect"));
+
+  document.getElementById("masterPrimaryColorInput").value = cfg.primary_color;
+  document.getElementById("masterSecondaryColorInput").value = cfg.secondary_color;
+  document.getElementById("masterTextColorInput").value = cfg.text_color;
+  document.getElementById("masterGradStyleSelect").value = cfg.gradient_style;
+  document.getElementById("masterGradAngleInput").value = String(cfg.gradient_angle);
+  document.getElementById("masterVignetteInput").value = String(Math.round(cfg.vignette * 100));
+  document.getElementById("masterShowEmblem").checked = cfg.show_emblem !== false;
+  document.getElementById("masterShowStatusDot").checked = cfg.show_status_dot !== false;
+  setTextById("masterGradAngleVal", `${cfg.gradient_angle}°`);
+  setTextById("masterVignetteVal", `${Math.round(cfg.vignette * 100)}%`);
+}
+
+function openMasterSettingsModal() {
+  masterDraftSettings = getMasterPosterSettings();
+  applyPosterStudioTranslations();
+  applyMasterDraftToForm(masterDraftSettings);
+  document.getElementById("masterSettingsModal").classList.add("open");
+  refreshMasterPreview(true);
+}
+
+function closeMasterSettingsModal() {
+  const modal = document.getElementById("masterSettingsModal");
+  if (modal) modal.classList.remove("open");
+  if (masterPreviewTimer) {
+    clearTimeout(masterPreviewTimer);
+    masterPreviewTimer = null;
+  }
+}
+
+function onMasterTemplateSelect(templateId) {
+  if (!masterDraftSettings) masterDraftSettings = getMasterPosterSettings();
+  const tpl = getAllPosterTemplates().find(x => x.id === templateId);
+  masterDraftSettings.default_template_id = templateId;
+  if (tpl && tpl.config) {
+    masterDraftSettings.default_config = normalizeClientPosterConfig(tpl.config);
+  }
+  applyMasterDraftToForm(masterDraftSettings);
+  refreshMasterPreview(true);
+}
+
+function onMasterPosterChange() {
+  readMasterFormIntoDraft();
+  refreshMasterPreview(false);
+}
+
+function refreshMasterPreview(immediate = false) {
+  if (masterPreviewTimer) clearTimeout(masterPreviewTimer);
+  const run = async () => {
+    const token = ++masterPreviewToken;
+    const draft = readMasterFormIntoDraft();
+    try {
+      const objUrl = await fetchPosterPreviewBlobURL({
+        text: "Nexus Collection",
+        config: draft.default_config,
+        sync_enabled: true,
+        auto_sync_library: state.auto_sync_on_event !== false
+      });
+      if (token !== masterPreviewToken) {
+        URL.revokeObjectURL(objUrl);
+        return;
+      }
+      const img = document.getElementById("masterPreviewImg");
+      if (img) img.src = objUrl;
+      if (masterPreviewObjectURL) URL.revokeObjectURL(masterPreviewObjectURL);
+      masterPreviewObjectURL = objUrl;
+    } catch (_) {}
+  };
+  if (immediate) {
+    run();
+  } else {
+    masterPreviewTimer = setTimeout(run, 90);
+  }
+}
+
+async function saveMasterSettings() {
+  const btn = document.getElementById("btnMasterSettingsSave");
+  if (btn) btn.disabled = true;
+  try {
+    const draft = readMasterFormIntoDraft();
+    const res = await apiFetch("api/poster/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(draft)
+    });
+    if (!res.ok) {
+      setActionStatus(await res.text(), "err", false);
+      return;
+    }
+    const data = await res.json();
+    if (data && data.poster_settings) {
+      state.poster_settings = data.poster_settings;
+    }
+    posterPreviewNonce++;
+    closeMasterSettingsModal();
+    render();
+    setActionStatus(`✓ ${t("masterSettingsSaved")}`, "ok", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function regenerateAllPosters() {
+  const btn = document.getElementById("btnRegenerateAllPosters");
+  if (btn) btn.disabled = true;
+  try {
+    const draft = readMasterFormIntoDraft();
+    const saveRes = await apiFetch("api/poster/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(draft)
+    });
+    if (!saveRes.ok) {
+      setActionStatus(await saveRes.text(), "err", false);
+      return;
+    }
+    const data = await saveRes.json();
+    if (data && data.poster_settings) state.poster_settings = data.poster_settings;
+
+    const regRes = await apiFetch("api/poster/regenerate", { method: "POST" });
+    if (!regRes.ok) {
+      setActionStatus(await regRes.text(), "err", false);
+      return;
+    }
+    posterPreviewNonce++;
+    closeMasterSettingsModal();
+    state.job = { running: true, kind: "posters", detail: "" };
+    applyJobUI();
+    render();
+    startJobPolling();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function updateStudioAlignButtons(align) {
+  studioDraftAlign = ["left", "center", "right"].includes(align) ? align : "center";
+  document.getElementById("posterAlignLeft")?.classList.toggle("active", studioDraftAlign === "left");
+  document.getElementById("posterAlignCenter")?.classList.toggle("active", studioDraftAlign === "center");
+  document.getElementById("posterAlignRight")?.classList.toggle("active", studioDraftAlign === "right");
+}
+
+function setPosterAlign(align) {
+  updateStudioAlignButtons(align);
+  refreshStudioPreview(true);
+}
+
+function readStudioConfigFromForm() {
+  const scalePct = Number(document.getElementById("posterTextScaleInput")?.value ?? 100);
+  const angle = Number(document.getElementById("posterGradAngleInput")?.value ?? 135);
+  const vigPct = Number(document.getElementById("posterVignetteInput")?.value ?? 45);
+  setTextById("posterTextScaleVal", `${Math.round(scalePct)}%`);
+  setTextById("posterGradAngleVal", `${Math.round(angle)}°`);
+  setTextById("posterVignetteVal", `${Math.round(vigPct)}%`);
+  return normalizeClientPosterConfig({
+    font_family: document.getElementById("posterFontSelect")?.value || "montserrat",
+    text_color: document.getElementById("posterTextColorInput")?.value || "#ffffff",
+    align: studioDraftAlign,
+    text_scale: scalePct / 100,
+    auto_line_break: Boolean(document.getElementById("posterAutoBreakChk")?.checked),
+    primary_color: document.getElementById("posterPrimaryColorInput")?.value || "#0f2027",
+    secondary_color: document.getElementById("posterSecondaryColorInput")?.value || "#2c5364",
+    gradient_style: document.getElementById("posterGradStyleSelect")?.value || "linear",
+    gradient_angle: Math.round(angle),
+    vignette: vigPct / 100,
+    show_emblem: Boolean(document.getElementById("posterShowEmblemChk")?.checked),
+    show_status_dot: Boolean(document.getElementById("posterShowStatusDotChk")?.checked)
+  });
+}
+
+function applyConfigToStudioForm(cfg) {
+  const c = normalizeClientPosterConfig(cfg);
+  populatePosterFontSelect(document.getElementById("posterFontSelect"), c.font_family);
+  populateGradientStyleSelect(document.getElementById("posterGradStyleSelect"));
+  document.getElementById("posterAutoBreakChk").checked = c.auto_line_break !== false;
+  document.getElementById("posterTextColorInput").value = c.text_color;
+  updateStudioAlignButtons(c.align);
+  const scalePct = Math.round((c.text_scale || 1) * 100);
+  document.getElementById("posterTextScaleInput").value = String(scalePct);
+  setTextById("posterTextScaleVal", `${scalePct}%`);
+  document.getElementById("posterPrimaryColorInput").value = c.primary_color;
+  document.getElementById("posterSecondaryColorInput").value = c.secondary_color;
+  document.getElementById("posterGradStyleSelect").value = c.gradient_style;
+  document.getElementById("posterGradAngleInput").value = String(c.gradient_angle);
+  setTextById("posterGradAngleVal", `${c.gradient_angle}°`);
+  const vigPct = Math.round((c.vignette ?? 0.45) * 100);
+  document.getElementById("posterVignetteInput").value = String(vigPct);
+  setTextById("posterVignetteVal", `${vigPct}%`);
+  document.getElementById("posterShowEmblemChk").checked = c.show_emblem !== false;
+  document.getElementById("posterShowStatusDotChk").checked = c.show_status_dot !== false;
+}
+
+function onPosterTemplateSelectChange() {
+  const sel = document.getElementById("posterTemplateSelect");
+  const delBtn = document.getElementById("btnDeleteTemplate");
+  if (!sel || !delBtn) return;
+  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
+  delBtn.disabled = !tpl || Boolean(tpl.built_in);
+}
+
+function openPosterModal(listId) {
+  activePosterListId = listId;
+  const rule = getRule(listId);
+  const master = getMasterPosterSettings();
+  const colTitle = getEffectiveRuleTitle(listId, rule);
+  applyPosterStudioTranslations();
+
+  setTextById("posterModalSub", colTitle);
+
+  const autoTitle = isPosterAutoTitle(rule);
+  document.getElementById("posterAutoTitleChk").checked = autoTitle;
+  document.getElementById("posterTextInput").value = autoTitle ? colTitle : ((rule.poster_text || "").trim() || colTitle);
+
+  let initialCfg = master.default_config;
+  if (!isPosterUseDefault(rule) && rule.poster_custom) {
+    initialCfg = rule.poster_custom;
+  } else if (rule.poster_template_id) {
+    const foundTpl = getAllPosterTemplates().find(x => x.id === rule.poster_template_id);
+    if (foundTpl) initialCfg = foundTpl.config;
+  }
+  applyConfigToStudioForm(initialCfg);
+
+  const selTplId = rule.poster_template_id || master.default_template_id || "midnight-cinema";
+  populatePosterTemplateSelect(document.getElementById("posterTemplateSelect"), selTplId);
+  onPosterTemplateSelectChange();
+
+  const tplInput = document.getElementById("posterTemplateNameInput");
+  if (tplInput) tplInput.value = "";
+  document.getElementById("posterAlwaysDefaultChk").checked = false;
+
+  document.getElementById("posterModal").classList.add("open");
+  refreshStudioPreview(true);
+  loadPosterArtwork(listId);
+}
+
+function closePosterModal() {
+  const modal = document.getElementById("posterModal");
+  if (modal) modal.classList.remove("open");
+  activePosterListId = null;
+  if (studioPreviewTimer) {
+    clearTimeout(studioPreviewTimer);
+    studioPreviewTimer = null;
+  }
+}
+
+function onPosterControlChange() {
+  const txtEl = document.getElementById("posterTextInput");
+  const autoEl = document.getElementById("posterAutoTitleChk");
+  if (document.activeElement === txtEl && autoEl && autoEl.checked) {
+    autoEl.checked = false;
+  } else if (document.activeElement === autoEl && autoEl && autoEl.checked && activePosterListId !== null) {
+    if (txtEl) txtEl.value = getEffectiveRuleTitle(activePosterListId, getRule(activePosterListId));
+  }
+  readStudioConfigFromForm();
+  refreshStudioPreview(false);
+}
+
+function refreshStudioPreview(immediate = false) {
+  if (activePosterListId === null) return;
+  if (studioPreviewTimer) clearTimeout(studioPreviewTimer);
+  const listId = activePosterListId;
+  const run = async () => {
+    const token = ++studioPreviewToken;
+    const rule = getRule(listId);
+    const autoTitle = Boolean(document.getElementById("posterAutoTitleChk")?.checked);
+    const rawTxt = (document.getElementById("posterTextInput")?.value || "").trim();
+    const effectiveTxt = autoTitle ? getEffectiveRuleTitle(listId, rule) : (rawTxt || getEffectiveRuleTitle(listId, rule));
+    const cfg = readStudioConfigFromForm();
+    try {
+      const objUrl = await fetchPosterPreviewBlobURL({
+        list_id: listId,
+        text: effectiveTxt,
+        poster_text: autoTitle ? "" : rawTxt,
+        poster_use_default: false,
+        config: cfg,
+        sync_enabled: Boolean(rule.enabled),
+        auto_sync_library: state.auto_sync_on_event !== false
+      });
+      if (token !== studioPreviewToken) {
+        URL.revokeObjectURL(objUrl);
+        return;
+      }
+      const img = document.getElementById("posterPreviewImg");
+      if (img) img.src = objUrl;
+      if (studioPreviewObjectURL) URL.revokeObjectURL(studioPreviewObjectURL);
+      studioPreviewObjectURL = objUrl;
+    } catch (_) {}
+  };
+  if (immediate) {
+    run();
+  } else {
+    studioPreviewTimer = setTimeout(run, 90);
+  }
+}
+
+async function loadPosterArtwork(listId) {
+  const strip = document.getElementById("posterArtworkStrip");
+  const statusEl = document.getElementById("posterArtworkStatus");
+  if (!strip) return;
+  strip.innerHTML = "";
+  if (statusEl) statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("posterArtworkLoading"))}`;
+  try {
+    const res = await apiFetch(`api/poster/artwork?list_id=${Number(listId)}`);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const urls = Array.isArray(data && data.urls) ? data.urls.slice(0, 10) : [];
+    if (activePosterListId !== listId) return;
+    if (urls.length === 0) {
+      if (statusEl) statusEl.textContent = t("posterArtworkEmpty");
+      return;
+    }
+    if (statusEl) statusEl.textContent = t("posterArtworkHint");
+    strip.innerHTML = urls.map(u => {
+      const safeU = escapeHtml(u);
+      return `<button type="button" class="artwork-thumb-btn" data-artwork-url="${safeU}" onclick="pickArtworkColors(this.dataset.artworkUrl, this)"><img src="${safeU}" alt="" loading="lazy" /></button>`;
+    }).join("");
+  } catch (_) {
+    if (activePosterListId === listId && statusEl) {
+      statusEl.textContent = t("posterArtworkEmpty");
+    }
+  }
+}
+
+async function pickArtworkColors(url, btnEl) {
+  if (!url) return;
+  const statusEl = document.getElementById("posterArtworkStatus");
+  const allBtns = document.querySelectorAll("#posterArtworkStrip .artwork-thumb-btn");
+  allBtns.forEach(b => b.classList.remove("selected"));
+  if (btnEl) btnEl.classList.add("selected");
+  if (statusEl) statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("posterExtracting"))}`;
+  try {
+    const res = await apiFetch("api/poster/extract-colors", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const colors = await res.json();
+    if (colors && colors.primary_color) {
+      document.getElementById("posterPrimaryColorInput").value = colors.primary_color;
+    }
+    if (colors && colors.secondary_color) {
+      document.getElementById("posterSecondaryColorInput").value = colors.secondary_color;
+    }
+    readStudioConfigFromForm();
+    refreshStudioPreview(true);
+    if (statusEl) statusEl.textContent = `✓ ${t("posterColorsApplied")}`;
+  } catch (e) {
+    if (statusEl) statusEl.textContent = e.message || t("requestFailed");
+  }
+}
+
+function applySelectedPosterTemplate() {
+  const sel = document.getElementById("posterTemplateSelect");
+  if (!sel) return;
+  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
+  if (!tpl) return;
+  applyConfigToStudioForm(tpl.config);
+  refreshStudioPreview(true);
+}
+
+async function saveCurrentAsPosterTemplate() {
+  const input = document.getElementById("posterTemplateNameInput");
+  const name = (input ? input.value : "").trim();
+  if (!name) return;
+  const ms = getMasterPosterSettings();
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "custom";
+  const newId = `tpl-${slug}-${Date.now().toString(36)}`;
+  const cfg = readStudioConfigFromForm();
+  const nextTemplates = (ms.templates || []).filter(tpl => !tpl.built_in);
+  nextTemplates.push({ id: newId, name, built_in: false, config: cfg });
+  const payload = {
+    enabled_by_default: ms.enabled_by_default,
+    default_template_id: ms.default_template_id,
+    default_config: ms.default_config,
+    templates: nextTemplates
+  };
+  const btn = document.getElementById("btnSaveTemplate");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("api/poster/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      setActionStatus(await res.text(), "err", false);
+      return;
+    }
+    const data = await res.json();
+    if (data && data.poster_settings) state.poster_settings = data.poster_settings;
+    if (input) input.value = "";
+    populatePosterTemplateSelect(document.getElementById("posterTemplateSelect"), newId);
+    onPosterTemplateSelectChange();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function deleteSelectedPosterTemplate() {
+  const sel = document.getElementById("posterTemplateSelect");
+  if (!sel || !sel.value) return;
+  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
+  if (!tpl || tpl.built_in) return;
+  const ms = getMasterPosterSettings();
+  const nextTemplates = (ms.templates || []).filter(x => !x.built_in && x.id !== tpl.id);
+  const nextDefaultId = ms.default_template_id === tpl.id ? "midnight-cinema" : ms.default_template_id;
+  const payload = {
+    enabled_by_default: ms.enabled_by_default,
+    default_template_id: nextDefaultId,
+    default_config: ms.default_config,
+    templates: nextTemplates
+  };
+  const res = await apiFetch("api/poster/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    setActionStatus(await res.text(), "err", false);
+    return;
+  }
+  const data = await res.json();
+  if (data && data.poster_settings) state.poster_settings = data.poster_settings;
+  populatePosterTemplateSelect(document.getElementById("posterTemplateSelect"), nextDefaultId);
+  onPosterTemplateSelectChange();
+}
+
+async function savePosterModal() {
+  if (activePosterListId === null) return;
+  const listId = activePosterListId;
+  const btn = document.getElementById("btnPosterModalSave");
+  if (btn) btn.disabled = true;
+  try {
+    const r = getRule(listId);
+    const cfg = readStudioConfigFromForm();
+    const autoTitle = Boolean(document.getElementById("posterAutoTitleChk")?.checked);
+    const rawTxt = (document.getElementById("posterTextInput")?.value || "").trim();
+    const selTplId = document.getElementById("posterTemplateSelect")?.value || "";
+    const alwaysDefault = Boolean(document.getElementById("posterAlwaysDefaultChk")?.checked);
+
+    r.poster_enabled = true;
+    r.poster_auto_title = autoTitle;
+    r.poster_text = autoTitle ? "" : (rawTxt || getEffectiveRuleTitle(listId, r));
+
+    if (alwaysDefault) {
+      const ms = getMasterPosterSettings();
+      const matchedTpl = getAllPosterTemplates().find(x => x.id === selTplId);
+      const nextDefaultId = matchedTpl && JSON.stringify(normalizeClientPosterConfig(matchedTpl.config)) === JSON.stringify(cfg)
+        ? matchedTpl.id
+        : ms.default_template_id;
+      const msPayload = {
+        enabled_by_default: ms.enabled_by_default,
+        default_template_id: nextDefaultId,
+        default_config: cfg,
+        templates: (ms.templates || []).filter(x => !x.built_in)
+      };
+      const msRes = await apiFetch("api/poster/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(msPayload)
+      });
+      if (!msRes.ok) {
+        setActionStatus(await msRes.text(), "err", false);
+        return;
+      }
+      const msData = await msRes.json();
+      if (msData && msData.poster_settings) state.poster_settings = msData.poster_settings;
+      r.poster_use_default = true;
+      r.poster_template_id = nextDefaultId;
+      r.poster_custom = null;
+    } else {
+      r.poster_use_default = false;
+      r.poster_template_id = selTplId;
+      r.poster_custom = cfg;
+    }
+
+    posterPreviewNonce++;
+    await saveRule(r);
+    posterPreviewNonce++;
+    closePosterModal();
+    render();
+    if (r.enabled) {
+      await syncNow(listId);
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function init() {

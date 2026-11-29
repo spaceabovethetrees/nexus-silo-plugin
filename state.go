@@ -52,10 +52,9 @@ func (a *App) loadState() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	raw, err := os.ReadFile(a.statePath)
-	if err != nil {
-		return
+	if err == nil {
+		_ = json.Unmarshal(raw, &a.state)
 	}
-	_ = json.Unmarshal(raw, &a.state)
 	if a.state.Rules == nil {
 		a.state.Rules = make(map[int]*ListSyncRule)
 	}
@@ -65,6 +64,7 @@ func (a *App) loadState() {
 	if a.state.AutoSyncOnEvent == nil {
 		a.state.AutoSyncOnEvent = boolPtr(true)
 	}
+	a.state.PosterSettings = normalizePosterMasterSettings(a.state.PosterSettings)
 }
 
 func (a *App) saveStateLocked() error {

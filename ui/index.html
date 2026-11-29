@@ -61,6 +61,7 @@
       </div>
       <div class="actions-col">
         <div class="actions">
+          <button id="btnMasterSettings" type="button" class="settings-btn" onclick="openMasterSettingsModal()">Settings</button>
           <button id="btnRefresh" onclick="refreshLists()"></button>
           <button id="btnSyncAll" class="primary" onclick="syncNow(0)"></button>
         </div>
@@ -277,6 +278,237 @@
           <button type="button" class="sm" id="issueCopyOnlyBtn" onclick="copyIssueReportOnly()" disabled></button>
           <button type="button" class="primary sm" id="issueSubmitBtn" onclick="submitGitHubIssue()" disabled></button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Master Settings Modal -->
+  <div id="masterSettingsModal" class="modal-backdrop" onclick="if(event.target===this) closeMasterSettingsModal()">
+    <div class="modal-box master-settings-box" role="dialog" aria-modal="true" aria-labelledby="masterSettingsTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="masterSettingsTitle">Settings</h2>
+          <p id="masterSettingsSub">Configure Nexus defaults and modules</p>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" class="sm" aria-label="Close" onclick="closeMasterSettingsModal()">✕</button>
+        </div>
+      </div>
+      <div class="master-settings-layout">
+        <aside class="master-settings-nav" aria-label="Settings modules">
+          <button type="button" id="masterTabPoster" class="master-nav-item active">Poster Designer</button>
+        </aside>
+        <div class="master-settings-content">
+          <div class="master-poster-grid">
+            <div class="master-preview-col">
+              <div class="poster-preview-frame master">
+                <img id="masterPreviewImg" src="" alt="" />
+              </div>
+              <button type="button" id="btnRegenerateAllPosters" class="sm full-width" onclick="regenerateAllPosters()">Regenerate all active posters</button>
+            </div>
+            <div class="master-controls-col">
+              <label class="chk-row">
+                <input type="checkbox" id="masterPosterEnabledDefault" onchange="onMasterPosterChange()" />
+                <span id="lblMasterPosterEnabled">Enable Nexus posters by default for synced collections</span>
+              </label>
+
+              <div class="studio-grid-2">
+                <div class="field">
+                  <label id="lblMasterDefaultTemplate" for="masterDefaultTemplateSelect">Default template</label>
+                  <select id="masterDefaultTemplateSelect" class="full-width" onchange="onMasterTemplateSelect(this.value)"></select>
+                </div>
+                <div class="field">
+                  <label id="lblMasterFont" for="masterFontSelect">Default Google Font</label>
+                  <select id="masterFontSelect" class="full-width" onchange="onMasterPosterChange()"></select>
+                </div>
+              </div>
+
+              <div class="studio-grid-3">
+                <div class="field">
+                  <label id="lblMasterPrimaryColor" for="masterPrimaryColorInput">Primary color</label>
+                  <input type="color" id="masterPrimaryColorInput" class="color-picker" oninput="onMasterPosterChange()" />
+                </div>
+                <div class="field">
+                  <label id="lblMasterSecondaryColor" for="masterSecondaryColorInput">Secondary color</label>
+                  <input type="color" id="masterSecondaryColorInput" class="color-picker" oninput="onMasterPosterChange()" />
+                </div>
+                <div class="field">
+                  <label id="lblMasterTextColor" for="masterTextColorInput">Text color</label>
+                  <input type="color" id="masterTextColorInput" class="color-picker" oninput="onMasterPosterChange()" />
+                </div>
+              </div>
+
+              <div class="studio-grid-3">
+                <div class="field">
+                  <label id="lblMasterGradStyle" for="masterGradStyleSelect">Gradient style</label>
+                  <select id="masterGradStyleSelect" class="full-width" onchange="onMasterPosterChange()">
+                    <option value="linear">Linear</option>
+                    <option value="radial">Radial</option>
+                    <option value="solid">Solid</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="masterGradAngleInput"><span id="lblMasterGradAngle">Angle</span>: <span id="masterGradAngleVal">135°</span></label>
+                  <input type="range" id="masterGradAngleInput" min="0" max="360" step="5" oninput="onMasterPosterChange()" />
+                </div>
+                <div class="field">
+                  <label for="masterVignetteInput"><span id="lblMasterVignette">Vignette</span>: <span id="masterVignetteVal">45%</span></label>
+                  <input type="range" id="masterVignetteInput" min="0" max="100" step="5" oninput="onMasterPosterChange()" />
+                </div>
+              </div>
+
+              <div class="studio-check-row">
+                <label class="chk-row">
+                  <input type="checkbox" id="masterShowEmblem" onchange="onMasterPosterChange()" />
+                  <span id="lblMasterShowEmblem">Show Nexus emblem</span>
+                </label>
+                <label class="chk-row">
+                  <input type="checkbox" id="masterShowStatusDot" onchange="onMasterPosterChange()" />
+                  <span id="lblMasterShowStatusDot">Show status indicator dot</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer-bar">
+        <button type="button" id="btnMasterSettingsCancel" class="sm" onclick="closeMasterSettingsModal()">Cancel</button>
+        <button type="button" id="btnMasterSettingsSave" class="primary sm" onclick="saveMasterSettings()">Save settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Large EDIT POSTER Modal (Poster Designer Studio) -->
+  <div id="posterModal" class="modal-backdrop" onclick="if(event.target===this) closePosterModal()">
+    <div class="modal-box poster-studio-box" role="dialog" aria-modal="true" aria-labelledby="posterModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="posterModalTitle">Poster Designer</h2>
+          <p id="posterModalSub"></p>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" class="sm" aria-label="Close" onclick="closePosterModal()">✕</button>
+        </div>
+      </div>
+      <div class="poster-studio-body">
+        <div class="poster-studio-preview">
+          <div class="poster-preview-frame studio">
+            <img id="posterPreviewImg" src="" alt="" />
+          </div>
+        </div>
+        <div class="poster-studio-controls">
+          <div class="studio-section">
+            <div class="field">
+              <label id="lblPosterText" for="posterTextInput">Poster text</label>
+              <input type="text" id="posterTextInput" class="full-width" oninput="onPosterControlChange()" />
+            </div>
+            <div class="studio-check-row">
+              <label class="chk-row">
+                <input type="checkbox" id="posterAutoTitleChk" onchange="onPosterControlChange()" />
+                <span id="lblPosterAutoTitle">Auto-update when collection title changes</span>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" id="posterAutoBreakChk" onchange="onPosterControlChange()" />
+                <span id="lblPosterAutoBreak">Auto line-break</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-section">
+            <div class="studio-grid-3">
+              <div class="field">
+                <label id="lblPosterFont" for="posterFontSelect">Google Font</label>
+                <select id="posterFontSelect" class="full-width" onchange="onPosterControlChange()"></select>
+              </div>
+              <div class="field">
+                <label id="lblPosterTextColor" for="posterTextColorInput">Text color</label>
+                <input type="color" id="posterTextColorInput" class="color-picker" oninput="onPosterControlChange()" />
+              </div>
+              <div class="field">
+                <label id="lblPosterAlign">Alignment</label>
+                <div id="posterAlignGroup" class="align-seg">
+                  <button type="button" id="posterAlignLeft" class="sm" onclick="setPosterAlign('left')">L</button>
+                  <button type="button" id="posterAlignCenter" class="sm" onclick="setPosterAlign('center')">C</button>
+                  <button type="button" id="posterAlignRight" class="sm" onclick="setPosterAlign('right')">R</button>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="posterTextScaleInput"><span id="lblPosterTextScale">Text size scale</span>: <span id="posterTextScaleVal">100%</span></label>
+              <input type="range" id="posterTextScaleInput" min="65" max="145" step="5" oninput="onPosterControlChange()" />
+            </div>
+          </div>
+
+          <div class="studio-section">
+            <div class="studio-grid-3">
+              <div class="field">
+                <label id="lblPosterPrimaryColor" for="posterPrimaryColorInput">Primary color</label>
+                <input type="color" id="posterPrimaryColorInput" class="color-picker" oninput="onPosterControlChange()" />
+              </div>
+              <div class="field">
+                <label id="lblPosterSecondaryColor" for="posterSecondaryColorInput">Secondary color</label>
+                <input type="color" id="posterSecondaryColorInput" class="color-picker" oninput="onPosterControlChange()" />
+              </div>
+              <div class="field">
+                <label id="lblPosterGradStyle" for="posterGradStyleSelect">Gradient style</label>
+                <select id="posterGradStyleSelect" class="full-width" onchange="onPosterControlChange()">
+                  <option value="linear">Linear</option>
+                  <option value="radial">Radial</option>
+                  <option value="solid">Solid</option>
+                </select>
+              </div>
+            </div>
+            <div class="studio-grid-2">
+              <div class="field">
+                <label for="posterGradAngleInput"><span id="lblPosterGradAngle">Gradient angle</span>: <span id="posterGradAngleVal">135°</span></label>
+                <input type="range" id="posterGradAngleInput" min="0" max="360" step="5" oninput="onPosterControlChange()" />
+              </div>
+              <div class="field">
+                <label for="posterVignetteInput"><span id="lblPosterVignette">Vignette</span>: <span id="posterVignetteVal">45%</span></label>
+                <input type="range" id="posterVignetteInput" min="0" max="100" step="5" oninput="onPosterControlChange()" />
+              </div>
+            </div>
+            <div class="studio-check-row">
+              <label class="chk-row">
+                <input type="checkbox" id="posterShowEmblemChk" onchange="onPosterControlChange()" />
+                <span id="lblPosterShowEmblem">Show Nexus emblem</span>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" id="posterShowStatusDotChk" onchange="onPosterControlChange()" />
+                <span id="lblPosterShowStatusDot">Show status indicator dot</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-section">
+            <div class="studio-section-head">
+              <label id="lblPosterArtwork">Extract colors from list artwork</label>
+              <span id="posterArtworkStatus" class="artwork-status"></span>
+            </div>
+            <div id="posterArtworkStrip" class="artwork-strip"></div>
+          </div>
+
+          <div class="studio-section">
+            <label id="lblPosterTemplates" for="posterTemplateSelect">Templates</label>
+            <div class="template-row">
+              <select id="posterTemplateSelect" onchange="onPosterTemplateSelectChange()"></select>
+              <button type="button" id="btnApplyTemplate" class="sm" onclick="applySelectedPosterTemplate()">Apply</button>
+              <button type="button" id="btnDeleteTemplate" class="sm" onclick="deleteSelectedPosterTemplate()">Delete</button>
+            </div>
+            <div class="template-save-row">
+              <input type="text" id="posterTemplateNameInput" placeholder="New template name..." />
+              <button type="button" id="btnSaveTemplate" class="sm" onclick="saveCurrentAsPosterTemplate()">Save template</button>
+            </div>
+            <label class="chk-row">
+              <input type="checkbox" id="posterAlwaysDefaultChk" />
+              <span id="lblPosterAlwaysDefault">Always use this template as global default</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer-bar">
+        <button type="button" id="btnPosterModalCancel" class="sm" onclick="closePosterModal()">Cancel</button>
+        <button type="button" id="btnPosterModalSave" class="primary sm" onclick="savePosterModal()">Save &amp; Apply</button>
       </div>
     </div>
   </div>

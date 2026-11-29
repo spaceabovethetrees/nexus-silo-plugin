@@ -31,3 +31,4 @@ state.json
 .idea/
 *.swp
 *~
+.release.md
