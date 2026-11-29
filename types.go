@@ -321,20 +321,30 @@ type DiscoverListResult struct {
 	AlreadyLiked bool `json:"already_liked"`
 }
 
-// PosterConfig describes typography, gradient, vignette, emblem, and status-dot styling for Nexus posters.
+// PosterConfig describes typography, background, gradient overlay, vignette, emblem, and status-dot styling for Nexus posters.
 type PosterConfig struct {
-	FontFamily     string  `json:"font_family"`
-	TextColor      string  `json:"text_color"`
-	Align          string  `json:"align"` // "left", "center", "right"
-	TextScale      float64 `json:"text_scale"`
-	AutoLineBreak  *bool   `json:"auto_line_break,omitempty"`
-	PrimaryColor   string  `json:"primary_color"`
-	SecondaryColor string  `json:"secondary_color"`
-	GradientStyle  string  `json:"gradient_style"` // "linear", "radial", "solid"
-	GradientAngle  int     `json:"gradient_angle"`
-	Vignette       float64 `json:"vignette"`
-	ShowEmblem     *bool   `json:"show_emblem,omitempty"`
-	ShowStatusDot  *bool   `json:"show_status_dot,omitempty"`
+	FontFamily           string  `json:"font_family"`
+	TextColor            string  `json:"text_color"`
+	Uppercase            *bool   `json:"uppercase,omitempty"`
+	Align                string  `json:"align"` // "fit", "left", "center", "right"
+	AutoFitLines         *bool   `json:"auto_fit_lines,omitempty"`
+	TextScale            float64 `json:"text_scale"`
+	MinFontSize          int     `json:"min_font_size,omitempty"`
+	LetterSpacing        float64 `json:"letter_spacing,omitempty"`
+	AutoLineBreak        *bool   `json:"auto_line_break,omitempty"`
+	BackgroundType       string  `json:"background_type,omitempty"` // "artwork" or "gradient"
+	ArtworkURL           string  `json:"artwork_url,omitempty"`
+	BlurAmount           float64 `json:"blur_amount,omitempty"` // 0.20..0.80
+	OverlayTopColor      string   `json:"overlay_top_color,omitempty"`
+	OverlayTopOpacity    *float64 `json:"overlay_top_opacity,omitempty"`
+	OverlayBottomOpacity *float64 `json:"overlay_bottom_opacity,omitempty"`
+	PrimaryColor         string  `json:"primary_color"`
+	SecondaryColor       string  `json:"secondary_color"`
+	GradientStyle        string  `json:"gradient_style"` // "linear", "radial", "solid"
+	GradientAngle        int     `json:"gradient_angle"`
+	Vignette             float64 `json:"vignette"`
+	ShowEmblem           *bool   `json:"show_emblem,omitempty"`
+	ShowStatusDot        *bool   `json:"show_status_dot,omitempty"`
 }
 
 // PosterTemplate stores a reusable poster design preset.
@@ -347,6 +357,7 @@ type PosterTemplate struct {
 
 // PosterMasterSettings stores global Master Settings for Nexus Poster Designer.
 type PosterMasterSettings struct {
+	SchemaVersion     int              `json:"schema_version,omitempty"`
 	EnabledByDefault  *bool            `json:"enabled_by_default,omitempty"`
 	DefaultTemplateID string           `json:"default_template_id"`
 	DefaultConfig     PosterConfig     `json:"default_config"`
@@ -362,11 +373,13 @@ type PosterFontInfo struct {
 
 // CollectionPosterSpec contains every deterministic input to render and hash a collection poster.
 type CollectionPosterSpec struct {
-	Text            string       `json:"text"`
-	Config          PosterConfig `json:"config"`
-	SyncEnabled     bool         `json:"sync_enabled"`
-	AutoSyncLibrary bool         `json:"auto_sync_library"`
-	AutomateState   string       `json:"automate_state,omitempty"`
+	Text               string       `json:"text"`
+	Config             PosterConfig `json:"config"`
+	ResolvedArtworkURL string       `json:"resolved_artwork_url,omitempty"`
+	SyncEnabled        bool         `json:"sync_enabled"`
+	AutoSyncLibrary    bool         `json:"auto_sync_library"`
+	AutomateState      string       `json:"automate_state,omitempty"`
+	BackgroundBytes    []byte       `json:"-"`
 }
 
 // ListSyncRule stores per-list sync configuration and last known Silo collection state.
@@ -391,6 +404,7 @@ type ListSyncRule struct {
 	PosterText             string        `json:"poster_text,omitempty"`
 	PosterTemplateID       string        `json:"poster_template_id,omitempty"`
 	PosterCustom           *PosterConfig `json:"poster_custom,omitempty"`
+	PosterAutoArtworkURL   string        `json:"poster_auto_artwork_url,omitempty"`
 	LastPosterHash         string        `json:"last_poster_hash,omitempty"`
 	SiloPosterIsCollage    bool          `json:"silo_poster_is_collage,omitempty"`
 	PendingPosterPush      bool          `json:"pending_poster_push,omitempty"`

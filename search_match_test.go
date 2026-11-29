@@ -1737,8 +1737,8 @@ func TestPosterEngineFontsRenderAndHash(t *testing.T) {
 		t.Fatalf("loadParsedFonts failed: %v", err)
 	}
 	catalog := GetPosterFontCatalog()
-	if len(catalog) != 9 {
-		t.Fatalf("expected 9 bundled fonts, got %d", len(catalog))
+	if len(catalog) < 25 || len(catalog) > 30 {
+		t.Fatalf("expected 25-30 bundled fonts, got %d", len(catalog))
 	}
 	for _, info := range catalog {
 		if fonts[info.ID] == nil {
@@ -1746,20 +1746,54 @@ func TestPosterEngineFontsRenderAndHash(t *testing.T) {
 		}
 	}
 
-	// Verify 44-rune truncation appends "..." cleanly.
-	longTitle := strings.Repeat("Supercalifragilisticexpialidocious ", 3)
-	trunc := truncatePosterTitle(longTitle, posterMaxTitleRunes)
-	if len([]rune(trunc)) > posterMaxTitleRunes || !strings.HasSuffix(trunc, "...") {
-		t.Fatalf("expected <= %d runes ending with ellipsis, got %q (len=%d)", posterMaxTitleRunes, trunc, len([]rune(trunc)))
+	builtins := BuiltinPosterTemplates()
+	if len(builtins) == 0 || builtins[0].ID != "nexus-standard" || builtins[0].Config.FontFamily != "bebas" || builtins[0].Config.BackgroundType != "artwork" {
+		t.Fatalf("expected first built-in template to be Nexus Standard (bebas + blurred artwork), got %+v", builtins)
 	}
 
-	// Render multiple built-in templates and check 1000x1500 JPEG output.
-	for _, tpl := range BuiltinPosterTemplates() {
+	// Verify word-boundary dynamic per-line scaling: never splits words across lines.
+	cfgStd := defaultPosterConfig()
+	lines := layoutPosterLines(fonts["bebas"], "New International Films", cfgStd, 864.0, 1080.0)
+	if len(lines) < 2 {
+		closeRenderedLines(lines)
+		t.Fatalf("expected multi-line dynamic fit for 'New International Films', got %d lines", len(lines))
+	}
+	joinedWords := make([]string, 0, len(lines))
+	for _, ln := range lines {
+		if strings.Contains(ln.Text, "-") {
+			closeRenderedLines(lines)
+			t.Fatalf("unexpected word hyphenation/splitting in %q", ln.Text)
+		}
+		if ln.Width > 865.0 {
+			closeRenderedLines(lines)
+			t.Fatalf("line %q exceeded maxWidth 864: %.1f", ln.Text, ln.Width)
+		}
+		joinedWords = append(joinedWords, strings.Fields(ln.Text)...)
+	}
+	closeRenderedLines(lines)
+	if strings.Join(joinedWords, " ") != "NEW INTERNATIONAL FILMS" {
+		t.Fatalf("expected unbroken words 'NEW INTERNATIONAL FILMS', got %q", strings.Join(joinedWords, " "))
+	}
+
+	// Render multiple built-in templates (including synthetic blurred artwork bytes) and check 1000x1500 JPEG.
+	synArt := image.NewRGBA(image.Rect(0, 0, 120, 180))
+	for y := 0; y < 180; y++ {
+		for x := 0; x < 120; x++ {
+			synArt.SetRGBA(x, y, color.RGBA{R: uint8((x * 2) % 255), G: uint8((y * 2) % 255), B: 140, A: 255})
+		}
+	}
+	var artBuf bytes.Buffer
+	if err := jpeg.Encode(&artBuf, synArt, &jpeg.Options{Quality: 85}); err != nil {
+		t.Fatalf("encode synthetic art: %v", err)
+	}
+
+	for _, tpl := range builtins {
 		spec := CollectionPosterSpec{
 			Text:            "Best 4K Sci-Fi & Cyberpunk Cinema Picks",
 			Config:          tpl.Config,
 			SyncEnabled:     true,
 			AutoSyncLibrary: true,
+			BackgroundBytes: artBuf.Bytes(),
 		}
 		jpgBytes, err := RenderPosterJPEG(spec)
 		if err != nil {
@@ -1805,6 +1839,153 @@ func TestPosterEngineFontsRenderAndHash(t *testing.T) {
 	}
 	if got := resolveStatusDotColor(paused); got != (color.NRGBA{R: 156, G: 163, B: 175, A: 191}) {
 		t.Fatalf("unexpected grey dot color: %+v", got)
+	}
+}
+
+func TestMaxUserTemplatesAndNexusStandardDefaults(t *testing.T) {
+	// Untouched v1.3.0-beta.2 settings migrate cleanly to Nexus Standard.
+	legacy := PosterMasterSettings{DefaultTemplateID: "midnight-cinema"}
+	migrated := normalizePosterMasterSettings(legacy)
+	if migrated.DefaultTemplateID != "nexus-standard" || migrated.DefaultConfig.FontFamily != "bebas" || migrated.SchemaVersion != posterMasterSchemaVersion {
+		t.Fatalf("expected legacy default migration to nexus-standard, got %+v", migrated)
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:       filepath.Join(tmpDir, "state.json"),
+		logPath:         filepath.Join(tmpDir, "sync.log"),
+		logger:          hclog.NewNullLogger(),
+		seenEvents:      make(map[string]time.Time),
+		jobQueue:        make(chan JobRequest, 4),
+		artworkImgCache: make(map[string][]byte),
+		state: PluginState{
+			PosterSettings: migrated,
+			Rules:          make(map[int]*ListSyncRule),
+		},
+	}
+	mux := app.buildHTTPMux()
+
+	var eleven []PosterTemplate
+	for i := 1; i <= 11; i++ {
+		eleven = append(eleven, PosterTemplate{
+			ID:     fmt.Sprintf("u-%d", i),
+			Name:   fmt.Sprintf("User %d", i),
+			Config: defaultPosterConfig(),
+		})
+	}
+	payloadBytes, _ := json.Marshal(PosterMasterSettings{
+		DefaultTemplateID: "nexus-standard",
+		DefaultConfig:     defaultPosterConfig(),
+		Templates:         eleven,
+	})
+	req := httptest.NewRequest(http.MethodPut, "/api/poster/settings", bytes.NewReader(payloadBytes))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected HTTP 400 when exceeding 10 user templates, got %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSyncAllEnabledUploadsPosterWhenItemsUnchanged(t *testing.T) {
+	var posterPutCalls atomic.Int32
+	var colPosterIsCollage atomic.Bool
+	colPosterIsCollage.Store(true)
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch {
+			case r.URL.Host == "mock.mdblist.local" && r.URL.Path == "/lists/77/items/":
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.WriteString(`{"movies":[{"id":1,"title":"Heat","imdb_id":"tt0113277","tmdb_id":949,"rank":1}],"shows":[],"pagination":{"total":1,"has_more":false}}`)
+			case r.URL.Path == "/api/v2/admin/libraries":
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.WriteString(`{"items":[{"id":"lib-1","name":"Movies","type":"movies","enabled":true}]}`)
+			case r.URL.Path == "/api/v2/admin/catalog/items":
+				rec.Header().Set("Content-Type", "application/json")
+				if r.URL.Query().Get("type") == "movie" {
+					_, _ = rec.WriteString(`{"items":[{"content_id":"m-949","type":"movie","tmdb_id":"949","imdb_id":"tt0113277","library_ids":["lib-1"]}],"page":{"has_more":false}}`)
+				} else {
+					_, _ = rec.WriteString(`{"items":[],"page":{"has_more":false}}`)
+				}
+			case r.URL.Path == "/api/v2/admin/collections":
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(rec, `{"items":[{"id":"col-77","title":"Noir","management_key":"mdblist:77","library_ids":["lib-1"],"poster_is_collage":%v}]}`, colPosterIsCollage.Load())
+			case r.URL.Path == "/api/v2/admin/collections/col-77" && r.Method == http.MethodPatch:
+				rec.WriteHeader(http.StatusOK)
+			case r.URL.Path == "/api/v2/admin/collections/col-77/items":
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.WriteString(`{"items":[{"media_item_id":"m-949"}],"page":{"has_more":false}}`)
+			case r.URL.Path == "/api/v2/admin/collections/col-77/poster" && r.Method == http.MethodPut:
+				posterPutCalls.Add(1)
+				colPosterIsCollage.Store(false)
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.WriteString(`{"poster_is_collage":false,"poster_url":"/api/v2/collections/col-77/poster"}`)
+			default:
+				rec.WriteHeader(http.StatusNotFound)
+			}
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	gradCfg := defaultPosterConfig()
+	gradCfg.BackgroundType = "gradient"
+	app := &App{
+		statePath:             filepath.Join(tmpDir, "state.json"),
+		logPath:               filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:        "https://mock.mdblist.local",
+		httpCli:               cli,
+		siloCli:               cli,
+		logger:                hclog.NewNullLogger(),
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 4),
+		discoverPosterCache:   make(map[int][]string),
+		discoverPosterEmptyAt: make(map[int]time.Time),
+		artworkImgCache:       make(map[string][]byte),
+		state: PluginState{
+			MDBListAPIKey: "sup-key",
+			SiloBaseURL:   "https://mock.silo.local",
+			SiloAPIKey:    "silo-secret",
+			PosterSettings: normalizePosterMasterSettings(PosterMasterSettings{
+				DefaultTemplateID: "midnight-cinema",
+				DefaultConfig:     gradCfg,
+			}),
+			CachedLists: []MDBListMeta{{ID: 77, Name: "Noir", Category: "user", Items: 1}},
+			Rules: map[int]*ListSyncRule{
+				77: {
+					ListID:           77,
+					Enabled:          true,
+					LibraryIDs:       []string{"lib-1"},
+					SiloCollectionID: "col-77",
+				},
+			},
+		},
+	}
+
+	// Items already match 100% (+0, -0), yet poster MUST still upload because SiloPosterIsCollage=true / hash unset.
+	if err := app.SyncAllEnabled(context.Background(), 77, "manual"); err != nil {
+		t.Fatalf("SyncAllEnabled failed: %v", err)
+	}
+	if posterPutCalls.Load() != 1 {
+		t.Fatalf("expected 1 poster upload even when +0,-0 items changed, got %d", posterPutCalls.Load())
+	}
+
+	// Second sync with matching hash skips redundant upload.
+	if err := app.SyncAllEnabled(context.Background(), 77, "manual"); err != nil {
+		t.Fatalf("second SyncAllEnabled failed: %v", err)
+	}
+	if posterPutCalls.Load() != 1 {
+		t.Fatalf("expected deduplicated poster skip on second sync, got %d", posterPutCalls.Load())
+	}
+
+	// When PosterEnabled is unchecked (Use Nexus Poster = false), Nexus must NOT overwrite Silo.
+	app.state.Rules[77].PosterEnabled = boolPtr(false)
+	app.state.Rules[77].LastPosterHash = ""
+	if err := app.SyncAllEnabled(context.Background(), 77, "manual"); err != nil {
+		t.Fatalf("third SyncAllEnabled failed: %v", err)
+	}
+	if posterPutCalls.Load() != 1 {
+		t.Fatalf("expected zero uploads when PosterEnabled=false, got %d", posterPutCalls.Load())
 	}
 }
 

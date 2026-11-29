@@ -25,6 +25,9 @@ type App struct {
 	backfillMu            sync.Mutex
 	discoverMu            sync.RWMutex
 	discoverPosterMu      sync.RWMutex
+	artworkImgMu          sync.Mutex
+	artworkImgCache       map[string][]byte
+	startupPosterOnce     sync.Once
 	statePath             string
 	logPath               string
 	mdblistBaseURL        string
@@ -68,6 +71,7 @@ func NewApp(logger hclog.Logger) *App {
 		jobQueue:              make(chan JobRequest, 32),
 		discoverPosterCache:   make(map[int][]string),
 		discoverPosterEmptyAt: make(map[int]time.Time),
+		artworkImgCache:       make(map[string][]byte),
 		probedEmptyCount:      make(map[string]int),
 		cacheEpoch:            1,
 		state: PluginState{
@@ -84,6 +88,9 @@ func NewApp(logger hclog.Logger) *App {
 	app.mu.RUnlock()
 	if shouldBackfill {
 		go app.StartBackgroundPosterBackfill()
+	}
+	if app.state.SiloAPIKey != "" {
+		app.scheduleStartupPosterReconcile()
 	}
 
 	app.writeLog("INFO", "SYSTEM", "Nexus plugin initialized", "version="+pluginVersion)
@@ -599,7 +606,11 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 				}
 			}
 			if allPresent {
-				a.recordRuleStatus(rule.ListID, category, colID, len(orderedContentIDs), len(items), posters, "OK")
+				posterStatus := "OK"
+				if pErr := a.syncCollectionPosterIfNeeded(ctx, rule.ListID, meta, hasMeta, colID, isNewCollection, false); pErr != nil {
+					posterStatus = "OK (poster warning: " + pErr.Error() + ")"
+				}
+				a.recordRuleStatus(rule.ListID, category, colID, len(orderedContentIDs), len(items), posters, posterStatus)
 				a.writeLog("INFO", "SYNC", fmt.Sprintf("Synced '%s' (#%d): %d/%d matched in Silo (+0, -0)", title, rule.ListID, len(orderedContentIDs), len(items)), "")
 				continue
 			}
@@ -652,8 +663,11 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			}
 		}
 
-		a.recordRuleStatus(rule.ListID, category, colID, len(orderedContentIDs), len(items), posters, "OK")
-		a.syncCollectionPosterIfNeeded(ctx, rule.ListID, meta, hasMeta, colID, isNewCollection, false)
+		ruleSyncStatus := "OK"
+		if pErr := a.syncCollectionPosterIfNeeded(ctx, rule.ListID, meta, hasMeta, colID, isNewCollection, false); pErr != nil {
+			ruleSyncStatus = "OK (poster warning: " + pErr.Error() + ")"
+		}
+		a.recordRuleStatus(rule.ListID, category, colID, len(orderedContentIDs), len(items), posters, ruleSyncStatus)
 		a.writeLog("INFO", "SYNC", fmt.Sprintf("Synced '%s' (#%d): %d/%d matched in Silo (+%d, -%d)", title, rule.ListID, len(orderedContentIDs), len(items), addedCount, removedCount), "")
 	}
 
@@ -696,15 +710,53 @@ func (a *App) recordRuleStatus(listID int, category, colID string, matched int, 
 	_ = a.saveStateLocked()
 }
 
-func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta MDBListMeta, hasMeta bool, colID string, isNewCollection, force bool) {
+func (a *App) scheduleStartupPosterReconcile() {
+	a.startupPosterOnce.Do(func() {
+		go func() {
+			time.Sleep(1800 * time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			a.refreshHostCache()
+			a.ReconcileSiloCollections(ctx)
+			cancel()
+
+			a.mu.RLock()
+			hasActivePoster := false
+			master := normalizePosterMasterSettings(a.state.PosterSettings)
+			autoSync := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
+			hasSilo := a.state.SiloAPIKey != ""
+			metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
+			for _, cl := range a.state.CachedLists {
+				metaMap[cl.ID] = cl
+			}
+			for _, r := range a.state.Rules {
+				if r == nil || !r.Enabled || r.SiloCollectionID == "" || !isPosterEnabledForRule(r, master) {
+					continue
+				}
+				meta, hasMeta := metaMap[r.ListID]
+				expectedHash := ComputePosterSpecHash(resolvePosterSpec(r, meta, hasMeta, master, autoSync))
+				if r.PendingPosterPush || r.SiloPosterIsCollage || r.LastPosterHash != expectedHash {
+					hasActivePoster = true
+					break
+				}
+			}
+			a.mu.RUnlock()
+
+			if hasSilo && hasActivePoster {
+				a.enqueueJob(JobRequest{Kind: "posters", SingleListID: 0})
+			}
+		}()
+	})
+}
+
+func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta MDBListMeta, hasMeta bool, colID string, isNewCollection, force bool) error {
 	if colID == "" {
-		return
+		return nil
 	}
 	a.mu.RLock()
 	rulePtr := a.state.Rules[listID]
 	if rulePtr == nil {
 		a.mu.RUnlock()
-		return
+		return nil
 	}
 	ruleCopy := *rulePtr
 	if rulePtr.PosterCustom != nil {
@@ -724,26 +776,38 @@ func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta
 			}
 			a.mu.Unlock()
 		}
-		return
+		return nil
 	}
 
-	spec := resolvePosterSpec(&ruleCopy, meta, hasMeta, master, autoSyncLibrary)
+	spec := a.preparePosterSpec(ctx, listID, &ruleCopy, meta, hasMeta, master, autoSyncLibrary, true)
 	specHash := ComputePosterSpecHash(spec)
 
 	if !force && !isNewCollection && !ruleCopy.PendingPosterPush && !ruleCopy.SiloPosterIsCollage && ruleCopy.LastPosterHash == specHash {
-		return
+		return nil
 	}
 
 	jpgBytes, err := RenderPosterJPEG(spec)
 	if err != nil {
-		a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Failed rendering Nexus poster for list #%d", listID), err.Error())
-		return
+		a.mu.Lock()
+		if r := a.state.Rules[listID]; r != nil {
+			r.PendingPosterPush = true
+			_ = a.saveStateLocked()
+		}
+		a.mu.Unlock()
+		a.writeLog("ERROR", "COLLECTION", fmt.Sprintf("Failed rendering Nexus poster for list #%d", listID), err.Error())
+		return err
 	}
 
 	isCollage, _, upErr := a.UploadCollectionPoster(ctx, colID, jpgBytes)
 	if upErr != nil {
-		a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Failed uploading Nexus poster to Silo collection %s (list #%d)", colID, listID), upErr.Error())
-		return
+		a.mu.Lock()
+		if r := a.state.Rules[listID]; r != nil {
+			r.PendingPosterPush = true
+			_ = a.saveStateLocked()
+		}
+		a.mu.Unlock()
+		a.writeLog("ERROR", "COLLECTION", fmt.Sprintf("Failed uploading Nexus poster to Silo collection %s (list #%d)", colID, listID), upErr.Error())
+		return upErr
 	}
 
 	a.mu.Lock()
@@ -751,16 +815,22 @@ func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta
 		r.LastPosterHash = specHash
 		r.PendingPosterPush = false
 		r.SiloPosterIsCollage = isCollage
+		if spec.ResolvedArtworkURL != "" && r.PosterAutoArtworkURL == "" {
+			r.PosterAutoArtworkURL = spec.ResolvedArtworkURL
+		}
 		_ = a.saveStateLocked()
 	}
 	a.cacheEpoch++
 	a.mu.Unlock()
 
 	a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Uploaded Nexus poster to Silo collection %s (list #%d, title=%q)", colID, listID, spec.Text), "")
+	return nil
 }
 
 // RegenerateAllActivePosters renders and uploads posters for all active rules with a linked Silo collection.
 func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) error {
+	a.ReconcileSiloCollections(ctx)
+
 	a.mu.RLock()
 	listMetaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
 	for _, l := range a.state.CachedLists {
@@ -774,6 +844,8 @@ func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) err
 	}
 	a.mu.RUnlock()
 
+	var firstErr error
+	failCount := 0
 	for idx, listID := range targets {
 		a.mu.RLock()
 		r := a.state.Rules[listID]
@@ -787,8 +859,16 @@ func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) err
 		}
 		meta, hasMeta := listMetaMap[listID]
 		a.setJobStatus(true, "posters", fmt.Sprintf("%d/%d", idx+1, len(targets)), "")
-		a.syncCollectionPosterIfNeeded(ctx, listID, meta, hasMeta, colID, false, forceAll)
+		if err := a.syncCollectionPosterIfNeeded(ctx, listID, meta, hasMeta, colID, false, forceAll); err != nil {
+			failCount++
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
 	}
-	a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Completed poster update pass for %d active collection(s)", len(targets)), "")
+	a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Completed poster update pass for %d active collection(s) (failures=%d)", len(targets), failCount), "")
+	if firstErr != nil {
+		return fmt.Errorf("%d poster upload(s) failed: %w", failCount, firstErr)
+	}
 	return nil
 }

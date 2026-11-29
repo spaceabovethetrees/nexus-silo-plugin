@@ -231,6 +231,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			incoming.LastSyncedDescription = existing.LastSyncedDescription
 			incoming.LastPosterHash = existing.LastPosterHash
 			incoming.SiloPosterIsCollage = existing.SiloPosterIsCollage
+			if incoming.PosterAutoArtworkURL == "" {
+				incoming.PosterAutoArtworkURL = existing.PosterAutoArtworkURL
+			}
 			incoming.PendingLibraryPush = existing.PendingLibraryPush || !sameStringSet(existing.LibraryIDs, incoming.LibraryIDs)
 			incoming.PendingTitlePush = existing.PendingTitlePush || (strings.TrimSpace(existing.CustomTitle) != strings.TrimSpace(incoming.CustomTitle))
 			incoming.PendingDescriptionPush = existing.PendingDescriptionPush || (sanitizeRuleDescription(existing.Description) != incomingDesc)
@@ -437,14 +440,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 		var spec CollectionPosterSpec
 		if listID == 0 {
-			spec = CollectionPosterSpec{
-				Text:            "Nexus Collection",
-				Config:          master.DefaultConfig,
-				SyncEnabled:     true,
-				AutoSyncLibrary: autoSyncLib,
-			}
+			masterRule := ListSyncRule{Enabled: true, PosterUseDefault: boolPtr(true)}
+			spec = a.preparePosterSpec(r.Context(), 0, &masterRule, MDBListMeta{Name: "Nexus Collection"}, true, master, autoSyncLib, false)
 		} else {
-			spec = resolvePosterSpec(rule, meta, hasMeta, master, autoSyncLib)
+			spec = a.preparePosterSpec(r.Context(), listID, rule, meta, hasMeta, master, autoSyncLib, true)
 		}
 
 		jpgBytes, err := RenderPosterJPEG(spec)
@@ -462,6 +461,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			ListID           int           `json:"list_id"`
 			Text             string        `json:"text"`
 			PosterText       string        `json:"poster_text"`
+			PosterAutoTitle  *bool         `json:"poster_auto_title"`
 			PosterUseDefault *bool         `json:"poster_use_default"`
 			PosterTemplateID string        `json:"poster_template_id"`
 			PosterCustom     *PosterConfig `json:"poster_custom"`
@@ -493,48 +493,47 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			autoSyncLib = *body.AutoSyncLibrary
 		}
 
-		var spec CollectionPosterSpec
-		if body.ListID != 0 {
-			var tempRule ListSyncRule
-			if existingRule != nil {
-				tempRule = *existingRule
-			} else {
-				tempRule.ListID = body.ListID
-			}
-			if body.PosterText != "" || body.Text != "" {
-				txt := body.PosterText
-				if txt == "" {
-					txt = body.Text
-				}
-				tempRule.PosterText = txt
-			} else {
-				tempRule.PosterText = ""
-			}
-			if body.PosterUseDefault != nil {
-				tempRule.PosterUseDefault = body.PosterUseDefault
-			}
-			if body.PosterTemplateID != "" {
-				tempRule.PosterTemplateID = body.PosterTemplateID
-			}
-			if body.Config != nil {
-				cfg := normalizePosterConfig(*body.Config)
-				tempRule.PosterCustom = &cfg
-				tempRule.PosterUseDefault = boolPtr(false)
-			} else if body.PosterCustom != nil {
-				cfg := normalizePosterConfig(*body.PosterCustom)
-				tempRule.PosterCustom = &cfg
-			}
-			if body.SyncEnabled != nil {
-				tempRule.Enabled = *body.SyncEnabled
-			}
-			spec = resolvePosterSpec(&tempRule, meta, hasMeta, master, autoSyncLib)
+		var tempRule ListSyncRule
+		if body.ListID != 0 && existingRule != nil {
+			tempRule = *existingRule
 		} else {
-			cfg := master.DefaultConfig
-			if body.Config != nil {
-				cfg = normalizePosterConfig(*body.Config)
-			} else if body.PosterCustom != nil {
-				cfg = normalizePosterConfig(*body.PosterCustom)
+			tempRule.ListID = body.ListID
+			tempRule.Enabled = true
+		}
+		if body.PosterAutoTitle != nil {
+			tempRule.PosterAutoTitle = body.PosterAutoTitle
+		}
+		if body.PosterText != "" || body.Text != "" {
+			txt := body.PosterText
+			if txt == "" {
+				txt = body.Text
 			}
+			tempRule.PosterText = txt
+			if tempRule.PosterAutoTitle == nil && body.PosterText != "" {
+				tempRule.PosterAutoTitle = boolPtr(false)
+			}
+		} else if body.ListID != 0 {
+			tempRule.PosterText = ""
+		}
+		if body.PosterUseDefault != nil {
+			tempRule.PosterUseDefault = body.PosterUseDefault
+		}
+		if body.PosterTemplateID != "" {
+			tempRule.PosterTemplateID = body.PosterTemplateID
+		}
+		if body.Config != nil {
+			cfg := normalizePosterConfig(*body.Config)
+			tempRule.PosterCustom = &cfg
+			tempRule.PosterUseDefault = boolPtr(false)
+		} else if body.PosterCustom != nil {
+			cfg := normalizePosterConfig(*body.PosterCustom)
+			tempRule.PosterCustom = &cfg
+		}
+		if body.SyncEnabled != nil {
+			tempRule.Enabled = *body.SyncEnabled
+		}
+
+		if body.ListID == 0 {
 			txt := strings.TrimSpace(body.Text)
 			if txt == "" {
 				txt = strings.TrimSpace(body.PosterText)
@@ -542,17 +541,13 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			if txt == "" {
 				txt = "Nexus Collection"
 			}
-			syncEnabled := true
-			if body.SyncEnabled != nil {
-				syncEnabled = *body.SyncEnabled
-			}
-			spec = CollectionPosterSpec{
-				Text:            truncatePosterTitle(txt, posterMaxTitleRunes),
-				Config:          cfg,
-				SyncEnabled:     syncEnabled,
-				AutoSyncLibrary: autoSyncLib,
-			}
+			meta = MDBListMeta{Name: txt}
+			hasMeta = true
+			tempRule.PosterText = txt
+			tempRule.PosterAutoTitle = boolPtr(false)
 		}
+
+		spec := a.preparePosterSpec(r.Context(), body.ListID, &tempRule, meta, hasMeta, master, autoSyncLib, false)
 
 		jpgBytes, err := RenderPosterJPEG(spec)
 		if err != nil {
@@ -570,16 +565,36 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		userTplCount := 0
+		seenUserTpl := make(map[string]bool)
+		for _, tpl := range incoming.Templates {
+			id := strings.TrimSpace(tpl.ID)
+			name := strings.TrimSpace(tpl.Name)
+			if id == "" || name == "" || tpl.BuiltIn || seenUserTpl[id] {
+				continue
+			}
+			seenUserTpl[id] = true
+			userTplCount++
+		}
+		if userTplCount > posterMaxUserTemplates {
+			http.Error(w, fmt.Sprintf("maximum %d saved user templates allowed", posterMaxUserTemplates), http.StatusBadRequest)
+			return
+		}
+
 		normalized := normalizePosterMasterSettings(incoming)
 
 		a.mu.Lock()
 		a.state.PosterSettings = normalized
 		a.cacheEpoch++
+		hasSiloKey := a.state.SiloAPIKey != ""
 		err := a.saveStateLocked()
 		a.mu.Unlock()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if hasSiloKey {
+			a.enqueueJob(JobRequest{Kind: "posters", SingleListID: 0})
 		}
 		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Poster Designer Master Settings (default_enabled=%v, template=%s)", *normalized.EnabledByDefault, normalized.DefaultTemplateID), "")
 		w.Header().Set("Content-Type", "application/json")
@@ -595,11 +610,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("GET /api/poster/artwork", func(w http.ResponseWriter, r *http.Request) {
-		listID, err := strconv.Atoi(r.URL.Query().Get("list_id"))
-		if err != nil || listID == 0 {
-			http.Error(w, "invalid list_id", http.StatusBadRequest)
-			return
-		}
+		listID, _ := strconv.Atoi(r.URL.Query().Get("list_id"))
+		shuffle := r.URL.Query().Get("shuffle") == "1" || r.URL.Query().Get("shuffle") == "true"
 
 		a.mu.RLock()
 		var meta MDBListMeta
@@ -618,102 +630,28 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		}
 		a.mu.RUnlock()
 
-		if !hasMeta {
-			meta = MDBListMeta{ID: listID}
-		}
-
-		entries, cachedPosters, fetchErr := a.fetchMDBListItemsForMeta(r.Context(), meta, 60)
-		if fetchErr != nil && len(cachedPosters) == 0 {
-			http.Error(w, fetchErr.Error(), http.StatusBadGateway)
-			return
-		}
-
-		var urls []string
-		seenURL := make(map[string]bool)
-		addURL := func(raw string) {
-			u := normalizePosterURL(raw)
-			if u == "" || seenURL[u] {
-				return
-			}
-			seenURL[u] = true
-			urls = append(urls, u)
-		}
-
-		// Prioritize matched Silo collection items first when available.
-		if colID != "" && len(entries) > 0 {
-			membersRaw, _, mErr := a.siloRequest(r.Context(), http.MethodGet, "/api/v2/admin/collections/"+colID+"/items?limit=100", nil, nil)
-			if mErr == nil {
-				var members struct {
-					Items []struct {
-						MediaItemID string `json:"media_item_id"`
-					} `json:"items"`
-				}
-				if json.Unmarshal(membersRaw, &members) == nil && len(members.Items) > 0 {
-					memberSet := make(map[string]bool, len(members.Items))
-					for _, m := range members.Items {
-						memberSet[m.MediaItemID] = true
-					}
-					if catalog, cErr := a.buildSiloCatalogIndex(r.Context()); cErr == nil {
-						tmdbMatched := make(map[string]bool)
-						tvdbMatched := make(map[string]bool)
-						imdbMatched := make(map[string]bool)
-						for _, ci := range catalog {
-							if !memberSet[ci.ContentID] {
-								continue
-							}
-							if ci.TMDBID != "" {
-								tmdbMatched[ci.TMDBID] = true
-							}
-							if ci.TVDBID != "" {
-								tvdbMatched[ci.TVDBID] = true
-							}
-							if ci.IMDBID != "" {
-								imdbMatched[ci.IMDBID] = true
-							}
-						}
-						for _, entry := range entries {
-							if len(urls) >= 10 {
-								break
-							}
-							tmdbVal := entry.IDs.TMDB
-							if tmdbVal == 0 {
-								tmdbVal = entry.ID
-							}
-							tvdbVal := entry.IDs.TVDB
-							if tvdbVal == 0 {
-								tvdbVal = entry.TVDBID
-							}
-							imdbVal := entry.IDs.IMDB
-							if imdbVal == "" {
-								imdbVal = entry.IMDBID
-							}
-							if (tmdbVal > 0 && tmdbMatched[strconv.Itoa(tmdbVal)]) ||
-								(tvdbVal > 0 && tvdbMatched[strconv.Itoa(tvdbVal)]) ||
-								(imdbVal != "" && imdbMatched[imdbVal]) {
-								addURL(entry.Poster)
-							}
-						}
-					}
-				}
+		allURLs := a.collectListArtworkURLs(r.Context(), listID, meta, hasMeta, colID)
+		total := len(allURLs)
+		if shuffle && len(allURLs) > 1 {
+			for i := len(allURLs) - 1; i > 0; i-- {
+				j := cryptoRandIntn(i + 1)
+				allURLs[i], allURLs[j] = allURLs[j], allURLs[i]
 			}
 		}
-
-		for _, entry := range entries {
-			if len(urls) >= 10 {
-				break
-			}
-			addURL(entry.Poster)
+		urls := allURLs
+		if len(urls) > 10 {
+			urls = urls[:10]
 		}
-		for _, p := range cachedPosters {
-			if len(urls) >= 10 {
-				break
-			}
-			addURL(p)
+		if urls == nil {
+			urls = []string{}
 		}
 
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{"urls": urls})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"urls":  urls,
+			"total": total,
+		})
 	})
 
 	mux.HandleFunc("POST /api/poster/extract-colors", func(w http.ResponseWriter, r *http.Request) {

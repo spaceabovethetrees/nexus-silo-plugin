@@ -1703,16 +1703,26 @@ function updateField(listId, key, val) {
 
 function getDefaultPosterConfig() {
   return {
-    font_family: "montserrat",
-    text_color: "#F8FAFC",
-    align: "center",
-    text_scale: 1,
+    font_family: "bebas",
+    text_color: "#FFFFFF",
+    uppercase: true,
+    align: "fit",
+    auto_fit_lines: true,
+    text_scale: 1.2,
+    min_font_size: 48,
+    letter_spacing: 2,
     auto_line_break: true,
+    background_type: "artwork",
+    artwork_url: "",
+    blur_amount: 0.45,
+    overlay_top_color: "#111318",
+    overlay_top_opacity: 1.0,
+    overlay_bottom_opacity: 0.20,
     primary_color: "#0F172A",
     secondary_color: "#1E3A5F",
     gradient_style: "linear",
-    gradient_angle: 135,
-    vignette: 0.45,
+    gradient_angle: 180,
+    vignette: 0.28,
     show_emblem: true,
     show_status_dot: true
   };
@@ -1722,14 +1732,30 @@ function normalizeClientPosterConfig(cfg) {
   const d = getDefaultPosterConfig();
   const c = cfg || {};
   const scale = Number(c.text_scale);
+  const minFont = Number(c.min_font_size);
+  const spacing = Number(c.letter_spacing);
+  const blurAmt = Number(c.blur_amount);
+  const topOp = c.overlay_top_opacity;
+  const botOp = c.overlay_bottom_opacity;
   const angle = Number(c.gradient_angle);
   const vig = Number(c.vignette);
+  const align = ["fit", "left", "center", "right"].includes(c.align) ? c.align : d.align;
   return {
-    font_family: (c.font_family || d.font_family).trim(),
+    font_family: (c.font_family || d.font_family).trim().toLowerCase(),
     text_color: c.text_color || d.text_color,
-    align: ["left", "center", "right"].includes(c.align) ? c.align : d.align,
-    text_scale: Number.isFinite(scale) && scale > 0 ? scale : d.text_scale,
+    uppercase: c.uppercase !== false,
+    align,
+    auto_fit_lines: typeof c.auto_fit_lines === "boolean" ? c.auto_fit_lines : align === "fit",
+    text_scale: Number.isFinite(scale) && scale > 0 ? Math.max(0.5, Math.min(2.5, scale)) : d.text_scale,
+    min_font_size: Number.isFinite(minFont) && minFont > 0 ? Math.max(24, Math.min(110, Math.round(minFont))) : d.min_font_size,
+    letter_spacing: Number.isFinite(spacing) ? Math.max(-6, Math.min(32, spacing)) : d.letter_spacing,
     auto_line_break: c.auto_line_break !== false,
+    background_type: ["artwork", "gradient"].includes(c.background_type) ? c.background_type : d.background_type,
+    artwork_url: (c.artwork_url || "").trim(),
+    blur_amount: Number.isFinite(blurAmt) && blurAmt > 0 ? Math.max(0.20, Math.min(0.80, blurAmt)) : d.blur_amount,
+    overlay_top_color: c.overlay_top_color || d.overlay_top_color,
+    overlay_top_opacity: typeof topOp === "number" && Number.isFinite(topOp) ? Math.max(0, Math.min(1, topOp)) : d.overlay_top_opacity,
+    overlay_bottom_opacity: typeof botOp === "number" && Number.isFinite(botOp) ? Math.max(0, Math.min(1, botOp)) : d.overlay_bottom_opacity,
     primary_color: c.primary_color || d.primary_color,
     secondary_color: c.secondary_color || d.secondary_color,
     gradient_style: ["linear", "radial", "solid"].includes(c.gradient_style) ? c.gradient_style : d.gradient_style,
@@ -1743,10 +1769,11 @@ function normalizeClientPosterConfig(cfg) {
 function getMasterPosterSettings() {
   const ms = state.poster_settings || {};
   return {
+    schema_version: ms.schema_version || 2,
     enabled_by_default: ms.enabled_by_default !== false,
-    default_template_id: ms.default_template_id || "midnight-cinema",
+    default_template_id: ms.default_template_id || "nexus-standard",
     default_config: normalizeClientPosterConfig(ms.default_config),
-    templates: Array.isArray(ms.templates) ? ms.templates.map(tpl => ({
+    templates: Array.isArray(ms.templates) ? ms.templates.slice(0, 10).map(tpl => ({
       id: tpl.id,
       name: tpl.name,
       built_in: Boolean(tpl.built_in),
@@ -1771,7 +1798,7 @@ function getAllPosterTemplates() {
     list.push({ id: tpl.id, name: tpl.name, built_in: Boolean(tpl.built_in), config: normalizeClientPosterConfig(tpl.config) });
   }
   if (list.length === 0) {
-    list.push({ id: "midnight-cinema", name: "Midnight Cinema", built_in: true, config: getDefaultPosterConfig() });
+    list.push({ id: "nexus-standard", name: "Nexus Standard", built_in: true, config: getDefaultPosterConfig() });
   }
   return list;
 }
@@ -1781,15 +1808,10 @@ function getPosterFonts() {
     return state.poster_fonts;
   }
   return [
-    { id: "montserrat", label: "Montserrat", style: "Geometric Sans" },
-    { id: "poppins", label: "Poppins", style: "Modern Sans" },
-    { id: "opensans", label: "Open Sans", style: "Clean Sans" },
-    { id: "oswald", label: "Oswald", style: "Condensed Display" },
     { id: "bebas", label: "Bebas Neue", style: "Cinema Display" },
-    { id: "barlow", label: "Barlow Condensed", style: "Editorial Condensed" },
-    { id: "cormorant", label: "Cormorant", style: "Editorial Serif" },
-    { id: "crimson", label: "Crimson Text", style: "Classic Serif" },
-    { id: "anton", label: "Anton", style: "Impact Poster" }
+    { id: "anton", label: "Anton", style: "Impact Poster" },
+    { id: "oswald", label: "Oswald", style: "Condensed Display" },
+    { id: "montserrat", label: "Montserrat", style: "Geometric Sans" }
   ];
 }
 
@@ -2878,22 +2900,41 @@ function exportLogs(fmt) {
   URL.revokeObjectURL(url);
 }
 
-// --- Master Settings & Poster Designer Studio ---
+// --- Master Settings & Poster Designer Studio (Unified Controller) ---
 
-let masterDraftSettings = null;
-let masterPreviewTimer = null;
-let masterPreviewToken = 0;
-let masterPreviewObjectURL = null;
-
+const MAX_USER_TEMPLATES = 10;
 let activePosterListId = null;
-let studioDraftAlign = "center";
-let studioPreviewTimer = null;
-let studioPreviewToken = 0;
-let studioPreviewObjectURL = null;
+
+const studioCtx = {
+  master: {
+    listId: 0,
+    align: "fit",
+    bgType: "artwork",
+    artworkURL: "",
+    artworkMode: "bg",
+    timer: null,
+    token: 0,
+    objURL: null
+  },
+  studio: {
+    listId: 0,
+    align: "fit",
+    bgType: "artwork",
+    artworkURL: "",
+    artworkMode: "bg",
+    timer: null,
+    token: 0,
+    objURL: null
+  }
+};
 
 function setTextById(id, text) {
   const el = document.getElementById(id);
   if (el) el.textContent = text;
+}
+
+function elByPrefix(prefix, suffix) {
+  return document.getElementById(`${prefix}${suffix}`);
 }
 
 function populatePosterFontSelect(selectEl, selectedId) {
@@ -2912,8 +2953,10 @@ function populatePosterFontSelect(selectEl, selectedId) {
 function populatePosterTemplateSelect(selectEl, selectedId) {
   if (!selectEl) return;
   const tpls = getAllPosterTemplates();
+  const userSuffix = t("templateUserTag");
+  const builtinSuffix = t("templateBuiltinTag");
   selectEl.innerHTML = tpls.map(tpl => {
-    const tag = tpl.built_in ? ` (${t("templateBuiltinTag")})` : "";
+    const tag = tpl.built_in ? ` (${builtinSuffix})` : ` (${userSuffix})`;
     return `<option value="${escapeHtml(tpl.id)}">${escapeHtml(tpl.name)}${escapeHtml(tag)}</option>`;
   }).join("");
   if (selectedId && tpls.some(tpl => tpl.id === selectedId)) {
@@ -2934,57 +2977,72 @@ function populateGradientStyleSelect(selectEl) {
   selectEl.value = ["linear", "radial", "solid"].includes(prev) ? prev : "linear";
 }
 
+function capPrefix(p) {
+  return p === "master" ? "Master" : "Studio";
+}
+
 function applyPosterStudioTranslations() {
   setTextById("masterSettingsTitle", t("masterSettingsTitle"));
   setTextById("masterSettingsSub", t("masterSettingsSub"));
   setTextById("masterTabPoster", t("masterTabPoster"));
   setTextById("btnRegenerateAllPosters", t("regenAllPostersBtn"));
   setTextById("lblMasterPosterEnabled", t("masterPosterEnabledLbl"));
-  setTextById("lblMasterDefaultTemplate", t("masterDefaultTemplateLbl"));
-  setTextById("lblMasterFont", t("masterFontLbl"));
-  setTextById("lblMasterPrimaryColor", t("posterPrimaryColorLbl"));
-  setTextById("lblMasterSecondaryColor", t("posterSecondaryColorLbl"));
-  setTextById("lblMasterTextColor", t("posterTextColorLbl"));
-  setTextById("lblMasterGradStyle", t("posterGradStyleLbl"));
-  setTextById("lblMasterGradAngle", t("posterGradAngleLbl"));
-  setTextById("lblMasterVignette", t("posterVignetteLbl"));
-  setTextById("lblMasterShowEmblem", t("posterShowEmblemLbl"));
-  setTextById("lblMasterShowStatusDot", t("posterShowStatusDotLbl"));
   setTextById("btnMasterSettingsCancel", t("cancelBtn"));
   setTextById("btnMasterSettingsSave", t("saveSettingsBtn"));
 
   setTextById("posterModalTitle", t("posterModalTitle"));
   setTextById("lblPosterText", t("posterTextLbl"));
   setTextById("lblPosterAutoTitle", t("posterAutoTitleLbl"));
-  setTextById("lblPosterAutoBreak", t("posterAutoBreakLbl"));
-  setTextById("lblPosterFont", t("posterFontLbl"));
-  setTextById("lblPosterTextColor", t("posterTextColorLbl"));
-  setTextById("lblPosterAlign", t("posterAlignLbl"));
-  setTextById("posterAlignLeft", t("posterAlignLeft"));
-  setTextById("posterAlignCenter", t("posterAlignCenter"));
-  setTextById("posterAlignRight", t("posterAlignRight"));
-  setTextById("lblPosterTextScale", t("posterTextScaleLbl"));
-  setTextById("lblPosterPrimaryColor", t("posterPrimaryColorLbl"));
-  setTextById("lblPosterSecondaryColor", t("posterSecondaryColorLbl"));
-  setTextById("lblPosterGradStyle", t("posterGradStyleLbl"));
-  setTextById("lblPosterGradAngle", t("posterGradAngleLbl"));
-  setTextById("lblPosterVignette", t("posterVignetteLbl"));
-  setTextById("lblPosterShowEmblem", t("posterShowEmblemLbl"));
-  setTextById("lblPosterShowStatusDot", t("posterShowStatusDotLbl"));
-  setTextById("lblPosterArtwork", t("posterArtworkLbl"));
-  setTextById("lblPosterTemplates", t("posterTemplatesLbl"));
-  setTextById("btnApplyTemplate", t("applyTemplateBtn"));
-  setTextById("btnDeleteTemplate", t("deleteTemplateBtn"));
-  setTextById("btnSaveTemplate", t("saveTemplateBtn"));
-  setTextById("lblPosterAlwaysDefault", t("alwaysUseDefaultLbl"));
   setTextById("btnPosterModalCancel", t("cancelBtn"));
   setTextById("btnPosterModalSave", t("saveApplyBtn"));
 
-  const tplNameInput = document.getElementById("posterTemplateNameInput");
-  if (tplNameInput) tplNameInput.placeholder = t("newTemplatePlaceholder");
-
-  populateGradientStyleSelect(document.getElementById("masterGradStyleSelect"));
-  populateGradientStyleSelect(document.getElementById("posterGradStyleSelect"));
+  for (const p of ["master", "studio"]) {
+    const Cap = capPrefix(p);
+    setTextById(`lbl${Cap}Uppercase`, t("posterUppercaseLbl"));
+    setTextById(`lbl${Cap}AutoFit`, t("posterAutoFitLbl"));
+    setTextById(`lbl${Cap}AutoBreak`, t("posterAutoBreakLbl"));
+    setTextById(`lbl${Cap}Font`, t("posterFontLbl"));
+    setTextById(`lbl${Cap}TextColor`, t("posterTextColorLbl"));
+    setTextById(`lbl${Cap}Align`, t("posterAlignLbl"));
+    setTextById(`${p}AlignLeft`, t("posterAlignLeft"));
+    setTextById(`${p}AlignFit`, t("posterAlignFit"));
+    setTextById(`${p}AlignCenter`, t("posterAlignCenter"));
+    setTextById(`lbl${Cap}TextScale`, t("posterTextScaleLbl"));
+    setTextById(`lbl${Cap}MinFont`, t("posterMinFontLbl"));
+    setTextById(`lbl${Cap}LetterSpacing`, t("posterLetterSpacingLbl"));
+    setTextById(`lbl${Cap}BgType`, t("posterBgTypeLbl"));
+    setTextById(`${p}BgTypeArtwork`, t("bgTypeArtwork"));
+    setTextById(`${p}BgTypeGradient`, t("bgTypeGradient"));
+    setTextById(`lbl${Cap}Blur`, t("posterBlurLbl"));
+    setTextById(`lbl${Cap}OverlayTop`, t("posterOverlayTopLbl"));
+    setTextById(`lbl${Cap}OverlayBottom`, t("posterOverlayBottomLbl"));
+    setTextById(`lbl${Cap}OverlayColor`, t("posterOverlayColorLbl"));
+    setTextById(`btn${Cap}ResetAutoArt`, t("posterResetAutoArtBtn"));
+    setTextById(`lbl${Cap}PrimaryColor`, t("posterPrimaryColorLbl"));
+    setTextById(`lbl${Cap}SecondaryColor`, t("posterSecondaryColorLbl"));
+    setTextById(`lbl${Cap}GradStyle`, t("posterGradStyleLbl"));
+    setTextById(`lbl${Cap}GradAngle`, t("posterGradAngleLbl"));
+    setTextById(`lbl${Cap}Vignette`, t("posterVignetteLbl"));
+    setTextById(`lbl${Cap}ShowEmblem`, t("posterShowEmblemLbl"));
+    setTextById(`lbl${Cap}ShowStatusDot`, t("posterShowStatusDotLbl"));
+    setTextById(`lbl${Cap}Artwork`, t("posterArtworkLbl"));
+    setTextById(`${p}ArtModeBg`, t("artModeUseBg"));
+    setTextById(`${p}ArtModePalette`, t("artModeExtractColors"));
+    setTextById(`lbl${Cap}Shuffle`, t("shuffleArtworkBtn"));
+    setTextById(`lbl${Cap}Templates`, t("posterTemplatesLbl"));
+    setTextById(`btn${Cap}ApplyTemplate`, t("applyTemplateBtn"));
+    setTextById(`btn${Cap}DeleteTemplate`, "");
+    const delBtn = document.getElementById(`btn${Cap}DeleteTemplate`);
+    if (delBtn) {
+      delBtn.title = t("deleteTemplateBtn");
+      delBtn.setAttribute("aria-label", t("deleteTemplateBtn"));
+    }
+    setTextById(`btn${Cap}SetDefaultTemplate`, t("useTemplateDefaultBtn"));
+    setTextById(`btn${Cap}SaveTemplate`, t("saveTemplateBtn"));
+    const tplIn = document.getElementById(`${p}TemplateNameInput`);
+    if (tplIn) tplIn.placeholder = t("newTemplatePlaceholder");
+    populateGradientStyleSelect(document.getElementById(`${p}GradStyleSelect`));
+  }
 }
 
 async function fetchPosterPreviewBlobURL(payload) {
@@ -2998,106 +3056,477 @@ async function fetchPosterPreviewBlobURL(payload) {
   return URL.createObjectURL(blob);
 }
 
-function readMasterFormIntoDraft() {
-  if (!masterDraftSettings) masterDraftSettings = getMasterPosterSettings();
-  const cfg = normalizeClientPosterConfig(masterDraftSettings.default_config);
-  masterDraftSettings.enabled_by_default = Boolean(document.getElementById("masterPosterEnabledDefault")?.checked);
-  masterDraftSettings.default_template_id = document.getElementById("masterDefaultTemplateSelect")?.value || masterDraftSettings.default_template_id || "midnight-cinema";
-  cfg.font_family = document.getElementById("masterFontSelect")?.value || cfg.font_family;
-  cfg.primary_color = document.getElementById("masterPrimaryColorInput")?.value || cfg.primary_color;
-  cfg.secondary_color = document.getElementById("masterSecondaryColorInput")?.value || cfg.secondary_color;
-  cfg.text_color = document.getElementById("masterTextColorInput")?.value || cfg.text_color;
-  cfg.gradient_style = document.getElementById("masterGradStyleSelect")?.value || cfg.gradient_style;
-  cfg.gradient_angle = Number(document.getElementById("masterGradAngleInput")?.value ?? cfg.gradient_angle);
-  cfg.vignette = Number(document.getElementById("masterVignetteInput")?.value ?? 45) / 100;
-  cfg.show_emblem = Boolean(document.getElementById("masterShowEmblem")?.checked);
-  cfg.show_status_dot = Boolean(document.getElementById("masterShowStatusDot")?.checked);
-  masterDraftSettings.default_config = cfg;
-  setTextById("masterGradAngleVal", `${cfg.gradient_angle}°`);
-  setTextById("masterVignetteVal", `${Math.round(cfg.vignette * 100)}%`);
-  return masterDraftSettings;
+function updateStudioVisibility(prefix) {
+  const ctx = studioCtx[prefix];
+  const cap = capPrefix(prefix);
+  document.getElementById(`${prefix}AlignLeft`)?.classList.toggle("active", ctx.align === "left");
+  document.getElementById(`${prefix}AlignFit`)?.classList.toggle("active", ctx.align === "fit");
+  document.getElementById(`${prefix}AlignCenter`)?.classList.toggle("active", ctx.align === "center");
+
+  document.getElementById(`${prefix}BgTypeArtwork`)?.classList.toggle("active", ctx.bgType === "artwork");
+  document.getElementById(`${prefix}BgTypeGradient`)?.classList.toggle("active", ctx.bgType === "gradient");
+
+  document.getElementById(`${prefix}ArtworkBgControls`)?.classList.toggle("hidden", ctx.bgType !== "artwork");
+  document.getElementById(`${prefix}GradientBgControls`)?.classList.toggle("hidden", ctx.bgType !== "gradient");
+
+  document.getElementById(`${prefix}ArtModeBg`)?.classList.toggle("active", ctx.artworkMode === "bg");
+  document.getElementById(`${prefix}ArtModePalette`)?.classList.toggle("active", ctx.artworkMode === "palette");
+
+  const resetBtn = document.getElementById(`btn${cap}ResetAutoArt`);
+  if (resetBtn) resetBtn.disabled = !ctx.artworkURL;
 }
 
-function applyMasterDraftToForm(draft) {
-  const cfg = normalizeClientPosterConfig(draft.default_config);
-  const elEn = document.getElementById("masterPosterEnabledDefault");
-  if (elEn) elEn.checked = draft.enabled_by_default !== false;
+function readStudioConfigFromControls(prefix) {
+  const ctx = studioCtx[prefix];
+  const scalePct = Number(elByPrefix(prefix, "TextScaleInput")?.value ?? 120);
+  const minFontPx = Number(elByPrefix(prefix, "MinFontInput")?.value ?? 48);
+  const spacingPx = Number(elByPrefix(prefix, "LetterSpacingInput")?.value ?? 2);
+  const blurPct = Number(elByPrefix(prefix, "BlurInput")?.value ?? 45);
+  const topPct = Number(elByPrefix(prefix, "OverlayTopOpacityInput")?.value ?? 100);
+  const botPct = Number(elByPrefix(prefix, "OverlayBottomOpacityInput")?.value ?? 20);
+  const angle = Number(elByPrefix(prefix, "GradAngleInput")?.value ?? 180);
+  const vigPct = Number(elByPrefix(prefix, "VignetteInput")?.value ?? 28);
 
-  populatePosterTemplateSelect(document.getElementById("masterDefaultTemplateSelect"), draft.default_template_id);
-  populatePosterFontSelect(document.getElementById("masterFontSelect"), cfg.font_family);
-  populateGradientStyleSelect(document.getElementById("masterGradStyleSelect"));
+  setTextById(`${prefix}TextScaleVal`, `${Math.round(scalePct)}%`);
+  setTextById(`${prefix}MinFontVal`, `${Math.round(minFontPx)}px`);
+  setTextById(`${prefix}LetterSpacingVal`, `${Math.round(spacingPx)}px`);
+  setTextById(`${prefix}BlurVal`, `${Math.round(blurPct)}%`);
+  setTextById(`${prefix}OverlayTopVal`, `${Math.round(topPct)}%`);
+  setTextById(`${prefix}OverlayBottomVal`, `${Math.round(botPct)}%`);
+  setTextById(`${prefix}GradAngleVal`, `${Math.round(angle)}°`);
+  setTextById(`${prefix}VignetteVal`, `${Math.round(vigPct)}%`);
 
-  document.getElementById("masterPrimaryColorInput").value = cfg.primary_color;
-  document.getElementById("masterSecondaryColorInput").value = cfg.secondary_color;
-  document.getElementById("masterTextColorInput").value = cfg.text_color;
-  document.getElementById("masterGradStyleSelect").value = cfg.gradient_style;
-  document.getElementById("masterGradAngleInput").value = String(cfg.gradient_angle);
-  document.getElementById("masterVignetteInput").value = String(Math.round(cfg.vignette * 100));
-  document.getElementById("masterShowEmblem").checked = cfg.show_emblem !== false;
-  document.getElementById("masterShowStatusDot").checked = cfg.show_status_dot !== false;
-  setTextById("masterGradAngleVal", `${cfg.gradient_angle}°`);
-  setTextById("masterVignetteVal", `${Math.round(cfg.vignette * 100)}%`);
+  return normalizeClientPosterConfig({
+    font_family: elByPrefix(prefix, "FontSelect")?.value || "bebas",
+    text_color: elByPrefix(prefix, "TextColorInput")?.value || "#FFFFFF",
+    uppercase: Boolean(elByPrefix(prefix, "UppercaseChk")?.checked),
+    align: ctx.align,
+    auto_fit_lines: Boolean(elByPrefix(prefix, "AutoFitChk")?.checked),
+    text_scale: scalePct / 100,
+    min_font_size: Math.round(minFontPx),
+    letter_spacing: Math.round(spacingPx),
+    auto_line_break: Boolean(elByPrefix(prefix, "AutoBreakChk")?.checked),
+    background_type: ctx.bgType,
+    artwork_url: ctx.artworkURL || "",
+    blur_amount: blurPct / 100,
+    overlay_top_color: elByPrefix(prefix, "OverlayColorInput")?.value || "#111318",
+    overlay_top_opacity: topPct / 100,
+    overlay_bottom_opacity: botPct / 100,
+    primary_color: elByPrefix(prefix, "PrimaryColorInput")?.value || "#0F172A",
+    secondary_color: elByPrefix(prefix, "SecondaryColorInput")?.value || "#1E3A5F",
+    gradient_style: elByPrefix(prefix, "GradStyleSelect")?.value || "linear",
+    gradient_angle: Math.round(angle),
+    vignette: vigPct / 100,
+    show_emblem: Boolean(elByPrefix(prefix, "ShowEmblemChk")?.checked),
+    show_status_dot: Boolean(elByPrefix(prefix, "ShowStatusDotChk")?.checked)
+  });
 }
 
-function openMasterSettingsModal() {
-  masterDraftSettings = getMasterPosterSettings();
-  applyPosterStudioTranslations();
-  applyMasterDraftToForm(masterDraftSettings);
-  document.getElementById("masterSettingsModal").classList.add("open");
-  refreshMasterPreview(true);
-}
+function applyConfigToControls(prefix, cfg) {
+  const c = normalizeClientPosterConfig(cfg);
+  const ctx = studioCtx[prefix];
+  ctx.align = c.align || (c.auto_fit_lines ? "fit" : "left");
+  ctx.bgType = c.background_type || "artwork";
+  ctx.artworkURL = c.artwork_url || "";
 
-function closeMasterSettingsModal() {
-  const modal = document.getElementById("masterSettingsModal");
-  if (modal) modal.classList.remove("open");
-  if (masterPreviewTimer) {
-    clearTimeout(masterPreviewTimer);
-    masterPreviewTimer = null;
+  populatePosterFontSelect(elByPrefix(prefix, "FontSelect"), c.font_family);
+  populateGradientStyleSelect(elByPrefix(prefix, "GradStyleSelect"));
+
+  elByPrefix(prefix, "UppercaseChk").checked = c.uppercase !== false;
+  elByPrefix(prefix, "AutoFitChk").checked = c.auto_fit_lines !== false;
+  elByPrefix(prefix, "AutoBreakChk").checked = c.auto_line_break !== false;
+  elByPrefix(prefix, "TextColorInput").value = c.text_color;
+
+  elByPrefix(prefix, "TextScaleInput").value = String(Math.round(c.text_scale * 100));
+  elByPrefix(prefix, "MinFontInput").value = String(c.min_font_size);
+  elByPrefix(prefix, "LetterSpacingInput").value = String(Math.round(c.letter_spacing));
+  elByPrefix(prefix, "BlurInput").value = String(Math.round(c.blur_amount * 100));
+  elByPrefix(prefix, "OverlayTopOpacityInput").value = String(Math.round(c.overlay_top_opacity * 100));
+  elByPrefix(prefix, "OverlayBottomOpacityInput").value = String(Math.round(c.overlay_bottom_opacity * 100));
+  elByPrefix(prefix, "OverlayColorInput").value = c.overlay_top_color;
+
+  elByPrefix(prefix, "PrimaryColorInput").value = c.primary_color;
+  elByPrefix(prefix, "SecondaryColorInput").value = c.secondary_color;
+  elByPrefix(prefix, "GradStyleSelect").value = c.gradient_style;
+  elByPrefix(prefix, "GradAngleInput").value = String(c.gradient_angle);
+  elByPrefix(prefix, "VignetteInput").value = String(Math.round(c.vignette * 100));
+  elByPrefix(prefix, "ShowEmblemChk").checked = c.show_emblem !== false;
+  elByPrefix(prefix, "ShowStatusDotChk").checked = c.show_status_dot !== false;
+
+  updateStudioVisibility(prefix);
+  readStudioConfigFromControls(prefix);
+
+  // Sync artwork strip active border if present.
+  const strip = elByPrefix(prefix, "ArtworkStrip");
+  if (strip) {
+    strip.querySelectorAll(".artwork-thumb-btn").forEach(btn => {
+      btn.classList.toggle("selected", Boolean(ctx.artworkURL) && btn.dataset.artworkUrl === ctx.artworkURL);
+    });
   }
 }
 
-function onMasterTemplateSelect(templateId) {
-  if (!masterDraftSettings) masterDraftSettings = getMasterPosterSettings();
-  const tpl = getAllPosterTemplates().find(x => x.id === templateId);
-  masterDraftSettings.default_template_id = templateId;
-  if (tpl && tpl.config) {
-    masterDraftSettings.default_config = normalizeClientPosterConfig(tpl.config);
+function updateTemplateToolbarUI(prefix) {
+  const sel = elByPrefix(prefix, "TemplateSelect");
+  const cap = capPrefix(prefix);
+  const delBtn = document.getElementById(`btn${cap}DeleteTemplate`);
+  const defBtn = document.getElementById(`btn${cap}SetDefaultTemplate`);
+  const badge = elByPrefix(prefix, "TemplateCountBadge");
+  const saveBtn = document.getElementById(`btn${cap}SaveTemplate`);
+
+  const ms = getMasterPosterSettings();
+  const userCount = (ms.templates || []).filter(tpl => !tpl.built_in).length;
+  if (badge) badge.textContent = `${userCount}/${MAX_USER_TEMPLATES}`;
+  if (saveBtn) saveBtn.disabled = userCount >= MAX_USER_TEMPLATES;
+
+  const tpl = sel ? getAllPosterTemplates().find(x => x.id === sel.value) : null;
+  if (delBtn) delBtn.disabled = !tpl || Boolean(tpl.built_in);
+  if (defBtn) {
+    const isDef = Boolean(tpl) && tpl.id === ms.default_template_id;
+    defBtn.classList.toggle("is-default", isDef);
+    defBtn.textContent = isDef ? `✓ ${t("defaultTemplateActiveLbl")}` : t("useTemplateDefaultBtn");
   }
-  applyMasterDraftToForm(masterDraftSettings);
-  refreshMasterPreview(true);
 }
 
-function onMasterPosterChange() {
-  readMasterFormIntoDraft();
-  refreshMasterPreview(false);
+function onTemplateSelectChange(prefix) {
+  updateTemplateToolbarUI(prefix);
 }
 
-function refreshMasterPreview(immediate = false) {
-  if (masterPreviewTimer) clearTimeout(masterPreviewTimer);
+function applySelectedTemplate(prefix) {
+  const sel = elByPrefix(prefix, "TemplateSelect");
+  if (!sel) return;
+  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
+  if (!tpl) return;
+  applyConfigToControls(prefix, tpl.config);
+  updateTemplateToolbarUI(prefix);
+  refreshStudioPreview(prefix, true);
+}
+
+async function saveCurrentAsTemplate(prefix) {
+  const input = elByPrefix(prefix, "TemplateNameInput");
+  const name = (input ? input.value : "").trim();
+  if (!name) return;
+  const ms = getMasterPosterSettings();
+  const existingUser = (ms.templates || []).filter(tpl => !tpl.built_in);
+  if (existingUser.length >= MAX_USER_TEMPLATES) {
+    setActionStatus(t("maxUserTemplatesErr", { max: MAX_USER_TEMPLATES }), "err", false);
+    return;
+  }
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "custom";
+  const newId = `user-${slug}-${Date.now().toString(36)}`;
+  const cfg = readStudioConfigFromControls(prefix);
+  const nextTemplates = [...existingUser, { id: newId, name, built_in: false, config: cfg }];
+  const payload = {
+    schema_version: 2,
+    enabled_by_default: ms.enabled_by_default,
+    default_template_id: ms.default_template_id,
+    default_config: ms.default_config,
+    templates: nextTemplates
+  };
+  const cap = capPrefix(prefix);
+  const btn = document.getElementById(`btn${cap}SaveTemplate`);
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("api/poster/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      setActionStatus(await res.text(), "err", false);
+      return;
+    }
+    const data = await res.json();
+    if (data && data.poster_settings) state.poster_settings = data.poster_settings;
+    if (input) input.value = "";
+    populatePosterTemplateSelect(elByPrefix("master", "TemplateSelect"), newId);
+    populatePosterTemplateSelect(elByPrefix("studio", "TemplateSelect"), newId);
+    updateTemplateToolbarUI("master");
+    updateTemplateToolbarUI("studio");
+  } finally {
+    updateTemplateToolbarUI(prefix);
+  }
+}
+
+async function deleteSelectedTemplate(prefix) {
+  const sel = elByPrefix(prefix, "TemplateSelect");
+  if (!sel || !sel.value) return;
+  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
+  if (!tpl || tpl.built_in) return;
+  const ms = getMasterPosterSettings();
+  const nextTemplates = (ms.templates || []).filter(x => !x.built_in && x.id !== tpl.id);
+  const nextDefaultId = ms.default_template_id === tpl.id ? "nexus-standard" : ms.default_template_id;
+  const nextDefaultCfg = ms.default_template_id === tpl.id ? getDefaultPosterConfig() : ms.default_config;
+  const payload = {
+    schema_version: 2,
+    enabled_by_default: ms.enabled_by_default,
+    default_template_id: nextDefaultId,
+    default_config: nextDefaultCfg,
+    templates: nextTemplates
+  };
+  const res = await apiFetch("api/poster/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    setActionStatus(await res.text(), "err", false);
+    return;
+  }
+  const data = await res.json();
+  if (data && data.poster_settings) state.poster_settings = data.poster_settings;
+  populatePosterTemplateSelect(elByPrefix("master", "TemplateSelect"), nextDefaultId);
+  populatePosterTemplateSelect(elByPrefix("studio", "TemplateSelect"), nextDefaultId);
+  updateTemplateToolbarUI("master");
+  updateTemplateToolbarUI("studio");
+}
+
+async function setSelectedAsGlobalDefault(prefix) {
+  const sel = elByPrefix(prefix, "TemplateSelect");
+  if (!sel || !sel.value) return;
+  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
+  if (!tpl) return;
+  const ms = getMasterPosterSettings();
+  const payload = {
+    schema_version: 2,
+    enabled_by_default: prefix === "master"
+      ? Boolean(document.getElementById("masterPosterEnabledDefault")?.checked)
+      : ms.enabled_by_default,
+    default_template_id: tpl.id,
+    default_config: normalizeClientPosterConfig(tpl.config),
+    templates: (ms.templates || []).filter(x => !x.built_in)
+  };
+  const res = await apiFetch("api/poster/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    setActionStatus(await res.text(), "err", false);
+    return;
+  }
+  const data = await res.json();
+  if (data && data.poster_settings) state.poster_settings = data.poster_settings;
+  applyConfigToControls(prefix, tpl.config);
+  updateTemplateToolbarUI("master");
+  updateTemplateToolbarUI("studio");
+  posterPreviewNonce++;
+  render();
+  refreshStudioPreview(prefix, true);
+  setActionStatus(`✓ ${t("masterSettingsSaved")}`, "ok", false);
+}
+
+function setStudioAlign(prefix, align) {
+  const ctx = studioCtx[prefix];
+  ctx.align = align;
+  const autoChk = elByPrefix(prefix, "AutoFitChk");
+  if (autoChk) {
+    autoChk.checked = align === "fit";
+  }
+  updateStudioVisibility(prefix);
+  refreshStudioPreview(prefix, true);
+}
+
+function onAutoFitToggle(prefix, checked) {
+  const ctx = studioCtx[prefix];
+  if (checked) {
+    ctx.align = "fit";
+  } else if (ctx.align === "fit") {
+    ctx.align = "left";
+  }
+  updateStudioVisibility(prefix);
+  refreshStudioPreview(prefix, true);
+}
+
+function setStudioBgType(prefix, bgType) {
+  studioCtx[prefix].bgType = bgType === "gradient" ? "gradient" : "artwork";
+  updateStudioVisibility(prefix);
+  refreshStudioPreview(prefix, true);
+}
+
+function resetStudioAutoArtwork(prefix) {
+  studioCtx[prefix].artworkURL = "";
+  studioCtx[prefix].bgType = "artwork";
+  const strip = elByPrefix(prefix, "ArtworkStrip");
+  if (strip) strip.querySelectorAll(".artwork-thumb-btn").forEach(b => b.classList.remove("selected"));
+  updateStudioVisibility(prefix);
+  refreshStudioPreview(prefix, true);
+}
+
+function setArtworkClickMode(prefix, mode) {
+  studioCtx[prefix].artworkMode = mode === "palette" ? "palette" : "bg";
+  updateStudioVisibility(prefix);
+}
+
+async function onArtworkThumbClick(prefix, url, btnEl) {
+  if (!url) return;
+  const ctx = studioCtx[prefix];
+  const statusEl = elByPrefix(prefix, "ArtworkStatus");
+  const strip = elByPrefix(prefix, "ArtworkStrip");
+  if (strip) strip.querySelectorAll(".artwork-thumb-btn").forEach(b => b.classList.remove("selected"));
+  if (btnEl) btnEl.classList.add("selected");
+
+  if (ctx.artworkMode === "bg") {
+    ctx.artworkURL = url;
+    ctx.bgType = "artwork";
+    updateStudioVisibility(prefix);
+    refreshStudioPreview(prefix, true);
+    if (statusEl) statusEl.textContent = `✓ ${t("posterBgApplied")}`;
+    return;
+  }
+
+  if (statusEl) statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("posterExtracting"))}`;
+  try {
+    const res = await apiFetch("api/poster/extract-colors", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const colors = await res.json();
+    if (colors && colors.primary_color) {
+      elByPrefix(prefix, "PrimaryColorInput").value = colors.primary_color;
+    }
+    if (colors && colors.secondary_color) {
+      elByPrefix(prefix, "SecondaryColorInput").value = colors.secondary_color;
+    }
+    ctx.bgType = "gradient";
+    updateStudioVisibility(prefix);
+    readStudioConfigFromControls(prefix);
+    refreshStudioPreview(prefix, true);
+    if (statusEl) statusEl.textContent = `✓ ${t("posterColorsApplied")}`;
+  } catch (e) {
+    if (statusEl) statusEl.textContent = e.message || t("requestFailed");
+  }
+}
+
+async function loadArtworkStrip(prefix, listId, shuffle = false) {
+  const strip = elByPrefix(prefix, "ArtworkStrip");
+  const statusEl = elByPrefix(prefix, "ArtworkStatus");
+  const shuffleBtn = document.getElementById(`btn${capPrefix(prefix)}ShuffleArtwork`);
+  if (!strip) return;
+  strip.innerHTML = "";
+  if (statusEl) statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("posterArtworkLoading"))}`;
+  try {
+    const res = await apiFetch(`api/poster/artwork?list_id=${Number(listId)}&shuffle=${shuffle ? "1" : "0"}`);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const urls = Array.isArray(data && data.urls) ? data.urls.slice(0, 10) : [];
+    const total = Number(data && data.total) || urls.length;
+    if (prefix === "studio" && activePosterListId !== listId) return;
+    if (shuffleBtn) shuffleBtn.disabled = total <= 1;
+    if (urls.length === 0) {
+      if (statusEl) statusEl.textContent = t("posterArtworkEmpty");
+      return;
+    }
+    if (statusEl) statusEl.textContent = t("posterArtworkHint");
+    const activeUrl = studioCtx[prefix].artworkURL;
+    strip.innerHTML = urls.map(u => {
+      const safeU = escapeHtml(u);
+      const isSel = activeUrl && activeUrl === u ? " selected" : "";
+      return `<button type="button" class="artwork-thumb-btn${isSel}" data-artwork-url="${safeU}" onclick="onArtworkThumbClick('${prefix}', this.dataset.artworkUrl, this)"><img src="${safeU}" alt="" loading="lazy" /></button>`;
+    }).join("");
+  } catch (_) {
+    if (statusEl) statusEl.textContent = t("posterArtworkEmpty");
+  }
+}
+
+function shuffleArtwork(prefix) {
+  loadArtworkStrip(prefix, studioCtx[prefix].listId, true);
+}
+
+function onPosterStudioInput(prefix) {
+  if (prefix === "studio") {
+    const txtEl = document.getElementById("posterTextInput");
+    const autoEl = document.getElementById("posterAutoTitleChk");
+    if (document.activeElement === txtEl && autoEl && autoEl.checked) {
+      autoEl.checked = false;
+    } else if (document.activeElement === autoEl && autoEl && autoEl.checked && activePosterListId !== null) {
+      if (txtEl) txtEl.value = getEffectiveRuleTitle(activePosterListId, getRule(activePosterListId));
+    }
+  }
+  readStudioConfigFromControls(prefix);
+  refreshStudioPreview(prefix, false);
+}
+
+function refreshStudioPreview(prefix, immediate = false) {
+  const ctx = studioCtx[prefix];
+  if (ctx.timer) clearTimeout(ctx.timer);
+  const listId = ctx.listId;
   const run = async () => {
-    const token = ++masterPreviewToken;
-    const draft = readMasterFormIntoDraft();
-    try {
-      const objUrl = await fetchPosterPreviewBlobURL({
+    const token = ++ctx.token;
+    const cfg = readStudioConfigFromControls(prefix);
+    let payload;
+    if (prefix === "master") {
+      payload = {
+        list_id: 0,
         text: "Nexus Collection",
-        config: draft.default_config,
+        config: cfg,
         sync_enabled: true,
         auto_sync_library: state.auto_sync_on_event !== false
-      });
-      if (token !== masterPreviewToken) {
+      };
+    } else {
+      if (activePosterListId === null) return;
+      const rule = getRule(listId);
+      const autoTitle = Boolean(document.getElementById("posterAutoTitleChk")?.checked);
+      const rawTxt = (document.getElementById("posterTextInput")?.value || "").trim();
+      const effectiveTxt = autoTitle ? getEffectiveRuleTitle(listId, rule) : (rawTxt || getEffectiveRuleTitle(listId, rule));
+      payload = {
+        list_id: listId,
+        text: effectiveTxt,
+        poster_text: autoTitle ? "" : rawTxt,
+        poster_auto_title: autoTitle,
+        poster_use_default: false,
+        config: cfg,
+        sync_enabled: Boolean(rule.enabled),
+        auto_sync_library: state.auto_sync_on_event !== false
+      };
+    }
+
+    try {
+      const objUrl = await fetchPosterPreviewBlobURL(payload);
+      if (token !== ctx.token) {
         URL.revokeObjectURL(objUrl);
         return;
       }
-      const img = document.getElementById("masterPreviewImg");
+      const img = document.getElementById(prefix === "master" ? "masterPreviewImg" : "posterPreviewImg");
       if (img) img.src = objUrl;
-      if (masterPreviewObjectURL) URL.revokeObjectURL(masterPreviewObjectURL);
-      masterPreviewObjectURL = objUrl;
+      if (ctx.objURL) URL.revokeObjectURL(ctx.objURL);
+      ctx.objURL = objUrl;
     } catch (_) {}
   };
   if (immediate) {
     run();
   } else {
-    masterPreviewTimer = setTimeout(run, 90);
+    ctx.timer = setTimeout(run, 90);
+  }
+}
+
+function openMasterSettingsModal() {
+  const ms = getMasterPosterSettings();
+  studioCtx.master.listId = 0;
+  studioCtx.master.artworkMode = "bg";
+  applyPosterStudioTranslations();
+
+  const elEn = document.getElementById("masterPosterEnabledDefault");
+  if (elEn) elEn.checked = ms.enabled_by_default !== false;
+
+  applyConfigToControls("master", ms.default_config);
+  populatePosterTemplateSelect(document.getElementById("masterTemplateSelect"), ms.default_template_id);
+  const tplIn = document.getElementById("masterTemplateNameInput");
+  if (tplIn) tplIn.value = "";
+  updateTemplateToolbarUI("master");
+
+  document.getElementById("masterSettingsModal").classList.add("open");
+  refreshStudioPreview("master", true);
+  loadArtworkStrip("master", 0, false);
+}
+
+function closeMasterSettingsModal() {
+  const modal = document.getElementById("masterSettingsModal");
+  if (modal) modal.classList.remove("open");
+  if (studioCtx.master.timer) {
+    clearTimeout(studioCtx.master.timer);
+    studioCtx.master.timer = null;
   }
 }
 
@@ -3105,24 +3534,36 @@ async function saveMasterSettings() {
   const btn = document.getElementById("btnMasterSettingsSave");
   if (btn) btn.disabled = true;
   try {
-    const draft = readMasterFormIntoDraft();
+    const ms = getMasterPosterSettings();
+    const cfg = readStudioConfigFromControls("master");
+    const selTplId = document.getElementById("masterTemplateSelect")?.value || ms.default_template_id || "nexus-standard";
+    const matchedTpl = getAllPosterTemplates().find(x => x.id === selTplId);
+    const nextDefaultId = matchedTpl && JSON.stringify(normalizeClientPosterConfig(matchedTpl.config)) === JSON.stringify(cfg)
+      ? matchedTpl.id
+      : ms.default_template_id;
+    const payload = {
+      schema_version: 2,
+      enabled_by_default: Boolean(document.getElementById("masterPosterEnabledDefault")?.checked),
+      default_template_id: nextDefaultId,
+      default_config: cfg,
+      templates: (ms.templates || []).filter(x => !x.built_in)
+    };
     const res = await apiFetch("api/poster/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(draft)
+      body: JSON.stringify(payload)
     });
     if (!res.ok) {
       setActionStatus(await res.text(), "err", false);
       return;
     }
     const data = await res.json();
-    if (data && data.poster_settings) {
-      state.poster_settings = data.poster_settings;
-    }
+    if (data && data.poster_settings) state.poster_settings = data.poster_settings;
     posterPreviewNonce++;
     closeMasterSettingsModal();
     render();
     setActionStatus(`✓ ${t("masterSettingsSaved")}`, "ok", false);
+    startJobPolling();
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -3132,11 +3573,24 @@ async function regenerateAllPosters() {
   const btn = document.getElementById("btnRegenerateAllPosters");
   if (btn) btn.disabled = true;
   try {
-    const draft = readMasterFormIntoDraft();
+    const ms = getMasterPosterSettings();
+    const cfg = readStudioConfigFromControls("master");
+    const selTplId = document.getElementById("masterTemplateSelect")?.value || ms.default_template_id || "nexus-standard";
+    const matchedTpl = getAllPosterTemplates().find(x => x.id === selTplId);
+    const nextDefaultId = matchedTpl && JSON.stringify(normalizeClientPosterConfig(matchedTpl.config)) === JSON.stringify(cfg)
+      ? matchedTpl.id
+      : ms.default_template_id;
+    const payload = {
+      schema_version: 2,
+      enabled_by_default: Boolean(document.getElementById("masterPosterEnabledDefault")?.checked),
+      default_template_id: nextDefaultId,
+      default_config: cfg,
+      templates: (ms.templates || []).filter(x => !x.built_in)
+    };
     const saveRes = await apiFetch("api/poster/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(draft)
+      body: JSON.stringify(payload)
     });
     if (!saveRes.ok) {
       setActionStatus(await saveRes.text(), "err", false);
@@ -3161,73 +3615,11 @@ async function regenerateAllPosters() {
   }
 }
 
-function updateStudioAlignButtons(align) {
-  studioDraftAlign = ["left", "center", "right"].includes(align) ? align : "center";
-  document.getElementById("posterAlignLeft")?.classList.toggle("active", studioDraftAlign === "left");
-  document.getElementById("posterAlignCenter")?.classList.toggle("active", studioDraftAlign === "center");
-  document.getElementById("posterAlignRight")?.classList.toggle("active", studioDraftAlign === "right");
-}
-
-function setPosterAlign(align) {
-  updateStudioAlignButtons(align);
-  refreshStudioPreview(true);
-}
-
-function readStudioConfigFromForm() {
-  const scalePct = Number(document.getElementById("posterTextScaleInput")?.value ?? 100);
-  const angle = Number(document.getElementById("posterGradAngleInput")?.value ?? 135);
-  const vigPct = Number(document.getElementById("posterVignetteInput")?.value ?? 45);
-  setTextById("posterTextScaleVal", `${Math.round(scalePct)}%`);
-  setTextById("posterGradAngleVal", `${Math.round(angle)}°`);
-  setTextById("posterVignetteVal", `${Math.round(vigPct)}%`);
-  return normalizeClientPosterConfig({
-    font_family: document.getElementById("posterFontSelect")?.value || "montserrat",
-    text_color: document.getElementById("posterTextColorInput")?.value || "#ffffff",
-    align: studioDraftAlign,
-    text_scale: scalePct / 100,
-    auto_line_break: Boolean(document.getElementById("posterAutoBreakChk")?.checked),
-    primary_color: document.getElementById("posterPrimaryColorInput")?.value || "#0f2027",
-    secondary_color: document.getElementById("posterSecondaryColorInput")?.value || "#2c5364",
-    gradient_style: document.getElementById("posterGradStyleSelect")?.value || "linear",
-    gradient_angle: Math.round(angle),
-    vignette: vigPct / 100,
-    show_emblem: Boolean(document.getElementById("posterShowEmblemChk")?.checked),
-    show_status_dot: Boolean(document.getElementById("posterShowStatusDotChk")?.checked)
-  });
-}
-
-function applyConfigToStudioForm(cfg) {
-  const c = normalizeClientPosterConfig(cfg);
-  populatePosterFontSelect(document.getElementById("posterFontSelect"), c.font_family);
-  populateGradientStyleSelect(document.getElementById("posterGradStyleSelect"));
-  document.getElementById("posterAutoBreakChk").checked = c.auto_line_break !== false;
-  document.getElementById("posterTextColorInput").value = c.text_color;
-  updateStudioAlignButtons(c.align);
-  const scalePct = Math.round((c.text_scale || 1) * 100);
-  document.getElementById("posterTextScaleInput").value = String(scalePct);
-  setTextById("posterTextScaleVal", `${scalePct}%`);
-  document.getElementById("posterPrimaryColorInput").value = c.primary_color;
-  document.getElementById("posterSecondaryColorInput").value = c.secondary_color;
-  document.getElementById("posterGradStyleSelect").value = c.gradient_style;
-  document.getElementById("posterGradAngleInput").value = String(c.gradient_angle);
-  setTextById("posterGradAngleVal", `${c.gradient_angle}°`);
-  const vigPct = Math.round((c.vignette ?? 0.45) * 100);
-  document.getElementById("posterVignetteInput").value = String(vigPct);
-  setTextById("posterVignetteVal", `${vigPct}%`);
-  document.getElementById("posterShowEmblemChk").checked = c.show_emblem !== false;
-  document.getElementById("posterShowStatusDotChk").checked = c.show_status_dot !== false;
-}
-
-function onPosterTemplateSelectChange() {
-  const sel = document.getElementById("posterTemplateSelect");
-  const delBtn = document.getElementById("btnDeleteTemplate");
-  if (!sel || !delBtn) return;
-  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
-  delBtn.disabled = !tpl || Boolean(tpl.built_in);
-}
-
 function openPosterModal(listId) {
   activePosterListId = listId;
+  studioCtx.studio.listId = listId;
+  studioCtx.studio.artworkMode = "bg";
+
   const rule = getRule(listId);
   const master = getMasterPosterSettings();
   const colTitle = getEffectiveRuleTitle(listId, rule);
@@ -3246,212 +3638,27 @@ function openPosterModal(listId) {
     const foundTpl = getAllPosterTemplates().find(x => x.id === rule.poster_template_id);
     if (foundTpl) initialCfg = foundTpl.config;
   }
-  applyConfigToStudioForm(initialCfg);
+  applyConfigToControls("studio", initialCfg);
 
-  const selTplId = rule.poster_template_id || master.default_template_id || "midnight-cinema";
-  populatePosterTemplateSelect(document.getElementById("posterTemplateSelect"), selTplId);
-  onPosterTemplateSelectChange();
-
-  const tplInput = document.getElementById("posterTemplateNameInput");
-  if (tplInput) tplInput.value = "";
-  document.getElementById("posterAlwaysDefaultChk").checked = false;
+  const selTplId = rule.poster_template_id || master.default_template_id || "nexus-standard";
+  populatePosterTemplateSelect(document.getElementById("studioTemplateSelect"), selTplId);
+  const tplIn = document.getElementById("studioTemplateNameInput");
+  if (tplIn) tplIn.value = "";
+  updateTemplateToolbarUI("studio");
 
   document.getElementById("posterModal").classList.add("open");
-  refreshStudioPreview(true);
-  loadPosterArtwork(listId);
+  refreshStudioPreview("studio", true);
+  loadArtworkStrip("studio", listId, false);
 }
 
 function closePosterModal() {
   const modal = document.getElementById("posterModal");
   if (modal) modal.classList.remove("open");
   activePosterListId = null;
-  if (studioPreviewTimer) {
-    clearTimeout(studioPreviewTimer);
-    studioPreviewTimer = null;
+  if (studioCtx.studio.timer) {
+    clearTimeout(studioCtx.studio.timer);
+    studioCtx.studio.timer = null;
   }
-}
-
-function onPosterControlChange() {
-  const txtEl = document.getElementById("posterTextInput");
-  const autoEl = document.getElementById("posterAutoTitleChk");
-  if (document.activeElement === txtEl && autoEl && autoEl.checked) {
-    autoEl.checked = false;
-  } else if (document.activeElement === autoEl && autoEl && autoEl.checked && activePosterListId !== null) {
-    if (txtEl) txtEl.value = getEffectiveRuleTitle(activePosterListId, getRule(activePosterListId));
-  }
-  readStudioConfigFromForm();
-  refreshStudioPreview(false);
-}
-
-function refreshStudioPreview(immediate = false) {
-  if (activePosterListId === null) return;
-  if (studioPreviewTimer) clearTimeout(studioPreviewTimer);
-  const listId = activePosterListId;
-  const run = async () => {
-    const token = ++studioPreviewToken;
-    const rule = getRule(listId);
-    const autoTitle = Boolean(document.getElementById("posterAutoTitleChk")?.checked);
-    const rawTxt = (document.getElementById("posterTextInput")?.value || "").trim();
-    const effectiveTxt = autoTitle ? getEffectiveRuleTitle(listId, rule) : (rawTxt || getEffectiveRuleTitle(listId, rule));
-    const cfg = readStudioConfigFromForm();
-    try {
-      const objUrl = await fetchPosterPreviewBlobURL({
-        list_id: listId,
-        text: effectiveTxt,
-        poster_text: autoTitle ? "" : rawTxt,
-        poster_use_default: false,
-        config: cfg,
-        sync_enabled: Boolean(rule.enabled),
-        auto_sync_library: state.auto_sync_on_event !== false
-      });
-      if (token !== studioPreviewToken) {
-        URL.revokeObjectURL(objUrl);
-        return;
-      }
-      const img = document.getElementById("posterPreviewImg");
-      if (img) img.src = objUrl;
-      if (studioPreviewObjectURL) URL.revokeObjectURL(studioPreviewObjectURL);
-      studioPreviewObjectURL = objUrl;
-    } catch (_) {}
-  };
-  if (immediate) {
-    run();
-  } else {
-    studioPreviewTimer = setTimeout(run, 90);
-  }
-}
-
-async function loadPosterArtwork(listId) {
-  const strip = document.getElementById("posterArtworkStrip");
-  const statusEl = document.getElementById("posterArtworkStatus");
-  if (!strip) return;
-  strip.innerHTML = "";
-  if (statusEl) statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("posterArtworkLoading"))}`;
-  try {
-    const res = await apiFetch(`api/poster/artwork?list_id=${Number(listId)}`);
-    if (!res.ok) throw new Error(await res.text());
-    const data = await res.json();
-    const urls = Array.isArray(data && data.urls) ? data.urls.slice(0, 10) : [];
-    if (activePosterListId !== listId) return;
-    if (urls.length === 0) {
-      if (statusEl) statusEl.textContent = t("posterArtworkEmpty");
-      return;
-    }
-    if (statusEl) statusEl.textContent = t("posterArtworkHint");
-    strip.innerHTML = urls.map(u => {
-      const safeU = escapeHtml(u);
-      return `<button type="button" class="artwork-thumb-btn" data-artwork-url="${safeU}" onclick="pickArtworkColors(this.dataset.artworkUrl, this)"><img src="${safeU}" alt="" loading="lazy" /></button>`;
-    }).join("");
-  } catch (_) {
-    if (activePosterListId === listId && statusEl) {
-      statusEl.textContent = t("posterArtworkEmpty");
-    }
-  }
-}
-
-async function pickArtworkColors(url, btnEl) {
-  if (!url) return;
-  const statusEl = document.getElementById("posterArtworkStatus");
-  const allBtns = document.querySelectorAll("#posterArtworkStrip .artwork-thumb-btn");
-  allBtns.forEach(b => b.classList.remove("selected"));
-  if (btnEl) btnEl.classList.add("selected");
-  if (statusEl) statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("posterExtracting"))}`;
-  try {
-    const res = await apiFetch("api/poster/extract-colors", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url })
-    });
-    if (!res.ok) throw new Error(await res.text());
-    const colors = await res.json();
-    if (colors && colors.primary_color) {
-      document.getElementById("posterPrimaryColorInput").value = colors.primary_color;
-    }
-    if (colors && colors.secondary_color) {
-      document.getElementById("posterSecondaryColorInput").value = colors.secondary_color;
-    }
-    readStudioConfigFromForm();
-    refreshStudioPreview(true);
-    if (statusEl) statusEl.textContent = `✓ ${t("posterColorsApplied")}`;
-  } catch (e) {
-    if (statusEl) statusEl.textContent = e.message || t("requestFailed");
-  }
-}
-
-function applySelectedPosterTemplate() {
-  const sel = document.getElementById("posterTemplateSelect");
-  if (!sel) return;
-  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
-  if (!tpl) return;
-  applyConfigToStudioForm(tpl.config);
-  refreshStudioPreview(true);
-}
-
-async function saveCurrentAsPosterTemplate() {
-  const input = document.getElementById("posterTemplateNameInput");
-  const name = (input ? input.value : "").trim();
-  if (!name) return;
-  const ms = getMasterPosterSettings();
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "custom";
-  const newId = `tpl-${slug}-${Date.now().toString(36)}`;
-  const cfg = readStudioConfigFromForm();
-  const nextTemplates = (ms.templates || []).filter(tpl => !tpl.built_in);
-  nextTemplates.push({ id: newId, name, built_in: false, config: cfg });
-  const payload = {
-    enabled_by_default: ms.enabled_by_default,
-    default_template_id: ms.default_template_id,
-    default_config: ms.default_config,
-    templates: nextTemplates
-  };
-  const btn = document.getElementById("btnSaveTemplate");
-  if (btn) btn.disabled = true;
-  try {
-    const res = await apiFetch("api/poster/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) {
-      setActionStatus(await res.text(), "err", false);
-      return;
-    }
-    const data = await res.json();
-    if (data && data.poster_settings) state.poster_settings = data.poster_settings;
-    if (input) input.value = "";
-    populatePosterTemplateSelect(document.getElementById("posterTemplateSelect"), newId);
-    onPosterTemplateSelectChange();
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-async function deleteSelectedPosterTemplate() {
-  const sel = document.getElementById("posterTemplateSelect");
-  if (!sel || !sel.value) return;
-  const tpl = getAllPosterTemplates().find(x => x.id === sel.value);
-  if (!tpl || tpl.built_in) return;
-  const ms = getMasterPosterSettings();
-  const nextTemplates = (ms.templates || []).filter(x => !x.built_in && x.id !== tpl.id);
-  const nextDefaultId = ms.default_template_id === tpl.id ? "midnight-cinema" : ms.default_template_id;
-  const payload = {
-    enabled_by_default: ms.enabled_by_default,
-    default_template_id: nextDefaultId,
-    default_config: ms.default_config,
-    templates: nextTemplates
-  };
-  const res = await apiFetch("api/poster/settings", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  if (!res.ok) {
-    setActionStatus(await res.text(), "err", false);
-    return;
-  }
-  const data = await res.json();
-  if (data && data.poster_settings) state.poster_settings = data.poster_settings;
-  populatePosterTemplateSelect(document.getElementById("posterTemplateSelect"), nextDefaultId);
-  onPosterTemplateSelectChange();
 }
 
 async function savePosterModal() {
@@ -3461,41 +3668,23 @@ async function savePosterModal() {
   if (btn) btn.disabled = true;
   try {
     const r = getRule(listId);
-    const cfg = readStudioConfigFromForm();
+    const ms = getMasterPosterSettings();
+    const cfg = readStudioConfigFromControls("studio");
     const autoTitle = Boolean(document.getElementById("posterAutoTitleChk")?.checked);
     const rawTxt = (document.getElementById("posterTextInput")?.value || "").trim();
-    const selTplId = document.getElementById("posterTemplateSelect")?.value || "";
-    const alwaysDefault = Boolean(document.getElementById("posterAlwaysDefaultChk")?.checked);
+    const selTplId = document.getElementById("studioTemplateSelect")?.value || ms.default_template_id;
 
     r.poster_enabled = true;
     r.poster_auto_title = autoTitle;
     r.poster_text = autoTitle ? "" : (rawTxt || getEffectiveRuleTitle(listId, r));
 
-    if (alwaysDefault) {
-      const ms = getMasterPosterSettings();
-      const matchedTpl = getAllPosterTemplates().find(x => x.id === selTplId);
-      const nextDefaultId = matchedTpl && JSON.stringify(normalizeClientPosterConfig(matchedTpl.config)) === JSON.stringify(cfg)
-        ? matchedTpl.id
-        : ms.default_template_id;
-      const msPayload = {
-        enabled_by_default: ms.enabled_by_default,
-        default_template_id: nextDefaultId,
-        default_config: cfg,
-        templates: (ms.templates || []).filter(x => !x.built_in)
-      };
-      const msRes = await apiFetch("api/poster/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(msPayload)
-      });
-      if (!msRes.ok) {
-        setActionStatus(await msRes.text(), "err", false);
-        return;
-      }
-      const msData = await msRes.json();
-      if (msData && msData.poster_settings) state.poster_settings = msData.poster_settings;
+    const matchesMasterDefault =
+      selTplId === ms.default_template_id &&
+      JSON.stringify(normalizeClientPosterConfig(ms.default_config)) === JSON.stringify(cfg);
+
+    if (matchesMasterDefault) {
       r.poster_use_default = true;
-      r.poster_template_id = nextDefaultId;
+      r.poster_template_id = ms.default_template_id;
       r.poster_custom = null;
     } else {
       r.poster_use_default = false;

@@ -167,6 +167,12 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 	} else if shouldBackfill {
 		go a.StartBackgroundPosterBackfill()
 	}
+	a.mu.RLock()
+	hasSiloKey := a.state.SiloAPIKey != ""
+	a.mu.RUnlock()
+	if hasSiloKey {
+		a.scheduleStartupPosterReconcile()
+	}
 }
 
 func (a *App) resolveSiloBaseURL() string {
