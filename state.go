@@ -66,7 +66,10 @@ func (a *App) loadState() {
 	}
 	a.state.PosterSettings = normalizePosterMasterSettings(a.state.PosterSettings)
 	a.state.TMDBSettings = normalizeTMDBBackdropSettings(a.state.TMDBSettings)
-	if len(a.state.HeroBackdropCache) > 0 && strings.TrimSpace(a.state.HeroBackdropCachedAt) != "" {
+	if strings.TrimSpace(a.state.TMDBAPIKey) == "" {
+		a.state.HeroBackdropCache = nil
+		a.state.HeroBackdropCachedAt = ""
+	} else if len(a.state.HeroBackdropCache) > 0 && strings.TrimSpace(a.state.HeroBackdropCachedAt) != "" {
 		if ts, parseErr := time.Parse(time.RFC3339, a.state.HeroBackdropCachedAt); parseErr == nil {
 			a.discoverMu.Lock()
 			a.heroBackdrops = cloneHeroBackdrops(a.state.HeroBackdropCache)
@@ -125,28 +128,64 @@ func (a *App) refreshHostCache() {
 func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 	a.mu.Lock()
 	oldKey := a.state.MDBListAPIKey
+	oldSiloKey := a.state.SiloAPIKey
 	oldTMDBKey := a.state.TMDBAPIKey
+
+	nextMDB := ""
+	nextSilo := ""
+	nextTMDB := ""
+
+	// Apply legacy "settings" group first for backwards compatibility, then per-credential groups.
 	for _, entry := range entries {
-		if entry.GetKey() != "settings" || entry.GetValue() == nil {
+		if entry == nil || entry.GetKey() != "settings" || entry.GetValue() == nil {
 			continue
 		}
 		m := entry.GetValue().AsMap()
-		if k, ok := m["mdblist_api_key"].(string); ok && strings.TrimSpace(k) != "" {
-			a.state.MDBListAPIKey = strings.TrimSpace(k)
+		if k, ok := m["mdblist_api_key"].(string); ok {
+			nextMDB = strings.TrimSpace(k)
 		}
-		if k, ok := m["silo_api_key"].(string); ok && strings.TrimSpace(k) != "" {
-			a.state.SiloAPIKey = strings.TrimSpace(k)
+		if k, ok := m["silo_api_key"].(string); ok {
+			nextSilo = strings.TrimSpace(k)
 		}
-		if rawTMDB, exists := m["tmdb_api_key"]; exists {
-			if k, ok := rawTMDB.(string); ok {
-				a.state.TMDBAPIKey = strings.TrimSpace(k)
-			} else if rawTMDB == nil {
-				a.state.TMDBAPIKey = ""
+		if k, ok := m["tmdb_api_key"].(string); ok {
+			nextTMDB = strings.TrimSpace(k)
+		}
+	}
+	for _, entry := range entries {
+		if entry == nil || entry.GetValue() == nil {
+			continue
+		}
+		m := entry.GetValue().AsMap()
+		switch entry.GetKey() {
+		case "mdblist_settings":
+			if k, ok := m["mdblist_api_key"].(string); ok {
+				nextMDB = strings.TrimSpace(k)
+			} else {
+				nextMDB = ""
+			}
+		case "silo_settings":
+			if k, ok := m["silo_api_key"].(string); ok {
+				nextSilo = strings.TrimSpace(k)
+			} else {
+				nextSilo = ""
+			}
+		case "tmdb_settings":
+			if k, ok := m["tmdb_api_key"].(string); ok {
+				nextTMDB = strings.TrimSpace(k)
+			} else {
+				nextTMDB = ""
 			}
 		}
 	}
+
+	a.state.MDBListAPIKey = nextMDB
+	a.state.SiloAPIKey = nextSilo
+	a.state.TMDBAPIKey = nextTMDB
+
 	keyChanged := a.state.MDBListAPIKey != oldKey
+	siloKeyChanged := a.state.SiloAPIKey != oldSiloKey
 	tmdbKeyChanged := a.state.TMDBAPIKey != oldTMDBKey
+
 	if keyChanged {
 		a.state.Profile = nil
 		a.state.RateLimit = RateLimitInfo{}
@@ -157,59 +196,67 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 		a.rateLimitedUntil = time.Time{}
 		a.cacheEpoch++
 	}
+	if siloKeyChanged {
+		a.cachedLibs = nil
+		a.cachedSched = SchedulerInfo{}
+		a.cachedLang = ""
+		a.cacheEpoch++
+	}
 	if tmdbKeyChanged {
 		a.state.HeroBackdropCache = nil
 		a.state.HeroBackdropCachedAt = ""
 		a.cacheEpoch++
 	}
+	a.credCheckedAt = ""
+	a.credStatuses = nil
+
 	_ = a.saveStateLocked()
 	shouldFetch := a.state.MDBListAPIKey != "" && (len(a.state.CachedLists) == 0 || keyChanged)
 	shouldBackfill := !keyChanged && a.state.MDBListAPIKey != "" && len(a.state.CachedLists) > 0 && a.hasMissingPostersLocked()
+	hasSiloKey := a.state.SiloAPIKey != ""
+	hasClients := a.httpCli != nil || a.siloCli != nil
 	a.mu.Unlock()
 
-	if keyChanged || tmdbKeyChanged {
+	if keyChanged {
 		a.discoverMu.Lock()
-		if keyChanged {
-			a.discoverIndex = nil
-			a.discoverPosterEmptyAt = make(map[int]time.Time)
-		}
+		a.discoverIndex = nil
+		a.discoverPosterEmptyAt = make(map[int]time.Time)
 		a.heroBackdrops = nil
 		a.heroBackdropsAt = time.Time{}
 		a.heroWarming = false
 		a.discoverMu.Unlock()
-	}
-	if keyChanged {
+
 		a.discoverPosterMu.Lock()
 		a.discoverPosterCache = make(map[int][]string)
 		a.discoverPosterOrder = nil
 		a.discoverPosterMu.Unlock()
 	}
 	if tmdbKeyChanged {
-		a.tmdbTextlessMu.Lock()
-		a.tmdbTextlessCache = make(map[string]tmdbTextlessEntry)
-		a.tmdbTextlessMu.Unlock()
-
-		a.tmdbGenreMu.Lock()
-		a.tmdbGenreCache = make(map[string]tmdbGenreCacheEntry)
-		a.tmdbGenreMu.Unlock()
-
-		a.tmdbTitlePostersMu.Lock()
-		a.tmdbTitlePostersCache = make(map[string]tmdbTitlePostersEntry)
-		a.tmdbTitlePostersMu.Unlock()
+		a.purgeTMDBCaches()
 	}
 
-	go a.refreshHostCache()
 	a.writeLog("INFO", "CONFIG", "Plugin credentials updated via Silo settings", "")
+
+	if hasClients {
+		go func() {
+			a.refreshHostCache()
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			a.ValidateAllCredentials(ctx)
+			cancel()
+			if a.areRequiredCredentialsValid() {
+				if shouldBackfill {
+					go a.StartBackgroundPosterBackfill()
+				}
+				a.scheduleStartupPosterReconcile()
+			}
+		}()
+	} else if shouldBackfill && hasSiloKey {
+		go a.StartBackgroundPosterBackfill()
+	}
 
 	if shouldFetch {
 		a.enqueueJob(JobRequest{Kind: "refresh"})
-	} else if shouldBackfill {
-		go a.StartBackgroundPosterBackfill()
-	}
-	a.mu.RLock()
-	hasSiloKey := a.state.SiloAPIKey != ""
-	a.mu.RUnlock()
-	if hasSiloKey {
+	} else if !hasClients && hasSiloKey {
 		a.scheduleStartupPosterReconcile()
 	}
 }

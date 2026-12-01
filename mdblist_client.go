@@ -543,7 +543,7 @@ func (a *App) StartBackgroundPosterBackfill() {
 			}
 
 			a.mu.RLock()
-			hasKey := a.state.MDBListAPIKey != ""
+			hasKey := a.isProviderValidLocked("mdblist")
 			var batch []MDBListMeta
 			if hasKey {
 				for _, cl := range a.state.CachedLists {
@@ -2754,8 +2754,8 @@ func (a *App) GetOrWarmHeroBackdrops() []HeroBackdrop {
 	}
 
 	a.mu.RLock()
-	hasTMDBKey := strings.TrimSpace(a.state.TMDBAPIKey) != ""
-	hasMDBListKey := strings.TrimSpace(a.state.MDBListAPIKey) != ""
+	hasTMDBKey := a.isProviderValidLocked("tmdb")
+	hasMDBListKey := a.isProviderValidLocked("mdblist")
 	a.mu.RUnlock()
 	if (!hasTMDBKey && !hasMDBListKey) || (!hasTMDBKey && a.isRateLimited()) {
 		return cached

@@ -27,7 +27,7 @@ var embeddedChangelog string
 
 const (
 	pluginID        = "community.nexus"
-	pluginVersion   = "1.3.0-beta.6"
+	pluginVersion   = "1.3.0-beta.7"
 	mdblistBase     = "https://api.mdblist.com"
 	logRetention    = 7 * 24 * time.Hour
 	maxLogFileBytes = 2 * 1024 * 1024

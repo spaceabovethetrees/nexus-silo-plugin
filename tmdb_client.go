@@ -174,6 +174,9 @@ func (a *App) tmdbImageBase() string {
 }
 
 func (a *App) tmdbAPIKey() string {
+	if !a.isTMDBValid() {
+		return ""
+	}
 	a.mu.RLock()
 	k := strings.TrimSpace(a.state.TMDBAPIKey)
 	a.mu.RUnlock()

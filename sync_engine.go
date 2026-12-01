@@ -66,6 +66,11 @@ type App struct {
 	probedEmptyCount      map[string]int
 	rateLimitedUntil      time.Time
 	cacheEpoch            uint64
+	credRunMu             sync.Mutex
+	credFlightMu          sync.Mutex
+	credInFlight          chan struct{}
+	credStatuses          []CredentialStatus
+	credCheckedAt         string
 }
 
 // NewApp initializes plugin state, background job worker, and startup log entry.
@@ -96,15 +101,25 @@ func NewApp(logger hclog.Logger) *App {
 	app.loadState()
 	go app.runJobWorker()
 
-	app.mu.RLock()
-	shouldBackfill := app.state.MDBListAPIKey != "" && app.hasMissingPostersLocked()
-	app.mu.RUnlock()
-	if shouldBackfill {
-		go app.StartBackgroundPosterBackfill()
-	}
-	if app.state.SiloAPIKey != "" {
-		app.scheduleStartupPosterReconcile()
-	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		app.ValidateAllCredentials(ctx)
+		cancel()
+		if !app.areRequiredCredentialsValid() {
+			app.writeLog("WARN", "CREDENTIALS", "Background sync paused until required MDBList and Silo credentials are valid", "")
+			return
+		}
+		app.mu.RLock()
+		shouldBackfill := app.state.MDBListAPIKey != "" && app.hasMissingPostersLocked()
+		hasSilo := app.state.SiloAPIKey != ""
+		app.mu.RUnlock()
+		if shouldBackfill {
+			go app.StartBackgroundPosterBackfill()
+		}
+		if hasSilo {
+			app.scheduleStartupPosterReconcile()
+		}
+	}()
 
 	app.writeLog("INFO", "SYSTEM", "Nexus plugin initialized", "version="+pluginVersion)
 	return app
@@ -159,26 +174,46 @@ func (a *App) runJobWorker() {
 		var err error
 		switch req.Kind {
 		case "refresh":
-			a.setJobStatus(true, "refresh", "Fetching lists from MDBList...", "")
-			err = a.RefreshUserAndLists(ctx)
-		case "event_sync":
-			a.mu.RLock()
-			lastRef, parseErr := time.Parse(time.RFC3339, a.state.LastRefreshAt)
-			hasLists := len(a.state.CachedLists) > 0
-			a.mu.RUnlock()
-			if !hasLists || parseErr != nil || time.Since(lastRef) > 6*time.Hour {
-				a.setJobStatus(true, "sync", "Refreshing & syncing active lists...", "")
-				_ = a.RefreshUserAndLists(ctx)
+			if !a.isMDBListValid() {
+				err = fmt.Errorf("MDBList credential is missing or invalid")
 			} else {
-				a.setJobStatus(true, "sync", "Matching new media against lists...", "")
+				a.setJobStatus(true, "refresh", "Fetching lists from MDBList...", "")
+				err = a.RefreshUserAndLists(ctx)
 			}
-			err = a.SyncAllEnabled(ctx, 0, "event")
+		case "event_sync":
+			if !a.areRequiredCredentialsValid() {
+				a.writeLog("WARN", "SYNC", "Paused event sync: required credentials are not valid", "")
+			} else {
+				a.mu.RLock()
+				lastRef, parseErr := time.Parse(time.RFC3339, a.state.LastRefreshAt)
+				hasLists := len(a.state.CachedLists) > 0
+				a.mu.RUnlock()
+				if !hasLists || parseErr != nil || time.Since(lastRef) > 6*time.Hour {
+					a.setJobStatus(true, "sync", "Refreshing & syncing active lists...", "")
+					_ = a.RefreshUserAndLists(ctx)
+				} else {
+					a.setJobStatus(true, "sync", "Matching new media against lists...", "")
+				}
+				err = a.SyncAllEnabled(ctx, 0, "event")
+			}
 		case "sync":
-			a.setJobStatus(true, "sync", "Syncing collections...", "")
-			err = a.SyncAllEnabled(ctx, req.SingleListID, req.Trigger)
+			if !a.areRequiredCredentialsValid() {
+				if req.Trigger == "scheduled" || req.Trigger == "event" {
+					a.writeLog("WARN", "SYNC", fmt.Sprintf("Paused %s sync: required credentials are not valid", req.Trigger), "")
+				} else {
+					err = fmt.Errorf("required credentials (MDBList and Silo) must be valid before syncing")
+				}
+			} else {
+				a.setJobStatus(true, "sync", "Syncing collections...", "")
+				err = a.SyncAllEnabled(ctx, req.SingleListID, req.Trigger)
+			}
 		case "posters":
-			a.setJobStatus(true, "posters", "Updating collection posters...", "")
-			err = a.RegenerateAllActivePosters(ctx, req.SingleListID != 0)
+			if !a.areRequiredCredentialsValid() {
+				a.writeLog("WARN", "SYNC", "Paused poster update: required credentials are not valid", "")
+			} else {
+				a.setJobStatus(true, "posters", "Updating collection posters...", "")
+				err = a.RegenerateAllActivePosters(ctx, req.SingleListID != 0)
+			}
 		}
 		cancel()
 
@@ -235,10 +270,12 @@ func (a *App) ScheduleDebouncedEventSync(eventID, eventName string) {
 				break
 			}
 		}
-		hasKeys := a.state.MDBListAPIKey != "" && a.state.SiloAPIKey != ""
 		a.mu.RUnlock()
 
-		if !hasActive || !hasKeys {
+		if !hasActive || !a.areRequiredCredentialsValid() {
+			if hasActive && !a.areRequiredCredentialsValid() {
+				a.writeLog("WARN", "EVENT", fmt.Sprintf("Paused event sync (%s): required credentials are not valid", eventName), "")
+			}
 			return
 		}
 
@@ -379,6 +416,13 @@ func (a *App) saveCollectionWithFallback(
 
 // SyncAllEnabled reconciles collections, matches Silo catalog items, and writes collection diffs sequentially.
 func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger string) error {
+	if !a.areRequiredCredentialsValid() {
+		if trigger == "scheduled" || trigger == "event" {
+			a.writeLog("WARN", "SYNC", fmt.Sprintf("Paused %s sync: required credentials are not valid", trigger), "")
+			return nil
+		}
+		return fmt.Errorf("required credentials (MDBList and Silo) are not valid")
+	}
 	if !a.syncRunMu.TryLock() {
 		a.writeLog("INFO", "SYNC", fmt.Sprintf("Skipped %s sync because another sync is already running", trigger), "")
 		return nil

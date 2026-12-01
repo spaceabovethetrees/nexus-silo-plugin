@@ -160,6 +160,19 @@
     <footer id="pluginFooter" class="plugin-footer"></footer>
   </div>
 
+  <!-- Full-Screen Blur Required Credentials Gate Overlay -->
+  <div id="requiredCredentialsGateOverlay" class="supporter-gate-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="reqCredGateTitle">
+    <div class="supporter-gate-card req-cred-gate-card">
+      <h2 id="reqCredGateTitle" class="supporter-gate-title">Required Credentials Needed</h2>
+      <p id="reqCredGateBody" class="supporter-gate-body">MDBList API Key and Silo Server API Key are required. Please provide valid credentials in Nexus Plugin Settings before opening Nexus.</p>
+      <div id="reqCredGateList" class="req-cred-gate-list"></div>
+      <div class="req-cred-gate-actions">
+        <a id="reqCredGateSettingsBtn" class="supporter-gate-cta" href="/admin/plugins">Nexus Plugin Settings ↗</a>
+        <button type="button" id="reqCredGateRecheckBtn" class="req-cred-recheck-btn" onclick="recheckCredentialsFromGate()">Re-check credentials</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Full-Screen Blur Patron Gate Overlay (blocks workspace interaction for non-Patron keys) -->
   <div id="supporterGateOverlay" class="supporter-gate-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="supporterGateTitle">
     <div class="supporter-gate-card">
@@ -301,6 +314,7 @@
           <button type="button" id="masterTabPoster" class="master-nav-item active" onclick="switchMasterTab('poster')">Poster Designer</button>
           <button type="button" id="masterTabTmdb" class="master-nav-item" onclick="switchMasterTab('tmdb')">TMDb</button>
           <div class="master-nav-divider" role="separator"></div>
+          <button type="button" id="masterTabStatus" class="master-nav-item" onclick="switchMasterTab('status')">Status</button>
           <button type="button" id="masterTabAbout" class="master-nav-item" onclick="switchMasterTab('about')">About</button>
         </aside>
         <div class="master-settings-content">
@@ -588,6 +602,29 @@
             </div>
           </div>
 
+          <div id="masterPanelStatus" class="master-panel master-scroll-panel hidden">
+            <div class="master-panel-head">
+              <h3 id="statusPanelTitle">Status</h3>
+              <p id="statusPanelSub" class="master-panel-sub">Operational health of credentials configured in Nexus Plugin Settings.</p>
+            </div>
+
+            <div id="statusSummaryBanner" class="status-summary-banner ok">
+              <div class="status-summary-main">
+                <span id="statusSummaryIcon" class="status-summary-icon" aria-hidden="true"></span>
+                <span id="statusSummaryText" class="status-summary-text"></span>
+              </div>
+              <button type="button" id="btnValidateAllCredentials" class="sm primary status-validate-btn" onclick="validateAllCredentialsFromStatus()">Validate all credentials</button>
+            </div>
+
+            <div class="studio-section status-section-card">
+              <h4 id="statusRequiredHeading" class="status-section-title">Required Credentials</h4>
+              <div id="statusRequiredList" class="status-cred-list"></div>
+              <div class="status-section-divider" role="separator"></div>
+              <h4 id="statusOptionalHeading" class="status-section-title">Optional Credentials</h4>
+              <div id="statusOptionalList" class="status-cred-list"></div>
+            </div>
+          </div>
+
           <div id="masterPanelAbout" class="master-panel master-scroll-panel hidden">
             <div class="about-hero-card">
               <div class="about-brand-row">
@@ -609,7 +646,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.3.0-beta.5</span>
+                    <span id="aboutVersionBadge" class="badge">v1.3.0-beta.7</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

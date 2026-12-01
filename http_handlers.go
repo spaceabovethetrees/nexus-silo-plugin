@@ -69,9 +69,14 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		a.EnsureCredentialsValidated(r.Context())
+		creds, checkedAt := a.SnapshotCredentials()
+		reqValid := a.areRequiredCredentialsValid()
+		siloValid := a.isSiloValid()
+
 		a.mu.RLock()
-		needInitial := a.state.MDBListAPIKey != "" && len(a.state.CachedLists) == 0
-		shouldBgSyncMeta := !a.metaSyncing && !a.getJobStatus().Running
+		needInitial := reqValid && (len(a.state.CachedLists) == 0 || a.state.Profile == nil)
+		shouldBgSyncMeta := siloValid && !a.metaSyncing && !a.getJobStatus().Running
 		a.mu.RUnlock()
 
 		if needInitial && !a.getJobStatus().Running {
@@ -121,6 +126,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			HasTMDBKey:             strings.TrimSpace(a.state.TMDBAPIKey) != "",
 			IsSupporter:            a.isSupporterTierLocked(),
 			CacheEpoch:             epoch,
+			Credentials:            creds,
+			CredentialsCheckedAt:   checkedAt,
 			AutoSyncOnEvent:        a.isAutoSyncOnEventEnabled(),
 			PosterSettings:         normalizePosterMasterSettings(a.state.PosterSettings),
 			TMDBSettings:           normalizeTMDBBackdropSettings(a.state.TMDBSettings),
@@ -748,7 +755,34 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		})
 	})
 
+	mux.HandleFunc("POST /api/credentials/validate", func(w http.ResponseWriter, r *http.Request) {
+		creds, checkedAt := a.ValidateAllCredentials(r.Context())
+		reqValid := a.areRequiredCredentialsValid()
+		tmdbValid := a.isTMDBValid()
+		if reqValid {
+			a.mu.RLock()
+			needInitial := len(a.state.CachedLists) == 0 || a.state.Profile == nil
+			a.mu.RUnlock()
+			if needInitial && !a.getJobStatus().Running {
+				a.enqueueJob(JobRequest{Kind: "refresh"})
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                     true,
+			"credentials":            creds,
+			"credentials_checked_at": checkedAt,
+			"required_valid":         reqValid,
+			"tmdb_valid":             tmdbValid,
+		})
+	})
+
 	mux.HandleFunc("POST /api/tmdb/backdrops/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if !a.isTMDBValid() {
+			http.Error(w, "TMDB API key is not configured or invalid", http.StatusBadRequest)
+			return
+		}
 		backdrops, err := a.ForceRefreshHeroBackdrops(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)

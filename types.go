@@ -512,6 +512,18 @@ type TMDBSearchResult struct {
 	PosterURL string `json:"poster_url,omitempty"`
 }
 
+// CredentialStatus describes the live validation status of a single configured provider credential.
+type CredentialStatus struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Tier        string `json:"tier"` // "required" or "optional"
+	Configured  bool   `json:"configured"`
+	Valid       bool   `json:"valid"`
+	Status      string `json:"status"` // "valid", "invalid", or "not_configured"
+	LastChecked string `json:"last_checked,omitempty"`
+	ErrorDetail string `json:"error_detail,omitempty"`
+}
+
 // StateResponse models the full JSON payload returned by GET /api/state.
 type StateResponse struct {
 	PluginVersion          string                      `json:"plugin_version"`
@@ -520,6 +532,8 @@ type StateResponse struct {
 	HasTMDBKey             bool                        `json:"has_tmdb_key"`
 	IsSupporter            bool                        `json:"is_supporter"`
 	CacheEpoch             uint64                      `json:"cache_epoch"`
+	Credentials            []CredentialStatus          `json:"credentials"`
+	CredentialsCheckedAt   string                      `json:"credentials_checked_at"`
 	AutoSyncOnEvent        bool                        `json:"auto_sync_on_event"`
 	PosterSettings         PosterMasterSettings        `json:"poster_settings"`
 	TMDBSettings           TMDBBackdropSettings        `json:"tmdb_settings"`

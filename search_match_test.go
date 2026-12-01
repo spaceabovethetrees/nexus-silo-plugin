@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -2670,9 +2671,11 @@ func TestTMDBv3TextlessBackdropsSettingsAndEmojiDataURLs(t *testing.T) {
 		t.Fatalf("POST /api/tmdb/backdrops/refresh status=%d body=%s", refRec.Code, refRec.Body.String())
 	}
 
-	// Verify manifest.json 2-array route parity, Required/Optional credential labels, and new TMDB routes.
+	// Verify manifest.json 2-array route parity, separate credential groups, and new routes.
 	var man struct {
 		GlobalConfigSchema []struct {
+			Key        string `json:"key"`
+			Required   bool   `json:"required"`
 			JSONSchema string `json:"json_schema"`
 			AdminForm  struct {
 				Fields []struct {
@@ -2718,17 +2721,19 @@ func TestTMDBv3TextlessBackdropsSettingsAndEmojiDataURLs(t *testing.T) {
 	for _, r := range man.HTTPRoutes {
 		topPaths[r.Path] = true
 	}
-	for _, reqPath := range []string{"/api/tmdb/search", "/api/tmdb/title-posters"} {
+	for _, reqPath := range []string{"/api/tmdb/search", "/api/tmdb/title-posters", "/api/credentials/validate"} {
 		if !capPaths[reqPath] || !topPaths[reqPath] {
 			t.Fatalf("expected route %s in both manifest.json arrays", reqPath)
 		}
 	}
-	fields := man.GlobalConfigSchema[0].AdminForm.Fields
-	if len(fields) != 3 ||
-		fields[0].Label != "MDBList API Key (Required)" || !fields[0].Required ||
-		fields[1].Label != "Silo Admin API Key (Required)" || !fields[1].Required ||
-		fields[2].Key != "tmdb_api_key" || fields[2].Label != "TMDB API Key (Optional)" || fields[2].Required {
-		t.Fatalf("unexpected credential fields in manifest global_config_schema: %+v", fields)
+	if len(man.GlobalConfigSchema) != 3 {
+		t.Fatalf("expected 3 separate credential config groups in manifest.json, got %d", len(man.GlobalConfigSchema))
+	}
+	g0, g1, g2 := man.GlobalConfigSchema[0], man.GlobalConfigSchema[1], man.GlobalConfigSchema[2]
+	if g0.Key != "mdblist_settings" || !g0.Required || len(g0.AdminForm.Fields) != 1 || g0.AdminForm.Fields[0].Key != "mdblist_api_key" || g0.AdminForm.Fields[0].Label != "MDBList API Key (Required)" || !g0.AdminForm.Fields[0].Required ||
+		g1.Key != "silo_settings" || !g1.Required || len(g1.AdminForm.Fields) != 1 || g1.AdminForm.Fields[0].Key != "silo_api_key" || g1.AdminForm.Fields[0].Label != "Silo Admin API Key (Required)" || !g1.AdminForm.Fields[0].Required ||
+		g2.Key != "tmdb_settings" || g2.Required || len(g2.AdminForm.Fields) != 1 || g2.AdminForm.Fields[0].Key != "tmdb_api_key" || g2.AdminForm.Fields[0].Label != "TMDB API Key (Optional)" || g2.AdminForm.Fields[0].Required {
+		t.Fatalf("unexpected per-key credential groups in manifest global_config_schema: %+v", man.GlobalConfigSchema)
 	}
 
 	// Verify logs.go masks api_key=.
@@ -2916,5 +2921,313 @@ func TestTMDBStrictTextlessPriorityGenreAndTitleSearch(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 when TMDB key missing for %s, got %d", path, rec.Code)
 		}
+	}
+}
+
+func TestPerKeyConfigClearingAndCredentialValidationRegistry(t *testing.T) {
+	var validMDB atomic.Bool
+	var validSilo atomic.Bool
+	var validTMDB atomic.Bool
+	validMDB.Store(true)
+	validSilo.Store(true)
+	validTMDB.Store(true)
+
+	var siloSyncCalls atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/user":
+			if !validMDB.Load() || r.URL.Query().Get("apikey") != "mdb-secret-123" {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"Invalid API key"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"user_id":1,"username":"tester","is_supporter":true,"plan":"Standard"}`))
+		case "/api/v2/admin/tasks":
+			if !validSilo.Load() || r.Header.Get("Authorization") != "Bearer silo-secret-456" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"title":"Invalid token"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		case "/api/v2/admin/collections", "/api/v2/admin/catalog/items":
+			siloSyncCalls.Add(1)
+			_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+		case "/3/configuration":
+			if !validTMDB.Load() || r.URL.Query().Get("api_key") != "tmdb-secret-789" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"status_code":7,"status_message":"Invalid API key","success":false}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"images":{"base_url":"https://image.tmdb.org/t/p/"}}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	genreCachePath := filepath.Join(tmpDir, "tmdb_genre_cache.json")
+	if err := os.WriteFile(genreCachePath, []byte(`{"action:p1":{"urls":["https://image.tmdb.org/t/p/w780/x.jpg"],"cached_at":"2026-12-01T00:00:00Z"}}`), 0o600); err != nil {
+		t.Fatalf("write tmdb_genre_cache.json failed: %v", err)
+	}
+
+	app := &App{
+		statePath:             filepath.Join(tmpDir, "state.json"),
+		logPath:               filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:        "https://mock.mdblist.local",
+		tmdbBaseURL:           "https://mock.tmdb.local/3",
+		tmdbImgBase:           "https://image.tmdb.org/t/p",
+		httpCli:               cli,
+		siloCli:               cli,
+		logger:                hclog.NewNullLogger(),
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 8),
+		metaSyncing:           true,
+		tmdbTextlessCache:     map[string]tmdbTextlessEntry{"movie:1": {URL: "https://image.tmdb.org/t/p/w780/1.jpg", CachedAt: time.Now()}},
+		tmdbGenreCache:        map[string]tmdbGenreCacheEntry{"action:p1": {URLs: []string{"https://image.tmdb.org/t/p/w780/x.jpg"}, CachedAt: time.Now()}},
+		tmdbTitlePostersCache: map[string]tmdbTitlePostersEntry{"movie:1": {URLs: []string{"https://image.tmdb.org/t/p/w780/1.jpg"}, CachedAt: time.Now()}},
+		discoverPosterCache:   make(map[int][]string),
+		heroBackdrops:         []HeroBackdrop{{Title: "Cached", BackdropURL: "https://image.tmdb.org/t/p/w1280/b.jpg"}},
+		heroBackdropsAt:       time.Now(),
+		state: PluginState{
+			SiloBaseURL:          "https://mock.silo.local",
+			HeroBackdropCache:    []HeroBackdrop{{Title: "Cached", BackdropURL: "https://image.tmdb.org/t/p/w1280/b.jpg"}},
+			HeroBackdropCachedAt: time.Now().UTC().Format(time.RFC3339),
+			Rules:                map[int]*ListSyncRule{1: {ListID: 1, Enabled: true}},
+		},
+	}
+
+	// 1. Separate per-credential groups apply all 3 keys and validate all 3 as "valid".
+	vMDB, _ := structpb.NewStruct(map[string]any{"mdblist_api_key": "mdb-secret-123"})
+	vSilo, _ := structpb.NewStruct(map[string]any{"silo_api_key": "silo-secret-456"})
+	vTMDB, _ := structpb.NewStruct(map[string]any{"tmdb_api_key": "tmdb-secret-789"})
+	app.ApplyConfigEntries([]*pluginv1.ConfigEntry{
+		{Key: "mdblist_settings", Value: vMDB},
+		{Key: "silo_settings", Value: vSilo},
+		{Key: "tmdb_settings", Value: vTMDB},
+	})
+	if app.state.MDBListAPIKey != "mdb-secret-123" || app.state.SiloAPIKey != "silo-secret-456" || app.state.TMDBAPIKey != "tmdb-secret-789" {
+		t.Fatalf("expected all 3 credentials applied, got mdb=%q silo=%q tmdb=%q", app.state.MDBListAPIKey, app.state.SiloAPIKey, app.state.TMDBAPIKey)
+	}
+
+	mux := app.buildHTTPMux()
+	valRec := httptest.NewRecorder()
+	mux.ServeHTTP(valRec, httptest.NewRequest(http.MethodPost, "/api/credentials/validate", nil))
+	if valRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/credentials/validate status=%d body=%s", valRec.Code, valRec.Body.String())
+	}
+	var valPayload struct {
+		OK                   bool               `json:"ok"`
+		Credentials          []CredentialStatus `json:"credentials"`
+		CredentialsCheckedAt string             `json:"credentials_checked_at"`
+		RequiredValid        bool               `json:"required_valid"`
+		TMDBValid            bool               `json:"tmdb_valid"`
+	}
+	if err := json.Unmarshal(valRec.Body.Bytes(), &valPayload); err != nil {
+		t.Fatalf("decode validate payload failed: %v", err)
+	}
+	if !valPayload.OK || !valPayload.RequiredValid || !valPayload.TMDBValid || len(valPayload.Credentials) != 3 || valPayload.CredentialsCheckedAt == "" {
+		t.Fatalf("unexpected validate payload: %+v", valPayload)
+	}
+	if valPayload.Credentials[0].ID != "mdblist" || valPayload.Credentials[0].Tier != "required" || valPayload.Credentials[0].Status != "valid" ||
+		valPayload.Credentials[1].ID != "silo" || valPayload.Credentials[1].Tier != "required" || valPayload.Credentials[1].Status != "valid" ||
+		valPayload.Credentials[2].ID != "tmdb" || valPayload.Credentials[2].Tier != "optional" || valPayload.Credentials[2].Status != "valid" {
+		t.Fatalf("unexpected ordered credential registry statuses: %+v", valPayload.Credentials)
+	}
+
+	// 2. Invalid TMDB key disables TMDB endpoints & purges TMDB caches, while keeping required valid.
+	validTMDB.Store(false)
+	creds, _ := app.ValidateAllCredentials(context.Background())
+	if creds[2].Status != "invalid" || creds[2].Valid || !creds[2].Configured {
+		t.Fatalf("expected tmdb status=invalid, got %+v", creds[2])
+	}
+	if strings.Contains(creds[2].ErrorDetail, "tmdb-secret-789") {
+		t.Fatalf("error_detail leaked secret key: %q", creds[2].ErrorDetail)
+	}
+	if app.isTMDBValid() {
+		t.Fatal("expected isTMDBValid() false when tmdb validation failed")
+	}
+	for _, p := range []string{"/api/tmdb/search?type=movie&q=test", "/api/tmdb/title-posters?type=movie&tmdb_id=1", "/api/poster/artwork?source=genre:action", "/api/tmdb/backdrops/refresh"} {
+		method := http.MethodGet
+		if strings.Contains(p, "refresh") {
+			method = http.MethodPost
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(method, p, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 when TMDB invalid for %s, got %d", p, rec.Code)
+		}
+	}
+
+	// 3. Clearing TMDB key via omitted key in Silo ApplyConfigEntries immediately clears TMDB key + all TMDB memory & disk caches.
+	validTMDB.Store(true)
+	app.ApplyConfigEntries([]*pluginv1.ConfigEntry{
+		{Key: "mdblist_settings", Value: vMDB},
+		{Key: "silo_settings", Value: vSilo},
+		{Key: "tmdb_settings", Value: vTMDB},
+	})
+	_ = os.WriteFile(genreCachePath, []byte(`{"action:p1":{"urls":["https://image.tmdb.org/t/p/w780/x.jpg"],"cached_at":"2026-12-01T00:00:00Z"}}`), 0o600)
+	app.mu.Lock()
+	app.state.HeroBackdropCache = []HeroBackdrop{{Title: "Cached", BackdropURL: "https://image.tmdb.org/t/p/w1280/b.jpg"}}
+	app.state.HeroBackdropCachedAt = time.Now().UTC().Format(time.RFC3339)
+	app.mu.Unlock()
+	app.discoverMu.Lock()
+	app.heroBackdrops = []HeroBackdrop{{Title: "Cached", BackdropURL: "https://image.tmdb.org/t/p/w1280/b.jpg"}}
+	app.heroBackdropsAt = time.Now()
+	app.discoverMu.Unlock()
+	app.tmdbTextlessMu.Lock()
+	app.tmdbTextlessCache["movie:1"] = tmdbTextlessEntry{URL: "https://image.tmdb.org/t/p/w780/1.jpg", CachedAt: time.Now()}
+	app.tmdbTextlessMu.Unlock()
+	app.tmdbTitlePostersMu.Lock()
+	app.tmdbTitlePostersCache["movie:1"] = tmdbTitlePostersEntry{URLs: []string{"https://image.tmdb.org/t/p/w780/1.jpg"}, CachedAt: time.Now()}
+	app.tmdbTitlePostersMu.Unlock()
+
+	emptyStruct, _ := structpb.NewStruct(map[string]any{})
+	app.ApplyConfigEntries([]*pluginv1.ConfigEntry{
+		{Key: "mdblist_settings", Value: vMDB},
+		{Key: "silo_settings", Value: vSilo},
+		{Key: "tmdb_settings", Value: emptyStruct},
+	})
+	app.mu.RLock()
+	clearedTMDBKey := app.state.TMDBAPIKey
+	clearedHeroCache := len(app.state.HeroBackdropCache)
+	clearedHeroAt := app.state.HeroBackdropCachedAt
+	app.mu.RUnlock()
+	app.discoverMu.RLock()
+	clearedMemHero := len(app.heroBackdrops)
+	app.discoverMu.RUnlock()
+	app.tmdbTextlessMu.RLock()
+	clearedTextless := len(app.tmdbTextlessCache)
+	app.tmdbTextlessMu.RUnlock()
+	app.tmdbGenreMu.RLock()
+	clearedGenre := len(app.tmdbGenreCache)
+	app.tmdbGenreMu.RUnlock()
+	app.tmdbTitlePostersMu.RLock()
+	clearedTitle := len(app.tmdbTitlePostersCache)
+	app.tmdbTitlePostersMu.RUnlock()
+	if clearedTMDBKey != "" || clearedHeroCache != 0 || clearedHeroAt != "" || clearedMemHero != 0 || clearedTextless != 0 || clearedGenre != 0 || clearedTitle != 0 {
+		t.Fatalf("expected all TMDB caches cleared immediately on key removal, got key=%q heroCache=%d memHero=%d tl=%d genre=%d title=%d",
+			clearedTMDBKey, clearedHeroCache, clearedMemHero, clearedTextless, clearedGenre, clearedTitle)
+	}
+	if _, statErr := os.Stat(genreCachePath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected tmdb_genre_cache.json deleted on TMDB key removal, statErr=%v", statErr)
+	}
+
+	// 4. Legacy "settings" group remains backwards-compatible and clears omitted keys;
+	// invalid/missing required credentials pause scheduled & event sync cleanly.
+	legacyStruct, _ := structpb.NewStruct(map[string]any{"mdblist_api_key": "mdb-secret-123"})
+	app.ApplyConfigEntries([]*pluginv1.ConfigEntry{{Key: "settings", Value: legacyStruct}})
+	if app.state.MDBListAPIKey != "mdb-secret-123" || app.state.SiloAPIKey != "" || app.state.TMDBAPIKey != "" {
+		t.Fatalf("expected legacy settings to keep mdblist and clear omitted keys, got mdb=%q silo=%q tmdb=%q",
+			app.state.MDBListAPIKey, app.state.SiloAPIKey, app.state.TMDBAPIKey)
+	}
+	app.ValidateAllCredentials(context.Background())
+	if app.areRequiredCredentialsValid() {
+		t.Fatal("expected areRequiredCredentialsValid() false when silo key is missing")
+	}
+	beforeSync := siloSyncCalls.Load()
+	if err := app.SyncAllEnabled(context.Background(), 0, "scheduled"); err != nil {
+		t.Fatalf("expected scheduled sync to pause cleanly with nil error, got %v", err)
+	}
+	if err := app.SyncAllEnabled(context.Background(), 0, "event"); err != nil {
+		t.Fatalf("expected event sync to pause cleanly with nil error, got %v", err)
+	}
+	if siloSyncCalls.Load() != beforeSync {
+		t.Fatalf("expected 0 Silo sync calls while required credentials invalid, got +%d", siloSyncCalls.Load()-beforeSync)
+	}
+
+	// 5. GET /api/state exposes credentials & credentials_checked_at.
+	stRec := httptest.NewRecorder()
+	mux.ServeHTTP(stRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	if stRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state status=%d", stRec.Code)
+	}
+	var st StateResponse
+	if err := json.Unmarshal(stRec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("decode /api/state failed: %v", err)
+	}
+	if len(st.Credentials) != 3 || st.CredentialsCheckedAt == "" || st.Credentials[1].Status != "not_configured" {
+		t.Fatalf("unexpected /api/state credentials: checkedAt=%q creds=%+v", st.CredentialsCheckedAt, st.Credentials)
+	}
+}
+
+func TestLiveCredentialValidationFromEnvOptional(t *testing.T) {
+	if os.Getenv("NEXUS_LIVE_CRED_TEST") != "1" {
+		t.Skip("set NEXUS_LIVE_CRED_TEST=1 to run live credential validation")
+	}
+	mdbKey := strings.TrimSpace(os.Getenv("MDBLIST_API_KEY"))
+	siloURL := strings.TrimRight(strings.TrimSpace(os.Getenv("SILO_URL")), "/")
+	siloKey := strings.TrimSpace(os.Getenv("SILO_KEY"))
+	tmdbKey := strings.TrimSpace(os.Getenv("TMDB_API_KEY"))
+	if mdbKey == "" || siloURL == "" || siloKey == "" || tmdbKey == "" {
+		t.Fatalf("missing required env vars for live credential validation")
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:             filepath.Join(tmpDir, "state.json"),
+		logPath:               filepath.Join(tmpDir, "sync.log"),
+		httpCli:               &http.Client{Timeout: 10 * time.Second},
+		siloCli:               &http.Client{Timeout: 10 * time.Second},
+		logger:                hclog.NewNullLogger(),
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 4),
+		metaSyncing:           true,
+		tmdbTextlessCache:     make(map[string]tmdbTextlessEntry),
+		tmdbGenreCache:        make(map[string]tmdbGenreCacheEntry),
+		tmdbTitlePostersCache: make(map[string]tmdbTitlePostersEntry),
+		discoverPosterCache:   make(map[int][]string),
+		state: PluginState{
+			MDBListAPIKey: mdbKey,
+			SiloAPIKey:    siloKey,
+			TMDBAPIKey:    tmdbKey,
+			SiloBaseURL:   siloURL,
+			Rules:         make(map[int]*ListSyncRule),
+		},
+	}
+
+	mux := app.buildHTTPMux()
+	valRec := httptest.NewRecorder()
+	mux.ServeHTTP(valRec, httptest.NewRequest(http.MethodPost, "/api/credentials/validate", nil))
+	if valRec.Code != http.StatusOK {
+		t.Fatalf("live POST /api/credentials/validate failed: status=%d", valRec.Code)
+	}
+	var payload struct {
+		OK            bool               `json:"ok"`
+		Credentials   []CredentialStatus `json:"credentials"`
+		RequiredValid bool               `json:"required_valid"`
+		TMDBValid     bool               `json:"tmdb_valid"`
+	}
+	if err := json.Unmarshal(valRec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode live payload failed: %v", err)
+	}
+	if !payload.OK || !payload.RequiredValid || !payload.TMDBValid {
+		t.Fatalf("expected all live credentials valid, got %+v", payload)
+	}
+	for _, c := range payload.Credentials {
+		if c.Status != CredentialStatusValid || !c.Valid || !c.Configured {
+			t.Fatalf("expected %s valid, got %+v", c.ID, c)
+		}
+		t.Logf("live credential %s: status=%s tier=%s", c.ID, c.Status, c.Tier)
+	}
+
+	// Confirm invalid TMDB key reports invalid without leaking secret.
+	app.mu.Lock()
+	app.state.TMDBAPIKey = "invalid_dummy_tmdb_key"
+	app.mu.Unlock()
+	creds, _ := app.ValidateAllCredentials(context.Background())
+	if creds[2].Status != CredentialStatusInvalid || creds[2].Valid {
+		t.Fatalf("expected invalid TMDB key to report invalid, got %+v", creds[2])
+	}
+	if strings.Contains(creds[2].ErrorDetail, "invalid_dummy_tmdb_key") {
+		t.Fatalf("error detail leaked secret")
 	}
 }

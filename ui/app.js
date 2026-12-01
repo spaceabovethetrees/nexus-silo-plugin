@@ -8,7 +8,9 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.3.0-beta.5", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, cache_epoch: 0, has_tmdb_key: false, tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.3.0-beta.7", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let stateLoadedOnce = false;
+let credentialsValidating = false;
 function normalizeHeroMode(raw) {
   if (raw === "clean") return "clean";
   if (raw === "off") return "off";
@@ -583,10 +585,69 @@ async function submitGitHubIssue() {
   closeIssueModal();
 }
 
+function getCredentialEntry(id) {
+  const creds = Array.isArray(state && state.credentials) ? state.credentials : [];
+  return creds.find(c => c && c.id === id) || null;
+}
+
+function getCredentialStatus(id) {
+  const ent = getCredentialEntry(id);
+  if (ent && ent.status) return ent.status;
+  if (id === "mdblist") return state && state.has_mdblist_key ? "valid" : "not_configured";
+  if (id === "silo") return state && state.has_silo_key ? "valid" : "not_configured";
+  if (id === "tmdb") return state && state.has_tmdb_key ? "valid" : "not_configured";
+  return "not_configured";
+}
+
+function isMDBListValid() {
+  return getCredentialStatus("mdblist") === "valid";
+}
+
+function isTMDBValid() {
+  return getCredentialStatus("tmdb") === "valid";
+}
+
+function areRequiredCredentialsValid() {
+  const creds = Array.isArray(state && state.credentials) ? state.credentials : [];
+  const reqs = creds.filter(c => c && c.tier === "required");
+  if (reqs.length > 0) {
+    return reqs.every(c => c.status === "valid");
+  }
+  return Boolean(state && state.has_mdblist_key && state.has_silo_key);
+}
+
+function getCredentialDisplayName(cred) {
+  if (!cred) return "";
+  if (cred.id === "mdblist") return t("credNameMdblist");
+  if (cred.id === "silo") return t("credNameSilo");
+  if (cred.id === "tmdb") return t("credNameTmdb");
+  return cred.name || cred.id || "";
+}
+
+function getCredentialShortName(cred) {
+  if (!cred) return "";
+  if (cred.id === "mdblist") return "MDBList";
+  if (cred.id === "silo") return "Silo";
+  if (cred.id === "tmdb") return "TMDb";
+  return cred.name || cred.id || "";
+}
+
+function statusIconSVG(kind) {
+  if (kind === "valid") {
+    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>';
+  }
+  if (kind === "invalid") {
+    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+  }
+  return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>';
+}
+
 async function loadState(captureInitialOrder = false, opts = {}) {
   const res = await apiFetch("api/state?_t=" + Date.now());
   if (!res.ok) return;
+  const prevTmdbValid = isTMDBValid();
   state = await res.json();
+  stateLoadedOnce = true;
   if (typeof state.cache_epoch === "number") {
     if (lastCacheEpoch !== null && state.cache_epoch !== lastCacheEpoch) {
       discoverTabCache.clear();
@@ -605,11 +666,21 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   renderHeroBackdrop();
   renderSupporterGate();
   populateAboutPanel();
-  if ((state.has_mdblist_key || state.has_tmdb_key) && (!Array.isArray(state.hero_backdrops) || state.hero_backdrops.length === 0) && !heroRetryScheduled) {
+  if (prevTmdbValid !== isTMDBValid() || !isTMDBValid()) {
+    populateArtworkSourceSelect("master");
+    updateArtworkControlsAvailability("master");
+    populateArtworkSourceSelect("studio");
+    updateArtworkControlsAvailability("studio");
+    populateTMDBSettingsUI();
+  }
+  if (activeMasterTab === "status") {
+    renderStatusPanel();
+  }
+  if ((isMDBListValid() || isTMDBValid()) && (!Array.isArray(state.hero_backdrops) || state.hero_backdrops.length === 0) && !heroRetryScheduled) {
     heroRetryScheduled = true;
     setTimeout(() => { loadState(false).catch(() => {}); }, 2500);
   }
-  document.getElementById("setupNotice").style.display = (!state.has_mdblist_key || !state.has_silo_key) ? "block" : "none";
+  document.getElementById("setupNotice").style.display = "none";
 
   if (captureInitialOrder) {
     initialActiveOrder = new Set();
@@ -853,6 +924,15 @@ function renderHeroBackdrop(forceRestart = false) {
     stopHeroSlideTimer();
     backdropEl.classList.remove("active");
     backdropEl.classList.toggle("hidden", !active);
+    if (!targetUrl) {
+      renderedHeroUrl = "";
+      sessionHeroLockedUrl = "";
+      heroPoolSignature = "";
+      layerA.style.backgroundImage = "";
+      layerB.style.backgroundImage = "";
+      layerA.style.opacity = "0";
+      layerB.style.opacity = "0";
+    }
   }
 
   if (gradEl) {
@@ -902,6 +982,66 @@ function cycleHeroBackdrop() {
   updateHeroCycleButton(list, list[heroIndex]);
 }
 
+function renderRequiredCredentialsGate() {
+  const overlay = document.getElementById("requiredCredentialsGateOverlay");
+  const titleEl = document.getElementById("reqCredGateTitle");
+  const bodyEl = document.getElementById("reqCredGateBody");
+  const listEl = document.getElementById("reqCredGateList");
+  const settingsBtn = document.getElementById("reqCredGateSettingsBtn");
+  const recheckBtn = document.getElementById("reqCredGateRecheckBtn");
+
+  if (titleEl) titleEl.textContent = t("reqCredGateTitle");
+  if (bodyEl) bodyEl.textContent = t("reqCredGateBody");
+  if (settingsBtn) {
+    settingsBtn.textContent = t("reqCredGateSettingsBtn");
+    const base = getSiloOrigin();
+    settingsBtn.href = base ? `${base}/admin/plugins` : "/admin/plugins";
+  }
+  if (recheckBtn) {
+    recheckBtn.disabled = credentialsValidating;
+    recheckBtn.innerHTML = credentialsValidating
+      ? `${spinnerHTML()} ${escapeHtml(t("statusValidating"))}`
+      : escapeHtml(t("reqCredGateRecheckBtn"));
+  }
+
+  if (listEl) {
+    const creds = Array.isArray(state && state.credentials) ? state.credentials : [];
+    const reqs = creds.filter(c => c && c.tier === "required");
+    const rows = reqs.length > 0 ? reqs : [
+      { id: "mdblist", name: "MDBList API Key", tier: "required", status: getCredentialStatus("mdblist") },
+      { id: "silo", name: "Silo Server API Key", tier: "required", status: getCredentialStatus("silo") }
+    ];
+    listEl.innerHTML = rows.map(c => {
+      const st = c.status || "not_configured";
+      const cls = st === "valid" ? "valid" : (st === "invalid" ? "invalid" : "missing");
+      const badgeText = st === "valid"
+        ? t("statusValidated")
+        : (st === "invalid" ? t("statusInvalidShort") : t("statusMissingShort"));
+      const detail = st === "invalid" && c.error_detail
+        ? `<div class="req-cred-gate-detail">${escapeHtml(c.error_detail)}</div>`
+        : "";
+      return `
+        <div class="req-cred-gate-row ${cls}">
+          <div class="status-cred-left">
+            <span class="status-cred-ico ${cls}">${statusIconSVG(cls)}</span>
+            <div class="req-cred-gate-info">
+              <div class="req-cred-gate-name">${escapeHtml(getCredentialDisplayName(c))}</div>
+              ${detail}
+            </div>
+          </div>
+          <span class="status-cred-badge ${cls}">${escapeHtml(badgeText)}</span>
+        </div>
+      `;
+    }).join("");
+  }
+
+  const reqMissingOrInvalid = stateLoadedOnce && !areRequiredCredentialsValid();
+  if (overlay) {
+    overlay.classList.toggle("hidden", !reqMissingOrInvalid);
+  }
+  return reqMissingOrInvalid;
+}
+
 function renderSupporterGate() {
   const overlay = document.getElementById("supporterGateOverlay");
   const workspace = document.getElementById("mainWorkspace");
@@ -916,6 +1056,19 @@ function renderSupporterGate() {
   if (ctaEl) ctaEl.textContent = t("supporterGateCta");
   if (discEl) discEl.textContent = t("supporterGateDisclaimer");
 
+  const reqGated = renderRequiredCredentialsGate();
+  if (reqGated) {
+    overlay.classList.add("hidden");
+    document.body.classList.remove("supporter-gated");
+    document.body.classList.add("credentials-gated");
+    if (workspace) {
+      workspace.inert = true;
+      workspace.setAttribute("aria-hidden", "true");
+    }
+    return;
+  }
+
+  document.body.classList.remove("credentials-gated");
   const profile = state.profile;
   const plan = profile ? String(profile.plan || "").trim().toLowerCase() : "";
   const isFree = Boolean(profile) && !profile.is_supporter && (!plan || plan === "free");
@@ -927,6 +1080,50 @@ function renderSupporterGate() {
     if (isFree) workspace.setAttribute("aria-hidden", "true");
     else workspace.removeAttribute("aria-hidden");
   }
+}
+
+async function runLiveCredentialValidation() {
+  if (credentialsValidating) return;
+  credentialsValidating = true;
+  const prevReqValid = areRequiredCredentialsValid();
+  renderRequiredCredentialsGate();
+  if (activeMasterTab === "status") renderStatusPanel();
+
+  try {
+    const res = await apiFetch("api/credentials/validate", { method: "POST" });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data && data.credentials)) {
+        state.credentials = data.credentials;
+      }
+      if (data && data.credentials_checked_at) {
+        state.credentials_checked_at = data.credentials_checked_at;
+      }
+    }
+    await loadState(!prevReqValid && areRequiredCredentialsValid());
+    renderKPIs();
+    renderTabs();
+    renderStatusFilter();
+    render();
+  } catch (_) {
+  } finally {
+    credentialsValidating = false;
+    renderSupporterGate();
+    if (activeMasterTab === "status") renderStatusPanel();
+    if (activeMasterTab === "tmdb") populateTMDBSettingsUI();
+    populateArtworkSourceSelect("master");
+    updateArtworkControlsAvailability("master");
+    populateArtworkSourceSelect("studio");
+    updateArtworkControlsAvailability("studio");
+  }
+}
+
+function recheckCredentialsFromGate() {
+  runLiveCredentialValidation();
+}
+
+function validateAllCredentialsFromStatus() {
+  runLiveCredentialValidation();
 }
 
 function renderFooter() {
@@ -3591,9 +3788,15 @@ function applyMasterSettingsTranslations() {
   setTextById("masterTabGeneral", t("masterTabGeneral"));
   setTextById("masterTabPoster", t("masterTabPoster"));
   setTextById("masterTabTmdb", t("masterTabTmdb"));
+  setTextById("masterTabStatus", t("masterTabStatus"));
   setTextById("masterTabAbout", t("masterTabAbout"));
   setTextById("generalPanelTitle", t("generalPanelTitle"));
   setTextById("generalPanelSub", t("generalPanelSub"));
+
+  setTextById("statusPanelTitle", t("statusPanelTitle"));
+  setTextById("statusPanelSub", t("statusPanelSub"));
+  setTextById("statusRequiredHeading", t("statusRequiredHeading"));
+  setTextById("statusOptionalHeading", t("statusOptionalHeading"));
 
   setTextById("tmdbPanelTitle", t("tmdbPanelTitle"));
   setTextById("tmdbPanelSub", t("tmdbPanelSub"));
@@ -3627,6 +3830,7 @@ function applyMasterSettingsTranslations() {
 
   populateAboutPanel();
   populateTMDBSettingsUI();
+  renderStatusPanel();
   updateMasterFooterButtons();
 }
 
@@ -4395,7 +4599,7 @@ function populateArtworkSourceSelect(prefix) {
   const sel = elByPrefix(prefix, "ArtworkSourceSelect");
   if (!sel) return;
   const ctx = studioCtx[prefix];
-  const hasTmdb = Boolean(state.has_tmdb_key);
+  const hasTmdb = isTMDBValid();
   const hint = hasTmdb ? "" : t("tmdbKeyRequiredHint");
   const curVal = ctx.artworkSource || "collection";
 
@@ -4416,7 +4620,7 @@ function populateArtworkSourceSelect(prefix) {
 
 function updateArtworkControlsAvailability(prefix) {
   const ctx = studioCtx[prefix];
-  const hasTmdb = Boolean(state.has_tmdb_key);
+  const hasTmdb = isTMDBValid();
   const hint = hasTmdb ? "" : t("tmdbKeyRequiredHint");
 
   const movieBtn = elByPrefix(prefix, "TmdbTypeMovie");
@@ -4440,6 +4644,8 @@ function updateArtworkControlsAvailability(prefix) {
     searchInput.title = hint;
     if (!hasTmdb) {
       searchInput.value = "";
+      ctx.selectedTitle = null;
+      ctx.searchResults = [];
       closeArtworkSearchPopover(prefix);
     }
   }
@@ -4477,7 +4683,7 @@ function closeAllArtworkSearchPopovers() {
 }
 
 function setArtworkSearchType(prefix, mediaType) {
-  if (!state.has_tmdb_key) return;
+  if (!isTMDBValid()) return;
   const ctx = studioCtx[prefix];
   const nextType = mediaType === "tv" ? "tv" : "movie";
   if (ctx.searchType === nextType) return;
@@ -4491,7 +4697,7 @@ function setArtworkSearchType(prefix, mediaType) {
 
 function onArtworkSourceChange(prefix, val) {
   const ctx = studioCtx[prefix];
-  if (val && val.startsWith("genre:") && !state.has_tmdb_key) {
+  if (val && val.startsWith("genre:") && !isTMDBValid()) {
     const sel = elByPrefix(prefix, "ArtworkSourceSelect");
     if (sel) sel.value = "collection";
     return;
@@ -4514,7 +4720,7 @@ function clearArtworkTitleSearch(prefix) {
 }
 
 function onArtworkSearchFocus(prefix) {
-  if (!state.has_tmdb_key) return;
+  if (!isTMDBValid()) return;
   const ctx = studioCtx[prefix];
   const input = elByPrefix(prefix, "TmdbSearchInput");
   const q = (input ? input.value : "").trim();
@@ -4538,7 +4744,7 @@ function onArtworkSearchKeydown(ev, prefix) {
 }
 
 function onArtworkSearchInput(prefix) {
-  if (!state.has_tmdb_key) return;
+  if (!isTMDBValid()) return;
   const ctx = studioCtx[prefix];
   if (ctx.searchTimer) {
     clearTimeout(ctx.searchTimer);
@@ -4558,7 +4764,7 @@ function onArtworkSearchInput(prefix) {
 }
 
 async function runArtworkTitleSearch(prefix, query) {
-  if (!state.has_tmdb_key || !query) return;
+  if (!isTMDBValid() || !query) return;
   const ctx = studioCtx[prefix];
   const pop = elByPrefix(prefix, "TmdbSearchPopover");
   if (!pop) return;
@@ -4630,9 +4836,9 @@ async function loadArtworkStrip(prefix, listId, shuffle = false) {
 
   try {
     let endpoint;
-    if (ctx.selectedTitle && ctx.selectedTitle.id && state.has_tmdb_key) {
+    if (ctx.selectedTitle && ctx.selectedTitle.id && isTMDBValid()) {
       endpoint = `api/tmdb/title-posters?type=${encodeURIComponent(ctx.selectedTitle.type)}&tmdb_id=${Number(ctx.selectedTitle.id)}&shuffle=${shuffle ? "1" : "0"}`;
-    } else if (ctx.artworkSource && ctx.artworkSource.startsWith("genre:") && state.has_tmdb_key) {
+    } else if (ctx.artworkSource && ctx.artworkSource.startsWith("genre:") && isTMDBValid()) {
       endpoint = `api/poster/artwork?list_id=${Number(listId)}&source=${encodeURIComponent(ctx.artworkSource)}&shuffle=${shuffle ? "1" : "0"}`;
     } else {
       endpoint = `api/poster/artwork?list_id=${Number(listId)}&shuffle=${shuffle ? "1" : "0"}`;
@@ -4772,7 +4978,7 @@ function updateMasterFooterButtons() {
 }
 
 function switchMasterTab(tab) {
-  const valid = ["general", "poster", "tmdb", "about"].includes(tab) ? tab : "poster";
+  const valid = ["general", "poster", "tmdb", "status", "about"].includes(tab) ? tab : "poster";
   activeMasterTab = valid;
   closeEmojiPickerPopover();
 
@@ -4780,6 +4986,7 @@ function switchMasterTab(tab) {
     general: ["masterTabGeneral", "masterPanelGeneral"],
     poster: ["masterTabPoster", "masterPanelPoster"],
     tmdb: ["masterTabTmdb", "masterPanelTmdb"],
+    status: ["masterTabStatus", "masterPanelStatus"],
     about: ["masterTabAbout", "masterPanelAbout"]
   };
   for (const [key, [btnId, panelId]] of Object.entries(tabMap)) {
@@ -4788,12 +4995,121 @@ function switchMasterTab(tab) {
     document.getElementById(panelId)?.classList.toggle("hidden", !isAct);
   }
   if (valid === "tmdb") populateTMDBSettingsUI();
+  if (valid === "status") renderStatusPanel();
   if (valid === "about") populateAboutPanel();
   updateMasterFooterButtons();
 }
 
+function formatStatusTimestampParts(isoStr) {
+  if (!isoStr) return { time: "—", date: "—" };
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return { time: "—", date: "—" };
+  return {
+    time: d.toLocaleTimeString(currentLang, { hour: "2-digit", minute: "2-digit" }),
+    date: d.toLocaleDateString(currentLang, { day: "2-digit", month: "short", year: "numeric" })
+  };
+}
+
+function renderStatusCredentialRow(cred) {
+  const st = cred && cred.status ? cred.status : "not_configured";
+  const isOptional = cred && cred.tier === "optional";
+  const isValid = st === "valid";
+  const isInvalid = st === "invalid";
+
+  let rowCls = "";
+  let icoCls = "missing";
+  let badgeCls = "missing";
+  let badgeText = isOptional ? t("statusNotConfigured") : t("statusMissingShort");
+
+  if (isValid) {
+    icoCls = "valid";
+    badgeCls = "valid";
+    badgeText = t("statusValidated");
+  } else if (isInvalid) {
+    rowCls = isOptional ? "invalid-warn" : "invalid-required";
+    icoCls = "invalid";
+    badgeCls = "invalid";
+    badgeText = t("statusValidationFailed");
+  }
+
+  let infoMarkup = "";
+  if (isInvalid) {
+    const tipText = t("statusCredentialInvalidTooltip", { provider: getCredentialShortName(cred) });
+    infoMarkup = `
+      <span class="status-info-wrap">
+        <button type="button" class="status-info-btn" aria-label="${escapeHtml(tipText)}">i</button>
+        <span class="status-info-tooltip" role="tooltip">${escapeHtml(tipText)}</span>
+      </span>
+    `;
+  }
+
+  return `
+    <div class="status-cred-row ${rowCls}">
+      <div class="status-cred-left">
+        <span class="status-cred-ico ${icoCls}">${statusIconSVG(isValid ? "valid" : (isInvalid ? "invalid" : "missing"))}</span>
+        <div class="status-cred-meta">
+          <span class="status-cred-name">${escapeHtml(getCredentialDisplayName(cred))}</span>
+        </div>
+      </div>
+      <div class="status-cred-right">
+        <span class="status-cred-badge ${badgeCls}">${escapeHtml(badgeText)}</span>
+        ${infoMarkup}
+      </div>
+    </div>
+  `;
+}
+
+function renderStatusPanel() {
+  const bannerEl = document.getElementById("statusSummaryBanner");
+  const iconEl = document.getElementById("statusSummaryIcon");
+  const textEl = document.getElementById("statusSummaryText");
+  const btnEl = document.getElementById("btnValidateAllCredentials");
+  const reqListEl = document.getElementById("statusRequiredList");
+  const optListEl = document.getElementById("statusOptionalList");
+  if (!bannerEl || !reqListEl || !optListEl) return;
+
+  const creds = Array.isArray(state && state.credentials) && state.credentials.length > 0
+    ? state.credentials
+    : [
+        { id: "mdblist", name: "MDBList API Key", tier: "required", configured: Boolean(state.has_mdblist_key), valid: isMDBListValid(), status: getCredentialStatus("mdblist") },
+        { id: "silo", name: "Silo Server API Key", tier: "required", configured: Boolean(state.has_silo_key), valid: getCredentialStatus("silo") === "valid", status: getCredentialStatus("silo") },
+        { id: "tmdb", name: "The Movie Database (TMDb)", tier: "optional", configured: Boolean(state.has_tmdb_key), valid: isTMDBValid(), status: getCredentialStatus("tmdb") }
+      ];
+
+  const requiredCreds = creds.filter(c => c && c.tier === "required");
+  const optionalCreds = creds.filter(c => c && c.tier === "optional");
+  const invalidRequired = requiredCreds.filter(c => c.status !== "valid");
+  const invalidOptional = optionalCreds.filter(c => c.status === "invalid");
+
+  const { time, date } = formatStatusTimestampParts(state.credentials_checked_at);
+  bannerEl.classList.remove("ok", "degraded", "error");
+  if (invalidRequired.length > 0) {
+    bannerEl.classList.add("error");
+    if (iconEl) iconEl.innerHTML = statusIconSVG("invalid");
+    if (textEl) textEl.textContent = t("statusSummaryRequiredIssue", { time, date });
+  } else if (invalidOptional.length > 0) {
+    bannerEl.classList.add("degraded");
+    if (iconEl) iconEl.innerHTML = statusIconSVG("invalid");
+    if (textEl) textEl.textContent = t("statusSummaryOptionalWarning", { time, date });
+  } else {
+    bannerEl.classList.add("ok");
+    if (iconEl) iconEl.innerHTML = statusIconSVG("valid");
+    if (textEl) textEl.textContent = t("statusSummaryAllValid", { time, date });
+  }
+
+  if (btnEl) {
+    btnEl.disabled = credentialsValidating;
+    btnEl.innerHTML = credentialsValidating
+      ? `${spinnerHTML()} ${escapeHtml(t("statusValidating"))}`
+      : escapeHtml(t("statusValidateAllBtn"));
+  }
+
+  reqListEl.innerHTML = requiredCreds.map(renderStatusCredentialRow).join("");
+  optListEl.innerHTML = optionalCreds.map(renderStatusCredentialRow).join("");
+}
+
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.3.0-beta.5").trim();
+  const rawVer = String(state.plugin_version || "1.3.0-beta.7").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }
@@ -4818,11 +5134,20 @@ function populateTMDBSettingsUI() {
   const kbOutBtn = document.getElementById("tmdbKbZoomOut");
   const kbInBtn = document.getElementById("tmdbKbZoomIn");
   const kbOffBtn = document.getElementById("tmdbKbOff");
-  const hasKey = Boolean(state.has_tmdb_key);
+  const tmdbStatus = getCredentialStatus("tmdb");
+  const hasKey = tmdbStatus === "valid";
   const hint = hasKey ? "" : t("tmdbKeyRequiredHint");
   if (keyBadge) {
-    keyBadge.textContent = hasKey ? t("tmdbKeyConfigured") : t("tmdbKeyNotConfigured");
-    keyBadge.classList.toggle("ok", hasKey);
+    keyBadge.classList.remove("ok", "warn");
+    if (tmdbStatus === "valid") {
+      keyBadge.textContent = t("tmdbKeyConfigured");
+      keyBadge.classList.add("ok");
+    } else if (tmdbStatus === "invalid") {
+      keyBadge.textContent = t("statusValidationFailed");
+      keyBadge.classList.add("warn");
+    } else {
+      keyBadge.textContent = t("tmdbKeyNotConfigured");
+    }
     keyBadge.title = hint;
   }
   if (fetchBtn) {
@@ -4835,7 +5160,7 @@ function populateTMDBSettingsUI() {
       ctl.title = hint;
     }
   }
-  const count = Array.isArray(state.hero_backdrops) ? state.hero_backdrops.length : 0;
+  const count = hasKey && Array.isArray(state.hero_backdrops) ? state.hero_backdrops.length : 0;
   if (poolEl) {
     poolEl.textContent = count > 0
       ? t("tmdbPoolCount", { count })
@@ -4898,7 +5223,7 @@ async function fetchNewTMDBBackdrops() {
   } catch (e) {
     if (poolEl) poolEl.textContent = e.message || t("requestFailed");
   } finally {
-    if (btn) btn.disabled = !state.has_tmdb_key;
+    if (btn) btn.disabled = !isTMDBValid();
   }
 }
 
