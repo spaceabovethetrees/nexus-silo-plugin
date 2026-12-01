@@ -9,7 +9,15 @@ const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
 let state = { plugin_version: "1.3.0-beta.5", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, cache_epoch: 0, has_tmdb_key: false, tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
-let heroEnabled = localStorage.getItem(HERO_STORAGE_KEY) !== "off";
+function normalizeHeroMode(raw) {
+  if (raw === "clean") return "clean";
+  if (raw === "off") return "off";
+  return "gradient";
+}
+let heroMode = normalizeHeroMode(localStorage.getItem(HERO_STORAGE_KEY));
+function isHeroBackdropActive() {
+  return heroMode !== "off";
+}
 let heroIndex = -1;
 let sessionHeroLockedUrl = "";
 let renderedHeroUrl = "";
@@ -699,7 +707,7 @@ function startLayerKenBurns(layerEl, mode, durationSec) {
 function scheduleNextHeroSlide() {
   stopHeroSlideTimer();
   const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
-  if (!heroEnabled || list.length <= 1) return;
+  if (!isHeroBackdropActive() || list.length <= 1) return;
   const cfg = getEffectiveTMDBSettings();
   const intervalSec = cfg.slide_interval_sec;
   const effectiveFadeSec = Math.min(cfg.fade_duration_sec, Math.max(1, intervalSec - 1));
@@ -709,11 +717,11 @@ function scheduleNextHeroSlide() {
   if (nextUrl && !preloadedHeroUrls.has(nextUrl)) {
     const preDelay = Math.max(200, waitMs - 2000);
     setTimeout(() => {
-      if (heroEnabled) preloadImageURL(nextUrl, 5000);
+      if (isHeroBackdropActive()) preloadImageURL(nextUrl, 5000);
     }, preDelay);
   }
   heroSlideTimer = setTimeout(() => {
-    if (!heroEnabled || document.hidden) {
+    if (!isHeroBackdropActive() || document.hidden) {
       scheduleNextHeroSlide();
       return;
     }
@@ -736,7 +744,7 @@ async function transitionToHeroBackdrop(targetUrl, overrideFadeSec) {
   if (!preloadedHeroUrls.has(targetUrl)) {
     await preloadImageURL(targetUrl, 5000);
   }
-  if (seq !== heroTransitionSeq || !heroEnabled) return;
+  if (seq !== heroTransitionSeq || !isHeroBackdropActive()) return;
 
   const cfg = getEffectiveTMDBSettings();
   const intervalSec = cfg.slide_interval_sec;
@@ -760,7 +768,7 @@ async function transitionToHeroBackdrop(targetUrl, overrideFadeSec) {
   backdropEl.classList.add("active");
 
   requestAnimationFrame(() => {
-    if (seq !== heroTransitionSeq || !heroEnabled) return;
+    if (seq !== heroTransitionSeq || !isHeroBackdropActive()) return;
     const dur = isFirst ? 0.8 : fadeSec;
     incoming.style.transition = `opacity ${dur}s ease-in-out`;
     incoming.style.opacity = "var(--hero-opacity)";
@@ -776,7 +784,7 @@ async function transitionToHeroBackdrop(targetUrl, overrideFadeSec) {
 }
 
 function applyLiveHeroMotionConfig() {
-  if (!heroEnabled || !renderedHeroUrl) return;
+  if (!isHeroBackdropActive() || !renderedHeroUrl) return;
   const activeEl = document.getElementById(heroActiveSlot === "A" ? "heroBackdropLayerA" : "heroBackdropLayerB");
   const cfg = getEffectiveTMDBSettings();
   startLayerKenBurns(activeEl, cfg.ken_burns_mode, cfg.slide_interval_sec);
@@ -786,7 +794,7 @@ function applyLiveHeroMotionConfig() {
 function updateHeroCycleButton(list, activeItem) {
   const cycleBtn = document.getElementById("heroCycleBtn");
   if (!cycleBtn) return;
-  if (heroEnabled && list.length > 1 && activeItem) {
+  if (isHeroBackdropActive() && list.length > 1 && activeItem) {
     const label = activeItem.year ? `${activeItem.title} (${activeItem.year})` : activeItem.title;
     const cycleTitle = t("heroCycleTitle", { title: label });
     cycleBtn.title = cycleTitle;
@@ -797,8 +805,19 @@ function updateHeroCycleButton(list, activeItem) {
   }
 }
 
+function getHeroToggleIconSVG(mode) {
+  if (mode === "clean") {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2.5-2.5L3 19"/></svg>';
+  }
+  if (mode === "off") {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+  }
+  return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5-6 6-2.5-2.5L3 17"/><line x1="3" y1="18" x2="21" y2="18" stroke-width="2.5"/></svg>';
+}
+
 function renderHeroBackdrop(forceRestart = false) {
   const backdropEl = document.getElementById("heroBackdrop");
+  const gradEl = document.getElementById("heroBackdropGradient");
   const layerA = document.getElementById("heroBackdropLayerA");
   const layerB = document.getElementById("heroBackdropLayerB");
   const toggleBtn = document.getElementById("heroToggleBtn");
@@ -820,8 +839,10 @@ function renderHeroBackdrop(forceRestart = false) {
   }
   const activeItem = list.find(x => x && x.backdrop_url === sessionHeroLockedUrl) || (heroIndex >= 0 && heroIndex < list.length ? list[heroIndex] : null);
   const targetUrl = sessionHeroLockedUrl || (activeItem ? activeItem.backdrop_url : "");
+  const active = isHeroBackdropActive();
 
-  if (heroEnabled && targetUrl) {
+  if (active && targetUrl) {
+    backdropEl.classList.remove("hidden");
     backdropEl.classList.add("active");
     if (forceRestart || renderedHeroUrl !== targetUrl) {
       transitionToHeroBackdrop(targetUrl, forceRestart ? 0.8 : null);
@@ -831,25 +852,37 @@ function renderHeroBackdrop(forceRestart = false) {
   } else {
     stopHeroSlideTimer();
     backdropEl.classList.remove("active");
+    backdropEl.classList.toggle("hidden", !active);
+  }
+
+  if (gradEl) {
+    gradEl.classList.toggle("hidden", heroMode !== "gradient" || !targetUrl);
   }
 
   if (toggleBtn) {
-    const toggleTitle = t("heroToggleTitle");
+    const titleKey = heroMode === "clean"
+      ? "heroModeCleanTitle"
+      : (heroMode === "off" ? "heroModeOffTitle" : "heroModeGradientTitle");
+    const toggleTitle = t(titleKey);
     toggleBtn.title = toggleTitle;
     toggleBtn.setAttribute("aria-label", toggleTitle);
-    toggleBtn.setAttribute("aria-pressed", String(heroEnabled));
-    toggleBtn.classList.toggle("off", !heroEnabled);
+    toggleBtn.setAttribute("aria-pressed", String(active));
+    toggleBtn.dataset.mode = heroMode;
+    toggleBtn.classList.toggle("off", heroMode === "off");
+    toggleBtn.classList.toggle("mode-clean", heroMode === "clean");
+    toggleBtn.innerHTML = getHeroToggleIconSVG(heroMode);
   }
 
   updateHeroCycleButton(list, activeItem);
 }
 
 function toggleHeroBackdrop() {
-  heroEnabled = !heroEnabled;
-  localStorage.setItem(HERO_STORAGE_KEY, heroEnabled ? "on" : "off");
-  if (!heroEnabled) {
+  const prevMode = heroMode;
+  heroMode = heroMode === "gradient" ? "clean" : (heroMode === "clean" ? "off" : "gradient");
+  localStorage.setItem(HERO_STORAGE_KEY, heroMode);
+  if (heroMode === "off") {
     stopHeroSlideTimer();
-  } else if (renderedHeroUrl) {
+  } else if (prevMode === "off" && renderedHeroUrl) {
     const activeEl = document.getElementById(heroActiveSlot === "A" ? "heroBackdropLayerA" : "heroBackdropLayerB");
     if (activeEl) {
       activeEl.style.transition = "opacity 0.5s ease";
@@ -1820,9 +1853,13 @@ function closeAllDropdowns(event) {
     if (!event.target.closest("#discoverSection") && !event.target.closest("#discoverPopover")) {
       closeDiscoverPopover();
     }
+    if (!event.target.closest(".artwork-search-wrap")) {
+      closeAllArtworkSearchPopovers();
+    }
   } else {
     closeOrderPopover();
     closeEmojiPickerPopover();
+    closeAllArtworkSearchPopovers();
   }
 }
 
@@ -1929,6 +1966,12 @@ function onOrderInfoClick(ev, btnEl, listId) {
 
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") {
+    const mPop = document.getElementById("masterTmdbSearchPopover");
+    const sPop = document.getElementById("studioTmdbSearchPopover");
+    if ((mPop && !mPop.classList.contains("hidden")) || (sPop && !sPop.classList.contains("hidden"))) {
+      closeAllArtworkSearchPopovers();
+      return;
+    }
     const emPop = document.getElementById("emojiPickerPopover");
     if (emPop && !emPop.classList.contains("hidden")) {
       closeEmojiPickerPopover();
@@ -2136,7 +2179,7 @@ function normalizeClientPosterConfig(cfg) {
     auto_line_break: c.auto_line_break !== false,
     background_type: ["artwork", "gradient"].includes(c.background_type) ? c.background_type : d.background_type,
     artwork_url: (c.artwork_url || "").trim(),
-    blur_amount: c.blur_amount != null && Number.isFinite(blurAmt) && blurAmt > 0 ? Math.max(0.10, Math.min(0.90, blurAmt)) : d.blur_amount,
+    blur_amount: c.blur_amount != null && c.blur_amount !== "" && Number.isFinite(blurAmt) && blurAmt >= 0 ? Math.max(0, Math.min(0.90, blurAmt)) : d.blur_amount,
     overlay_top_color: c.overlay_top_color || d.overlay_top_color,
     overlay_top_opacity: typeof topOp === "number" && Number.isFinite(topOp) ? Math.max(0, Math.min(1, topOp)) : d.overlay_top_opacity,
     overlay_bottom_opacity: typeof botOp === "number" && Number.isFinite(botOp) ? Math.max(0, Math.min(1, botOp)) : d.overlay_bottom_opacity,
@@ -3351,6 +3394,12 @@ function createDefaultStudioContext() {
     bgType: "artwork",
     artworkURL: "",
     artworkMode: "bg",
+    artworkSource: "collection",
+    searchType: "movie",
+    searchResults: [],
+    searchTimer: null,
+    searchToken: 0,
+    selectedTitle: null,
     emojiLayers: [],
     selectedEmojiId: null,
     unsavedDraft: null,
@@ -3360,6 +3409,28 @@ function createDefaultStudioContext() {
     objURL: null
   };
 }
+
+const TMDB_GENRES = [
+  { slug: "action", key: "tmdbGenreAction" },
+  { slug: "adventure", key: "tmdbGenreAdventure" },
+  { slug: "animation", key: "tmdbGenreAnimation" },
+  { slug: "comedy", key: "tmdbGenreComedy" },
+  { slug: "crime", key: "tmdbGenreCrime" },
+  { slug: "documentary", key: "tmdbGenreDocumentary" },
+  { slug: "drama", key: "tmdbGenreDrama" },
+  { slug: "family", key: "tmdbGenreFamily" },
+  { slug: "fantasy", key: "tmdbGenreFantasy" },
+  { slug: "history", key: "tmdbGenreHistory" },
+  { slug: "horror", key: "tmdbGenreHorror" },
+  { slug: "music", key: "tmdbGenreMusic" },
+  { slug: "mystery", key: "tmdbGenreMystery" },
+  { slug: "romance", key: "tmdbGenreRomance" },
+  { slug: "science_fiction", key: "tmdbGenreSciFi" },
+  { slug: "thriller", key: "tmdbGenreThriller" },
+  { slug: "tv_movie", key: "tmdbGenreTvMovie" },
+  { slug: "war", key: "tmdbGenreWar" },
+  { slug: "western", key: "tmdbGenreWestern" }
+];
 
 const studioCtx = {
   master: createDefaultStudioContext(),
@@ -3634,8 +3705,12 @@ function applyPosterStudioTranslations() {
     setTextById(`${p}ArtModeBg`, t("artModeUseBg"));
     setTextById(`${p}ArtModePalette`, t("artModeExtractColors"));
     setTextById(`lbl${Cap}Shuffle`, t("shuffleArtworkBtn"));
+    setTextById(`${p}TmdbTypeMovie`, t("tmdbTypeMovie"));
+    setTextById(`${p}TmdbTypeTv`, t("tmdbTypeTv"));
 
     populateGradientStyleSelect(document.getElementById(`${p}GradStyleSelect`));
+    populateArtworkSourceSelect(p);
+    updateArtworkControlsAvailability(p);
     updateArtworkStatusHint(p);
   }
 }
@@ -4316,12 +4391,236 @@ async function onArtworkThumbClick(prefix, url, btnEl) {
   }
 }
 
+function populateArtworkSourceSelect(prefix) {
+  const sel = elByPrefix(prefix, "ArtworkSourceSelect");
+  if (!sel) return;
+  const ctx = studioCtx[prefix];
+  const hasTmdb = Boolean(state.has_tmdb_key);
+  const hint = hasTmdb ? "" : t("tmdbKeyRequiredHint");
+  const curVal = ctx.artworkSource || "collection";
+
+  let html = `<option value="collection">${escapeHtml(t("artworkSourceCollection"))}</option>`;
+  html += `<option disabled>──────────</option>`;
+  for (const g of TMDB_GENRES) {
+    const val = `genre:${g.slug}`;
+    const label = `${t(g.key)} (TMDb)`;
+    html += `<option value="${escapeHtml(val)}"${hasTmdb ? "" : ` disabled title="${escapeHtml(hint)}"`}>${escapeHtml(label)}</option>`;
+  }
+  sel.innerHTML = html;
+  sel.title = hint;
+  if (!hasTmdb && curVal.startsWith("genre:")) {
+    ctx.artworkSource = "collection";
+  }
+  sel.value = ctx.artworkSource || "collection";
+}
+
+function updateArtworkControlsAvailability(prefix) {
+  const ctx = studioCtx[prefix];
+  const hasTmdb = Boolean(state.has_tmdb_key);
+  const hint = hasTmdb ? "" : t("tmdbKeyRequiredHint");
+
+  const movieBtn = elByPrefix(prefix, "TmdbTypeMovie");
+  const tvBtn = elByPrefix(prefix, "TmdbTypeTv");
+  const searchInput = elByPrefix(prefix, "TmdbSearchInput");
+  const sel = elByPrefix(prefix, "ArtworkSourceSelect");
+
+  if (movieBtn) {
+    movieBtn.disabled = !hasTmdb;
+    movieBtn.classList.toggle("active", ctx.searchType !== "tv");
+    movieBtn.title = hint;
+  }
+  if (tvBtn) {
+    tvBtn.disabled = !hasTmdb;
+    tvBtn.classList.toggle("active", ctx.searchType === "tv");
+    tvBtn.title = hint;
+  }
+  if (searchInput) {
+    searchInput.disabled = !hasTmdb;
+    searchInput.placeholder = t("tmdbSearchTitlePlaceholder");
+    searchInput.title = hint;
+    if (!hasTmdb) {
+      searchInput.value = "";
+      closeArtworkSearchPopover(prefix);
+    }
+  }
+  if (sel) {
+    sel.title = hint;
+  }
+  updateActiveTitleChip(prefix);
+}
+
+function updateActiveTitleChip(prefix) {
+  const ctx = studioCtx[prefix];
+  const chip = elByPrefix(prefix, "ActiveTitleChip");
+  const textEl = elByPrefix(prefix, "ActiveTitleText");
+  if (!chip || !textEl) return;
+  if (ctx.selectedTitle && ctx.selectedTitle.id) {
+    const item = ctx.selectedTitle;
+    const label = item.year ? `${item.title} (${item.year})` : item.title;
+    textEl.textContent = label;
+    chip.title = label;
+    chip.classList.remove("hidden");
+  } else {
+    textEl.textContent = "";
+    chip.classList.add("hidden");
+  }
+}
+
+function closeArtworkSearchPopover(prefix) {
+  const pop = elByPrefix(prefix, "TmdbSearchPopover");
+  if (pop) pop.classList.add("hidden");
+}
+
+function closeAllArtworkSearchPopovers() {
+  closeArtworkSearchPopover("master");
+  closeArtworkSearchPopover("studio");
+}
+
+function setArtworkSearchType(prefix, mediaType) {
+  if (!state.has_tmdb_key) return;
+  const ctx = studioCtx[prefix];
+  const nextType = mediaType === "tv" ? "tv" : "movie";
+  if (ctx.searchType === nextType) return;
+  ctx.searchType = nextType;
+  updateArtworkControlsAvailability(prefix);
+  const input = elByPrefix(prefix, "TmdbSearchInput");
+  if (input && input.value.trim()) {
+    runArtworkTitleSearch(prefix, input.value.trim());
+  }
+}
+
+function onArtworkSourceChange(prefix, val) {
+  const ctx = studioCtx[prefix];
+  if (val && val.startsWith("genre:") && !state.has_tmdb_key) {
+    const sel = elByPrefix(prefix, "ArtworkSourceSelect");
+    if (sel) sel.value = "collection";
+    return;
+  }
+  ctx.selectedTitle = null;
+  ctx.artworkSource = val || "collection";
+  updateActiveTitleChip(prefix);
+  closeArtworkSearchPopover(prefix);
+  loadArtworkStrip(prefix, ctx.listId, false);
+}
+
+function clearArtworkTitleSearch(prefix) {
+  const ctx = studioCtx[prefix];
+  ctx.selectedTitle = null;
+  const input = elByPrefix(prefix, "TmdbSearchInput");
+  if (input) input.value = "";
+  updateActiveTitleChip(prefix);
+  closeArtworkSearchPopover(prefix);
+  loadArtworkStrip(prefix, ctx.listId, false);
+}
+
+function onArtworkSearchFocus(prefix) {
+  if (!state.has_tmdb_key) return;
+  const ctx = studioCtx[prefix];
+  const input = elByPrefix(prefix, "TmdbSearchInput");
+  const q = (input ? input.value : "").trim();
+  if (q && Array.isArray(ctx.searchResults) && ctx.searchResults.length > 0) {
+    renderArtworkSearchPopover(prefix);
+  } else if (q) {
+    runArtworkTitleSearch(prefix, q);
+  }
+}
+
+function onArtworkSearchKeydown(ev, prefix) {
+  if (ev.key === "Escape") {
+    ev.stopPropagation();
+    closeArtworkSearchPopover(prefix);
+  } else if (ev.key === "Enter") {
+    ev.preventDefault();
+    const input = elByPrefix(prefix, "TmdbSearchInput");
+    const q = (input ? input.value : "").trim();
+    if (q) runArtworkTitleSearch(prefix, q);
+  }
+}
+
+function onArtworkSearchInput(prefix) {
+  if (!state.has_tmdb_key) return;
+  const ctx = studioCtx[prefix];
+  if (ctx.searchTimer) {
+    clearTimeout(ctx.searchTimer);
+    ctx.searchTimer = null;
+  }
+  const input = elByPrefix(prefix, "TmdbSearchInput");
+  const q = (input ? input.value : "").trim();
+  if (!q) {
+    ctx.searchResults = [];
+    closeArtworkSearchPopover(prefix);
+    return;
+  }
+  ctx.searchTimer = setTimeout(() => {
+    ctx.searchTimer = null;
+    runArtworkTitleSearch(prefix, q);
+  }, 250);
+}
+
+async function runArtworkTitleSearch(prefix, query) {
+  if (!state.has_tmdb_key || !query) return;
+  const ctx = studioCtx[prefix];
+  const pop = elByPrefix(prefix, "TmdbSearchPopover");
+  if (!pop) return;
+  const token = ++ctx.searchToken;
+  pop.innerHTML = `<div class="artwork-search-msg">${spinnerHTML()} ${escapeHtml(t("tmdbSearchLoading"))}</div>`;
+  pop.classList.remove("hidden");
+  try {
+    const res = await apiFetch(`api/tmdb/search?type=${encodeURIComponent(ctx.searchType)}&q=${encodeURIComponent(query)}`);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (token !== ctx.searchToken) return;
+    ctx.searchResults = Array.isArray(data && data.results) ? data.results.slice(0, 10) : [];
+    renderArtworkSearchPopover(prefix);
+  } catch (e) {
+    if (token !== ctx.searchToken) return;
+    pop.innerHTML = `<div class="artwork-search-msg">${escapeHtml(e.message || t("requestFailed"))}</div>`;
+    pop.classList.remove("hidden");
+  }
+}
+
+function renderArtworkSearchPopover(prefix) {
+  const ctx = studioCtx[prefix];
+  const pop = elByPrefix(prefix, "TmdbSearchPopover");
+  if (!pop) return;
+  const items = Array.isArray(ctx.searchResults) ? ctx.searchResults : [];
+  if (items.length === 0) {
+    pop.innerHTML = `<div class="artwork-search-msg">${escapeHtml(t("tmdbSearchEmpty"))}</div>`;
+    pop.classList.remove("hidden");
+    return;
+  }
+  pop.innerHTML = items.map((item, idx) => {
+    const thumb = item.poster_url
+      ? `<img class="artwork-search-thumb" src="${escapeHtml(item.poster_url)}" alt="" loading="eager" />`
+      : `<span class="artwork-search-thumb empty">🎬</span>`;
+    const yr = item.year ? `<span class="artwork-search-year">${escapeHtml(String(item.year))}</span>` : "";
+    return `<button type="button" class="artwork-search-item" role="option" onclick="selectArtworkSearchTitle('${prefix}', ${idx})">${thumb}<span class="artwork-search-meta"><span class="artwork-search-title">${escapeHtml(item.title)}</span>${yr}</span></button>`;
+  }).join("");
+  pop.classList.remove("hidden");
+}
+
+function selectArtworkSearchTitle(prefix, index) {
+  const ctx = studioCtx[prefix];
+  const item = Array.isArray(ctx.searchResults) ? ctx.searchResults[index] : null;
+  if (!item || !item.id) return;
+  ctx.selectedTitle = {
+    id: item.id,
+    type: item.type || ctx.searchType || "movie",
+    title: item.title,
+    year: item.year || 0
+  };
+  updateActiveTitleChip(prefix);
+  closeArtworkSearchPopover(prefix);
+  loadArtworkStrip(prefix, ctx.listId, false);
+}
+
 async function loadArtworkStrip(prefix, listId, shuffle = false) {
   const strip = elByPrefix(prefix, "ArtworkStrip");
   const statusEl = elByPrefix(prefix, "ArtworkStatus");
   const shuffleBtn = document.getElementById(`btn${capPrefix(prefix)}ShuffleArtwork`);
   if (!strip) return;
 
+  const ctx = studioCtx[prefix];
   const token = ++stripLoadTokens[prefix];
   const hasExisting = strip.children.length > 0;
   if (!hasExisting && statusEl) {
@@ -4330,7 +4629,15 @@ async function loadArtworkStrip(prefix, listId, shuffle = false) {
   if (shuffleBtn) shuffleBtn.disabled = true;
 
   try {
-    const res = await apiFetch(`api/poster/artwork?list_id=${Number(listId)}&shuffle=${shuffle ? "1" : "0"}`);
+    let endpoint;
+    if (ctx.selectedTitle && ctx.selectedTitle.id && state.has_tmdb_key) {
+      endpoint = `api/tmdb/title-posters?type=${encodeURIComponent(ctx.selectedTitle.type)}&tmdb_id=${Number(ctx.selectedTitle.id)}&shuffle=${shuffle ? "1" : "0"}`;
+    } else if (ctx.artworkSource && ctx.artworkSource.startsWith("genre:") && state.has_tmdb_key) {
+      endpoint = `api/poster/artwork?list_id=${Number(listId)}&source=${encodeURIComponent(ctx.artworkSource)}&shuffle=${shuffle ? "1" : "0"}`;
+    } else {
+      endpoint = `api/poster/artwork?list_id=${Number(listId)}&shuffle=${shuffle ? "1" : "0"}`;
+    }
+    const res = await apiFetch(endpoint);
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
     const urls = Array.isArray(data && data.urls) ? data.urls.slice(0, 18) : [];
@@ -4507,12 +4814,27 @@ function populateTMDBSettingsUI() {
   const keyBadge = document.getElementById("tmdbKeyStatusBadge");
   const fetchBtn = document.getElementById("btnTmdbFetchBackdrops");
   const poolEl = document.getElementById("tmdbBackdropPoolStatus");
+  const resetBtn = document.getElementById("btnTmdbResetDefaults");
+  const kbOutBtn = document.getElementById("tmdbKbZoomOut");
+  const kbInBtn = document.getElementById("tmdbKbZoomIn");
+  const kbOffBtn = document.getElementById("tmdbKbOff");
   const hasKey = Boolean(state.has_tmdb_key);
+  const hint = hasKey ? "" : t("tmdbKeyRequiredHint");
   if (keyBadge) {
     keyBadge.textContent = hasKey ? t("tmdbKeyConfigured") : t("tmdbKeyNotConfigured");
     keyBadge.classList.toggle("ok", hasKey);
+    keyBadge.title = hint;
   }
-  if (fetchBtn) fetchBtn.disabled = !hasKey;
+  if (fetchBtn) {
+    fetchBtn.disabled = !hasKey;
+    fetchBtn.title = hint;
+  }
+  for (const ctl of [intEl, fadeEl, kbOutBtn, kbInBtn, kbOffBtn, resetBtn]) {
+    if (ctl) {
+      ctl.disabled = !hasKey;
+      ctl.title = hint;
+    }
+  }
   const count = Array.isArray(state.hero_backdrops) ? state.hero_backdrops.length : 0;
   if (poolEl) {
     poolEl.textContent = count > 0
@@ -4584,7 +4906,13 @@ function openMasterSettingsModal() {
   const ms = getMasterPosterSettings();
   studioCtx.master.listId = 0;
   studioCtx.master.artworkMode = "bg";
+  studioCtx.master.artworkSource = "collection";
+  studioCtx.master.selectedTitle = null;
+  studioCtx.master.searchResults = [];
   studioCtx.master.selectedEmojiId = null;
+  const masterSearchIn = document.getElementById("masterTmdbSearchInput");
+  if (masterSearchIn) masterSearchIn.value = "";
+  closeArtworkSearchPopover("master");
   tmdbDraft = { ...getEffectiveTMDBSettings() };
   tmdbDirty = false;
   closeEmojiPickerPopover();
@@ -4621,6 +4949,7 @@ function openMasterSettingsModal() {
 
 function closeMasterSettingsModal() {
   closeEmojiPickerPopover();
+  closeArtworkSearchPopover("master");
   const modal = document.getElementById("masterSettingsModal");
   if (modal) modal.classList.remove("open");
   if (studioCtx.master.timer) {
@@ -4754,7 +5083,13 @@ function openPosterModal(listId) {
   activePosterListId = listId;
   studioCtx.studio.listId = listId;
   studioCtx.studio.artworkMode = "bg";
+  studioCtx.studio.artworkSource = "collection";
+  studioCtx.studio.selectedTitle = null;
+  studioCtx.studio.searchResults = [];
   studioCtx.studio.selectedEmojiId = null;
+  const studioSearchIn = document.getElementById("studioTmdbSearchInput");
+  if (studioSearchIn) studioSearchIn.value = "";
+  closeArtworkSearchPopover("studio");
   closeEmojiPickerPopover();
 
   const rule = getRule(listId);
@@ -4803,6 +5138,7 @@ function openPosterModal(listId) {
 
 function closePosterModal() {
   closeEmojiPickerPopover();
+  closeArtworkSearchPopover("studio");
   const modal = document.getElementById("posterModal");
   if (modal) modal.classList.remove("open");
   activePosterListId = null;

@@ -13,8 +13,8 @@
   <div id="heroBackdrop" class="hero-backdrop" aria-hidden="true">
     <div id="heroBackdropLayerA" class="hero-backdrop-layer"></div>
     <div id="heroBackdropLayerB" class="hero-backdrop-layer"></div>
-    <div class="hero-backdrop-fade"></div>
   </div>
+  <div id="heroBackdropGradient" class="hero-backdrop-fade" aria-hidden="true"></div>
   <header class="topbar">
     <div class="top-nav">
       <a id="backLink" class="back-link" href="/admin/plugins">← Back to Silo</a>
@@ -406,7 +406,7 @@
                   <div class="studio-grid-3">
                     <div class="field">
                       <label for="masterBlurInput"><span id="lblMasterBlur">Cover blur</span>: <span id="masterBlurVal">45%</span></label>
-                      <input type="range" id="masterBlurInput" min="10" max="90" step="5" oninput="onPosterStudioInput('master')" />
+                      <input type="range" id="masterBlurInput" min="0" max="90" step="5" oninput="onPosterStudioInput('master')" />
                     </div>
                     <div class="field">
                       <label for="masterOverlayTopOpacityInput"><span id="lblMasterOverlayTop">Top opacity</span>: <span id="masterOverlayTopVal">100%</span></label>
@@ -511,9 +511,22 @@
             <div class="artwork-bar-controls">
               <div class="artwork-bar-title-row">
                 <label id="lblMasterArtwork">List artwork</label>
+                <span id="masterActiveTitleChip" class="artwork-title-chip hidden">
+                  <span id="masterActiveTitleText"></span>
+                  <button type="button" id="btnMasterClearTitle" class="chip-del" onclick="clearArtworkTitleSearch('master')" aria-label="Clear">×</button>
+                </span>
                 <span id="masterArtworkStatus" class="artwork-status"></span>
               </div>
               <div class="artwork-toolbar">
+                <select id="masterArtworkSourceSelect" class="artwork-source-select" aria-label="Artwork source" onchange="onArtworkSourceChange('master', this.value)"></select>
+                <div class="artwork-search-wrap" onclick="event.stopPropagation()">
+                  <div id="masterTmdbTypeGroup" class="align-seg seg-inline artwork-type-seg">
+                    <button type="button" id="masterTmdbTypeMovie" class="sm active" onclick="setArtworkSearchType('master', 'movie')">Movie</button>
+                    <button type="button" id="masterTmdbTypeTv" class="sm" onclick="setArtworkSearchType('master', 'tv')">TV</button>
+                  </div>
+                  <input type="text" id="masterTmdbSearchInput" class="artwork-tmdb-search-input" placeholder="Search TMDb title..." oninput="onArtworkSearchInput('master')" onfocus="onArtworkSearchFocus('master')" onkeydown="onArtworkSearchKeydown(event, 'master')" autocomplete="off" />
+                  <div id="masterTmdbSearchPopover" class="artwork-search-popover hidden" role="listbox"></div>
+                </div>
                 <div id="masterArtworkModeGroup" class="align-seg seg-inline">
                   <button type="button" id="masterArtModeBg" class="sm" onclick="setArtworkClickMode('master', 'bg')">Use as Background</button>
                   <button type="button" id="masterArtModePalette" class="sm" onclick="setArtworkClickMode('master', 'palette')">Extract Colors</button>
@@ -768,7 +781,7 @@
                 <div class="studio-grid-3">
                   <div class="field">
                     <label for="studioBlurInput"><span id="lblStudioBlur">Cover blur</span>: <span id="studioBlurVal">45%</span></label>
-                    <input type="range" id="studioBlurInput" min="10" max="90" step="5" oninput="onPosterStudioInput('studio')" />
+                    <input type="range" id="studioBlurInput" min="0" max="90" step="5" oninput="onPosterStudioInput('studio')" />
                   </div>
                   <div class="field">
                     <label for="studioOverlayTopOpacityInput"><span id="lblStudioOverlayTop">Top opacity</span>: <span id="studioOverlayTopVal">100%</span></label>
@@ -873,9 +886,22 @@
           <div class="artwork-bar-controls">
             <div class="artwork-bar-title-row">
               <label id="lblStudioArtwork">List artwork</label>
+              <span id="studioActiveTitleChip" class="artwork-title-chip hidden">
+                <span id="studioActiveTitleText"></span>
+                <button type="button" id="btnStudioClearTitle" class="chip-del" onclick="clearArtworkTitleSearch('studio')" aria-label="Clear">×</button>
+              </span>
               <span id="studioArtworkStatus" class="artwork-status"></span>
             </div>
             <div class="artwork-toolbar">
+              <select id="studioArtworkSourceSelect" class="artwork-source-select" aria-label="Artwork source" onchange="onArtworkSourceChange('studio', this.value)"></select>
+              <div class="artwork-search-wrap" onclick="event.stopPropagation()">
+                <div id="studioTmdbTypeGroup" class="align-seg seg-inline artwork-type-seg">
+                  <button type="button" id="studioTmdbTypeMovie" class="sm active" onclick="setArtworkSearchType('studio', 'movie')">Movie</button>
+                  <button type="button" id="studioTmdbTypeTv" class="sm" onclick="setArtworkSearchType('studio', 'tv')">TV</button>
+                </div>
+                <input type="text" id="studioTmdbSearchInput" class="artwork-tmdb-search-input" placeholder="Search TMDb title..." oninput="onArtworkSearchInput('studio')" onfocus="onArtworkSearchFocus('studio')" onkeydown="onArtworkSearchKeydown(event, 'studio')" autocomplete="off" />
+                <div id="studioTmdbSearchPopover" class="artwork-search-popover hidden" role="listbox"></div>
+              </div>
               <div id="studioArtworkModeGroup" class="align-seg seg-inline">
                 <button type="button" id="studioArtModeBg" class="sm" onclick="setArtworkClickMode('studio', 'bg')">Use as Background</button>
                 <button type="button" id="studioArtModePalette" class="sm" onclick="setArtworkClickMode('studio', 'palette')">Extract Colors</button>

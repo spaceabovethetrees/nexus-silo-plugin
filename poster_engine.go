@@ -444,10 +444,7 @@ func normalizePosterConfig(cfg PosterConfig) PosterConfig {
 		cfg.BackgroundType = def.BackgroundType
 	}
 	cfg.ArtworkURL = normalizePosterURL(cfg.ArtworkURL)
-	if cfg.BlurAmount <= 0 {
-		cfg.BlurAmount = def.BlurAmount
-	}
-	cfg.BlurAmount = clampFloat(cfg.BlurAmount, 0.10, 0.90)
+	cfg.BlurAmount = clampFloat(cfg.BlurAmount, 0.0, 0.90)
 
 	cfg.OverlayTopColor = normalizeHexColor(cfg.OverlayTopColor, def.OverlayTopColor)
 	if cfg.OverlayTopOpacity == nil {
@@ -1283,8 +1280,8 @@ func resolveStatusDotColor(spec CollectionPosterSpec) color.NRGBA {
 	return color.NRGBA{R: 59, G: 130, B: 246, A: dotAlpha} // Blue (#3B82F6)
 }
 
-// coverCropAndBlurArtwork decodes an artwork image, center-crops it to 2:3 at 250x375,
-// runs a 3-pass separable box blur (fast Gaussian approximation), and bilinearly scales to 1000x1500.
+// renderBlurredArtworkBase decodes an artwork image, center-crops it to 2:3,
+// renders crisp 1000x1500 artwork when blurAmount <= 0, or runs a 3-pass separable box blur at 250x375 and bilinearly scales to 1000x1500.
 func renderBlurredArtworkBase(data []byte, blurAmount float64) (*image.RGBA, bool) {
 	srcImg, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -1297,7 +1294,7 @@ func renderBlurredArtworkBase(data []byte, blurAmount float64) (*image.RGBA, boo
 	}
 
 	const workW, workH = 250, 375
-	targetRatio := float64(workW) / float64(workH)
+	targetRatio := float64(posterWidth) / float64(posterHeight)
 	srcRatio := float64(sw) / float64(sh)
 
 	var cropX, cropY, cropW, cropH float64
@@ -1311,6 +1308,64 @@ func renderBlurredArtworkBase(data []byte, blurAmount float64) (*image.RGBA, boo
 		cropH = cropW / targetRatio
 		cropX = float64(sb.Min.X)
 		cropY = float64(sb.Min.Y) + (float64(sh)-cropH)*0.5
+	}
+
+	blurAmount = clampFloat(blurAmount, 0.0, 0.90)
+	if blurAmount <= 0 {
+		canvas := image.NewRGBA(image.Rect(0, 0, posterWidth, posterHeight))
+		for y := 0; y < posterHeight; y++ {
+			syf := cropY + (float64(y)+0.5)*cropH/float64(posterHeight) - 0.5
+			y0 := int(math.Floor(syf))
+			wy := syf - float64(y0)
+			if y0 < sb.Min.Y {
+				y0 = sb.Min.Y
+				wy = 0
+			} else if y0 >= sb.Max.Y-1 {
+				y0 = sb.Max.Y - 1
+				wy = 0
+			}
+			y1 := y0 + 1
+			if y1 >= sb.Max.Y {
+				y1 = sb.Max.Y - 1
+			}
+			for x := 0; x < posterWidth; x++ {
+				sxf := cropX + (float64(x)+0.5)*cropW/float64(posterWidth) - 0.5
+				x0 := int(math.Floor(sxf))
+				wx := sxf - float64(x0)
+				if x0 < sb.Min.X {
+					x0 = sb.Min.X
+					wx = 0
+				} else if x0 >= sb.Max.X-1 {
+					x0 = sb.Max.X - 1
+					wx = 0
+				}
+				x1 := x0 + 1
+				if x1 >= sb.Max.X {
+					x1 = sb.Max.X - 1
+				}
+
+				r00, g00, b00, _ := srcImg.At(x0, y0).RGBA()
+				r10, g10, b10, _ := srcImg.At(x1, y0).RGBA()
+				r01, g01, b01, _ := srcImg.At(x0, y1).RGBA()
+				r11, g11, b11, _ := srcImg.At(x1, y1).RGBA()
+
+				w00 := (1 - wx) * (1 - wy)
+				w10 := wx * (1 - wy)
+				w01 := (1 - wx) * wy
+				w11 := wx * wy
+
+				r := float64(r00>>8)*w00 + float64(r10>>8)*w10 + float64(r01>>8)*w01 + float64(r11>>8)*w11
+				g := float64(g00>>8)*w00 + float64(g10>>8)*w10 + float64(g01>>8)*w01 + float64(g11>>8)*w11
+				b := float64(b00>>8)*w00 + float64(b10>>8)*w10 + float64(b01>>8)*w01 + float64(b11>>8)*w11
+
+				off := canvas.PixOffset(x, y)
+				canvas.Pix[off+0] = uint8(clampFloat(r, 0, 255) + 0.5)
+				canvas.Pix[off+1] = uint8(clampFloat(g, 0, 255) + 0.5)
+				canvas.Pix[off+2] = uint8(clampFloat(b, 0, 255) + 0.5)
+				canvas.Pix[off+3] = 255
+			}
+		}
+		return canvas, true
 	}
 
 	buf := make([]float64, workW*workH*3)
@@ -1336,10 +1391,14 @@ func renderBlurredArtworkBase(data []byte, blurAmount float64) (*image.RGBA, boo
 		}
 	}
 
-	blurAmount = clampFloat(blurAmount, 0.10, 0.90)
-	radius := int(math.Round(3.0 + ((blurAmount-0.10)/0.80)*34.0))
-	if radius < 2 {
-		radius = 2
+	var radius int
+	if blurAmount >= 0.10 {
+		radius = int(math.Round(3.0 + ((blurAmount-0.10)/0.80)*34.0))
+	} else {
+		radius = 1 + int(math.Round(blurAmount*20.0))
+	}
+	if radius < 1 {
+		radius = 1
 	}
 	tmp := make([]float64, len(buf))
 	boxBlurPass := func() {
@@ -1736,7 +1795,7 @@ func cryptoRandIntn(n int) int {
 	return 0
 }
 
-// collectListArtworkURLs collects poster URLs for a list (prioritizing matched Silo items and TMDB textless posters when configured).
+// collectListArtworkURLs collects poster URLs for a list (prioritizing matched Silo items and TMDB textless posters strictly ahead of text-bearing fallbacks when configured).
 func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBListMeta, hasMeta bool, colID string, shuffle bool) []string {
 	if !hasMeta {
 		meta = MDBListMeta{ID: listID}
@@ -1754,17 +1813,67 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 
 	if listID == 0 {
 		a.mu.RLock()
-		for _, cl := range a.state.CachedLists {
-			for _, p := range cl.PreviewPosters {
-				addURL(p)
+		cachedLists := append([]MDBListMeta(nil), a.state.CachedLists...)
+		hasMDBKey := strings.TrimSpace(a.state.MDBListAPIKey) != ""
+		a.mu.RUnlock()
+
+		var fallbackPosters []string
+		for _, cl := range cachedLists {
+			fallbackPosters = append(fallbackPosters, cl.PreviewPosters...)
+		}
+
+		if a.tmdbAPIKey() != "" {
+			var masterEntries []mdblistEntry
+			if hasMDBKey && len(cachedLists) > 0 {
+				sampled := 0
+				listsToTry := append([]MDBListMeta(nil), cachedLists...)
+				if shuffle && len(listsToTry) > 1 {
+					for i := len(listsToTry) - 1; i > 0; i-- {
+						j := cryptoRandIntn(i + 1)
+						listsToTry[i], listsToTry[j] = listsToTry[j], listsToTry[i]
+					}
+				}
+				for _, cl := range listsToTry {
+					if sampled >= 2 {
+						break
+					}
+					if items, _, err := a.fetchMDBListItemsForMeta(ctx, cl, 20); err == nil && len(items) > 0 {
+						masterEntries = append(masterEntries, items...)
+						sampled++
+					}
+				}
+			}
+			curated := a.fetchTMDBCuratedEntriesForMaster(ctx, shuffle)
+			masterEntries = append(masterEntries, curated...)
+
+			if shuffle && len(masterEntries) > 1 {
+				for i := len(masterEntries) - 1; i > 0; i-- {
+					j := cryptoRandIntn(i + 1)
+					masterEntries[i], masterEntries[j] = masterEntries[j], masterEntries[i]
+				}
+			}
+
+			if len(masterEntries) > 0 {
+				textlessMap := a.resolveBatchTMDBTextlessPosters(ctx, masterEntries, 36)
+				for _, entry := range masterEntries {
+					mt, tid := entryTMDBKey(entry)
+					if tid > 0 {
+						if tu := textlessMap[mt+":"+strconv.Itoa(tid)]; tu != "" {
+							addURL(tu)
+						}
+					}
+				}
 			}
 		}
-		a.mu.RUnlock()
-		if shuffle && len(urls) > 1 {
-			for i := len(urls) - 1; i > 0; i-- {
-				j := cryptoRandIntn(i + 1)
-				urls[i], urls[j] = urls[j], urls[i]
-			}
+
+		if shuffle && len(fallbackPosters) > 1 {
+			shuffleStringSlice(fallbackPosters)
+		}
+		for _, p := range fallbackPosters {
+			addURL(p)
+		}
+		if shuffle && a.tmdbAPIKey() == "" && len(urls) > 1 {
+			shuffleStringSlice(urls)
 		}
 		return urls
 	}
@@ -1845,21 +1954,41 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 		}
 	}
 
-	var textlessMap map[string]string
+	// Pass 1 (Strict TMDB Textless Priority): add all resolved official TMDB textless posters first.
 	if a.tmdbAPIKey() != "" && len(orderedEntries) > 0 {
-		textlessMap = a.resolveBatchTMDBTextlessPosters(ctx, orderedEntries, 24)
-	}
-
-	for _, entry := range orderedEntries {
-		if len(textlessMap) > 0 {
+		firstBatch := orderedEntries
+		if len(firstBatch) > 24 {
+			firstBatch = orderedEntries[:24]
+		}
+		textlessMap := a.resolveBatchTMDBTextlessPosters(ctx, firstBatch, 24)
+		for _, entry := range firstBatch {
 			mt, tid := entryTMDBKey(entry)
 			if tid > 0 {
 				if tu := textlessMap[mt+":"+strconv.Itoa(tid)]; tu != "" {
 					addURL(tu)
-					continue
 				}
 			}
 		}
+		if len(urls) < 18 && len(orderedEntries) > 24 {
+			secondEnd := len(orderedEntries)
+			if secondEnd > 48 {
+				secondEnd = 48
+			}
+			moreEntries := orderedEntries[24:secondEnd]
+			moreMap := a.resolveBatchTMDBTextlessPosters(ctx, moreEntries, 24)
+			for _, entry := range moreEntries {
+				mt, tid := entryTMDBKey(entry)
+				if tid > 0 {
+					if tu := moreMap[mt+":"+strconv.Itoa(tid)]; tu != "" {
+						addURL(tu)
+					}
+				}
+			}
+		}
+	}
+
+	// Pass 2 (Fallback): add text-bearing MDBList/Silo posters only after textless covers.
+	for _, entry := range orderedEntries {
 		addURL(entry.Poster)
 	}
 	for _, p := range cachedPosters {
@@ -1869,10 +1998,7 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 		addURL(p)
 	}
 	if shuffle && len(orderedEntries) == 0 && len(urls) > 1 {
-		for i := len(urls) - 1; i > 0; i-- {
-			j := cryptoRandIntn(i + 1)
-			urls[i], urls[j] = urls[j], urls[i]
-		}
+		shuffleStringSlice(urls)
 	}
 	return urls
 }
@@ -1889,20 +2015,16 @@ func (a *App) pickRandomListArtworkURL(ctx context.Context, listID int, meta MDB
 			j := cryptoRandIntn(i + 1)
 			cands[i], cands[j] = cands[j], cands[i]
 		}
-		hasTMDB := a.tmdbAPIKey() != ""
-		limit := len(cands)
-		if limit > 3 {
-			limit = 3
-		}
-		for i := 0; i < limit; i++ {
-			if hasTMDB {
+		if a.tmdbAPIKey() != "" {
+			limit := len(cands)
+			if limit > 8 {
+				limit = 8
+			}
+			for i := 0; i < limit; i++ {
 				mt, tid := entryTMDBKey(cands[i])
 				if tu := a.resolveTMDBTextlessPosterURL(ctx, mt, tid); tu != "" {
 					return tu
 				}
-			}
-			if nu := normalizePosterURL(cands[i].Poster); nu != "" {
-				return nu
 			}
 		}
 		for _, c := range cands {
@@ -1934,10 +2056,17 @@ func (a *App) preparePosterSpec(ctx context.Context, listID int, rule *ListSyncR
 	artURL := spec.ResolvedArtworkURL
 	if artURL == "" {
 		if listID == 0 {
-			for _, p := range meta.PreviewPosters {
-				if nu := normalizePosterURL(p); nu != "" {
-					artURL = nu
-					break
+			if a.tmdbAPIKey() != "" {
+				if urls := a.collectListArtworkURLs(ctx, 0, meta, hasMeta, "", true); len(urls) > 0 {
+					artURL = urls[0]
+				}
+			}
+			if artURL == "" {
+				for _, p := range meta.PreviewPosters {
+					if nu := normalizePosterURL(p); nu != "" {
+						artURL = nu
+						break
+					}
 				}
 			}
 			if artURL == "" {

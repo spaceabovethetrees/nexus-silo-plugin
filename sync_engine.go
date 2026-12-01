@@ -30,6 +30,11 @@ type App struct {
 	artworkImgCache       map[string][]byte
 	tmdbTextlessMu        sync.RWMutex
 	tmdbTextlessCache     map[string]tmdbTextlessEntry
+	tmdbGenreMu           sync.RWMutex
+	tmdbGenreCache        map[string]tmdbGenreCacheEntry
+	tmdbGenreLoaded       bool
+	tmdbTitlePostersMu    sync.RWMutex
+	tmdbTitlePostersCache map[string]tmdbTitlePostersEntry
 	startupPosterOnce     sync.Once
 	statePath             string
 	logPath               string
@@ -78,6 +83,8 @@ func NewApp(logger hclog.Logger) *App {
 		discoverPosterEmptyAt: make(map[int]time.Time),
 		artworkImgCache:       make(map[string][]byte),
 		tmdbTextlessCache:     make(map[string]tmdbTextlessEntry),
+		tmdbGenreCache:        make(map[string]tmdbGenreCacheEntry),
+		tmdbTitlePostersCache: make(map[string]tmdbTitlePostersEntry),
 		probedEmptyCount:      make(map[string]int),
 		cacheEpoch:            1,
 		state: PluginState{

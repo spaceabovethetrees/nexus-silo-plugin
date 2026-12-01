@@ -9,6 +9,8 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +23,8 @@ const (
 	defaultTMDBImgBaseURL    = "https://image.tmdb.org/t/p"
 	tmdbTextlessTTL          = 24 * time.Hour
 	tmdbTextlessMaxCache     = 2000
+	tmdbGenreCacheTTL        = 24 * time.Hour
+	tmdbTitlePostersTTL      = 6 * time.Hour
 	tmdbBackdropMinCount     = 30
 	tmdbBackdropMaxCount     = 50
 	tmdbTextlessWorkers      = 8
@@ -30,6 +34,66 @@ const (
 type tmdbTextlessEntry struct {
 	URL      string
 	CachedAt time.Time
+}
+
+type tmdbGenreCacheEntry struct {
+	URLs     []string  `json:"urls"`
+	CachedAt time.Time `json:"cached_at"`
+}
+
+type tmdbTitlePostersEntry struct {
+	URLs     []string
+	CachedAt time.Time
+}
+
+type tmdbGenreDef struct {
+	Slug    string
+	Name    string
+	MovieID int
+	TVID    int
+}
+
+var tmdbGenreCatalog = []tmdbGenreDef{
+	{Slug: "action", Name: "Action", MovieID: 28, TVID: 10759},
+	{Slug: "adventure", Name: "Adventure", MovieID: 12, TVID: 10759},
+	{Slug: "animation", Name: "Animation", MovieID: 16, TVID: 16},
+	{Slug: "comedy", Name: "Comedy", MovieID: 35, TVID: 35},
+	{Slug: "crime", Name: "Crime", MovieID: 80, TVID: 80},
+	{Slug: "documentary", Name: "Documentary", MovieID: 99, TVID: 99},
+	{Slug: "drama", Name: "Drama", MovieID: 18, TVID: 18},
+	{Slug: "family", Name: "Family", MovieID: 10751, TVID: 10751},
+	{Slug: "fantasy", Name: "Fantasy", MovieID: 14, TVID: 10765},
+	{Slug: "history", Name: "History", MovieID: 36, TVID: 36},
+	{Slug: "horror", Name: "Horror", MovieID: 27, TVID: 9648},
+	{Slug: "music", Name: "Music", MovieID: 10402, TVID: 10402},
+	{Slug: "mystery", Name: "Mystery", MovieID: 9648, TVID: 9648},
+	{Slug: "romance", Name: "Romance", MovieID: 10749, TVID: 10749},
+	{Slug: "science_fiction", Name: "Science Fiction", MovieID: 878, TVID: 10765},
+	{Slug: "thriller", Name: "Thriller", MovieID: 53, TVID: 9648},
+	{Slug: "tv_movie", Name: "TV Movie", MovieID: 10770, TVID: 0},
+	{Slug: "war", Name: "War", MovieID: 10752, TVID: 10768},
+	{Slug: "western", Name: "Western", MovieID: 37, TVID: 37},
+}
+
+func findTMDBGenre(raw string) (tmdbGenreDef, bool) {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	key = strings.TrimPrefix(key, "genre:")
+	key = strings.ReplaceAll(key, "-", "_")
+	for _, g := range tmdbGenreCatalog {
+		if g.Slug == key {
+			return g, true
+		}
+	}
+	return tmdbGenreDef{}, false
+}
+
+func normalizeTMDBMediaType(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "tv", "show", "shows", "series":
+		return "tv"
+	default:
+		return "movie"
+	}
 }
 
 type tmdbImagesResp struct {
@@ -50,15 +114,18 @@ type tmdbListPageResp struct {
 	TotalPages   int `json:"total_pages"`
 	TotalResults int `json:"total_results"`
 	Results      []struct {
-		ID           int     `json:"id"`
-		Title        string  `json:"title"`
-		Name         string  `json:"name"`
-		BackdropPath string  `json:"backdrop_path"`
-		ReleaseDate  string  `json:"release_date"`
-		FirstAirDate string  `json:"first_air_date"`
-		VoteAverage  float64 `json:"vote_average"`
-		VoteCount    int     `json:"vote_count"`
-		Adult        bool    `json:"adult"`
+		ID            int     `json:"id"`
+		Title         string  `json:"title"`
+		OriginalTitle string  `json:"original_title"`
+		Name          string  `json:"name"`
+		OriginalName  string  `json:"original_name"`
+		BackdropPath  string  `json:"backdrop_path"`
+		PosterPath    string  `json:"poster_path"`
+		ReleaseDate   string  `json:"release_date"`
+		FirstAirDate  string  `json:"first_air_date"`
+		VoteAverage   float64 `json:"vote_average"`
+		VoteCount     int     `json:"vote_count"`
+		Adult         bool    `json:"adult"`
 	} `json:"results"`
 }
 
@@ -374,7 +441,7 @@ func (a *App) resolveTMDBTextlessPosterURL(ctx context.Context, mediaType string
 				if p.Iso639_1 != nil && strings.TrimSpace(*p.Iso639_1) != "" {
 					continue
 				}
-				if p.Width > 0 && p.Height > 0 && p.Width > p.Height {
+				if p.Width > 0 && p.Height > 0 && p.Height <= p.Width {
 					continue
 				}
 				score := p.VoteAverage + math.Log10(float64(p.VoteCount+1))*0.9
@@ -486,4 +553,467 @@ func (a *App) resolveBatchTMDBTextlessPosters(ctx context.Context, entries []mdb
 	}
 	wg.Wait()
 	return out
+}
+
+func (a *App) tmdbGenreCacheFilePath() string {
+	if strings.TrimSpace(a.statePath) == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(a.statePath), "tmdb_genre_cache.json")
+}
+
+func (a *App) ensureTMDBGenreCacheLoadedLocked() {
+	if a.tmdbGenreLoaded {
+		return
+	}
+	a.tmdbGenreLoaded = true
+	if a.tmdbGenreCache == nil {
+		a.tmdbGenreCache = make(map[string]tmdbGenreCacheEntry)
+	}
+	fp := a.tmdbGenreCacheFilePath()
+	if fp == "" {
+		return
+	}
+	raw, err := os.ReadFile(fp)
+	if err != nil {
+		return
+	}
+	var loaded map[string]tmdbGenreCacheEntry
+	if json.Unmarshal(raw, &loaded) == nil {
+		for k, v := range loaded {
+			if len(v.URLs) > 0 && time.Since(v.CachedAt) < tmdbGenreCacheTTL {
+				a.tmdbGenreCache[k] = v
+			}
+		}
+	}
+}
+
+func (a *App) saveTMDBGenreCacheLocked() {
+	fp := a.tmdbGenreCacheFilePath()
+	if fp == "" {
+		return
+	}
+	for k, v := range a.tmdbGenreCache {
+		if time.Since(v.CachedAt) >= tmdbGenreCacheTTL || len(v.URLs) == 0 {
+			delete(a.tmdbGenreCache, k)
+		}
+	}
+	raw, err := json.Marshal(a.tmdbGenreCache)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(fp, raw, 0o600)
+}
+
+func shuffleStringSlice(items []string) {
+	for i := len(items) - 1; i > 0; i-- {
+		j := cryptoRandIntn(i + 1)
+		items[i], items[j] = items[j], items[i]
+	}
+}
+
+// fetchTMDBCuratedEntriesForMaster pulls curated popular/top movie & TV entries from TMDB for Master Settings textless cover discovery.
+func (a *App) fetchTMDBCuratedEntriesForMaster(ctx context.Context, shuffle bool) []mdblistEntry {
+	if a.tmdbAPIKey() == "" {
+		return nil
+	}
+	type epDef struct {
+		path      string
+		mediaType string
+	}
+	eps := []epDef{
+		{path: "/movie/popular", mediaType: "movie"},
+		{path: "/tv/popular", mediaType: "series"},
+		{path: "/movie/top_rated", mediaType: "movie"},
+		{path: "/tv/top_rated", mediaType: "series"},
+	}
+	page := 1
+	if shuffle {
+		page = 1 + cryptoRandIntn(3)
+	}
+
+	var (
+		wg      sync.WaitGroup
+		buckets = make([][]mdblistEntry, len(eps))
+	)
+	for i, ep := range eps {
+		wg.Add(1)
+		go func(idx int, def epDef) {
+			defer wg.Done()
+			q := url.Values{}
+			q.Set("language", "en-US")
+			q.Set("page", strconv.Itoa(page))
+			reqCtx, cancel := context.WithTimeout(ctx, tmdbRequestTimeout)
+			raw, err := a.tmdbGET(reqCtx, def.path, q)
+			cancel()
+			if err != nil {
+				return
+			}
+			var parsed tmdbListPageResp
+			if json.Unmarshal(raw, &parsed) != nil {
+				return
+			}
+			local := make([]mdblistEntry, 0, len(parsed.Results))
+			for _, r := range parsed.Results {
+				if r.ID <= 0 || r.Adult {
+					continue
+				}
+				var e mdblistEntry
+				e.ID = r.ID
+				e.TMDBID = r.ID
+				e.IDs.TMDB = r.ID
+				e.MediaType = def.mediaType
+				local = append(local, e)
+			}
+			buckets[idx] = local
+		}(i, ep)
+	}
+	wg.Wait()
+
+	var merged []mdblistEntry
+	maxLen := 0
+	for _, b := range buckets {
+		if len(b) > maxLen {
+			maxLen = len(b)
+		}
+	}
+	for pos := 0; pos < maxLen; pos++ {
+		for _, b := range buckets {
+			if pos < len(b) {
+				merged = append(merged, b[pos])
+			}
+		}
+	}
+	return merged
+}
+
+func (a *App) fetchTMDBDiscoverGenreEntries(ctx context.Context, def tmdbGenreDef, page int) []mdblistEntry {
+	type querySpec struct {
+		path      string
+		genreID   int
+		mediaType string
+	}
+	var specs []querySpec
+	if def.MovieID > 0 {
+		specs = append(specs, querySpec{path: "/discover/movie", genreID: def.MovieID, mediaType: "movie"})
+	}
+	if def.TVID > 0 {
+		specs = append(specs, querySpec{path: "/discover/tv", genreID: def.TVID, mediaType: "series"})
+	}
+	if len(specs) == 0 {
+		return nil
+	}
+
+	var (
+		wg      sync.WaitGroup
+		buckets = make([][]mdblistEntry, len(specs))
+	)
+	for idx, sp := range specs {
+		wg.Add(1)
+		go func(i int, qs querySpec) {
+			defer wg.Done()
+			q := url.Values{}
+			q.Set("with_genres", strconv.Itoa(qs.genreID))
+			q.Set("sort_by", "popularity.desc")
+			q.Set("include_adult", "false")
+			q.Set("language", "en-US")
+			q.Set("page", strconv.Itoa(page))
+			reqCtx, cancel := context.WithTimeout(ctx, tmdbRequestTimeout)
+			raw, err := a.tmdbGET(reqCtx, qs.path, q)
+			cancel()
+			if err != nil {
+				return
+			}
+			var parsed tmdbListPageResp
+			if json.Unmarshal(raw, &parsed) != nil {
+				return
+			}
+			local := make([]mdblistEntry, 0, len(parsed.Results))
+			for _, item := range parsed.Results {
+				if item.ID <= 0 || item.Adult {
+					continue
+				}
+				var e mdblistEntry
+				e.ID = item.ID
+				e.TMDBID = item.ID
+				e.IDs.TMDB = item.ID
+				e.MediaType = qs.mediaType
+				local = append(local, e)
+			}
+			buckets[i] = local
+		}(idx, sp)
+	}
+	wg.Wait()
+
+	var out []mdblistEntry
+	maxLen := 0
+	for _, b := range buckets {
+		if len(b) > maxLen {
+			maxLen = len(b)
+		}
+	}
+	for pos := 0; pos < maxLen; pos++ {
+		for _, b := range buckets {
+			if pos < len(b) {
+				out = append(out, b[pos])
+			}
+		}
+	}
+	return out
+}
+
+// collectTMDBGenreTextlessArtworkURLs returns 100% textless (iso_639_1 == null) portrait covers for an official TMDb genre.
+func (a *App) collectTMDBGenreTextlessArtworkURLs(ctx context.Context, rawGenre string, shuffle bool) ([]string, error) {
+	if a.tmdbAPIKey() == "" {
+		return nil, fmt.Errorf("TMDB API key is not configured")
+	}
+	def, ok := findTMDBGenre(rawGenre)
+	if !ok {
+		return nil, fmt.Errorf("unknown TMDb genre %q", rawGenre)
+	}
+
+	page := 1
+	if shuffle {
+		page = 1 + cryptoRandIntn(5)
+	}
+	cacheKey := def.Slug + ":p" + strconv.Itoa(page)
+
+	a.tmdbGenreMu.Lock()
+	a.ensureTMDBGenreCacheLoadedLocked()
+	if ent, hit := a.tmdbGenreCache[cacheKey]; hit && len(ent.URLs) > 0 && time.Since(ent.CachedAt) < tmdbGenreCacheTTL {
+		out := append([]string(nil), ent.URLs...)
+		a.tmdbGenreMu.Unlock()
+		if shuffle && len(out) > 1 {
+			shuffleStringSlice(out)
+		}
+		return out, nil
+	}
+	a.tmdbGenreMu.Unlock()
+
+	var urls []string
+	seen := make(map[string]bool)
+	addFromEntries := func(entries []mdblistEntry) {
+		if len(entries) == 0 {
+			return
+		}
+		resolved := a.resolveBatchTMDBTextlessPosters(ctx, entries, len(entries))
+		for _, e := range entries {
+			mt, tid := entryTMDBKey(e)
+			if tid <= 0 {
+				continue
+			}
+			u := resolved[mt+":"+strconv.Itoa(tid)]
+			if u != "" && !seen[u] {
+				seen[u] = true
+				urls = append(urls, u)
+			}
+		}
+	}
+
+	entries := a.fetchTMDBDiscoverGenreEntries(ctx, def, page)
+	addFromEntries(entries)
+
+	if len(urls) < 18 {
+		nextPage := page + 1
+		if page > 1 {
+			nextPage = 1
+		}
+		extra := a.fetchTMDBDiscoverGenreEntries(ctx, def, nextPage)
+		addFromEntries(extra)
+	}
+
+	if len(urls) > 0 {
+		a.tmdbGenreMu.Lock()
+		a.ensureTMDBGenreCacheLoadedLocked()
+		a.tmdbGenreCache[cacheKey] = tmdbGenreCacheEntry{
+			URLs:     append([]string(nil), urls...),
+			CachedAt: time.Now(),
+		}
+		a.saveTMDBGenreCacheLocked()
+		a.tmdbGenreMu.Unlock()
+	}
+
+	out := append([]string(nil), urls...)
+	if shuffle && len(out) > 1 {
+		shuffleStringSlice(out)
+	}
+	return out, nil
+}
+
+// SearchTMDBTitles performs a fuzzy movie/TV search via TMDB v3 and returns up to 10 matches.
+func (a *App) SearchTMDBTitles(ctx context.Context, mediaType, query string) ([]TMDBSearchResult, error) {
+	if a.tmdbAPIKey() == "" {
+		return nil, fmt.Errorf("TMDB API key is not configured")
+	}
+	qStr := strings.TrimSpace(query)
+	if qStr == "" {
+		return []TMDBSearchResult{}, nil
+	}
+	mt := normalizeTMDBMediaType(mediaType)
+	q := url.Values{}
+	q.Set("query", qStr)
+	q.Set("include_adult", "false")
+	q.Set("language", "en-US")
+	q.Set("page", "1")
+
+	reqCtx, cancel := context.WithTimeout(ctx, tmdbRequestTimeout)
+	raw, err := a.tmdbGET(reqCtx, "/search/"+mt, q)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+
+	var parsed tmdbListPageResp
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, fmt.Errorf("decode tmdb search response: %w", err)
+	}
+
+	imgBase := a.tmdbImageBase()
+	out := make([]TMDBSearchResult, 0, 10)
+	for _, item := range parsed.Results {
+		if item.ID <= 0 || item.Adult {
+			continue
+		}
+		var title string
+		var year int
+		if mt == "tv" {
+			title = strings.TrimSpace(item.Name)
+			if title == "" {
+				title = strings.TrimSpace(item.OriginalName)
+			}
+			year = parseYearPrefix(item.FirstAirDate)
+		} else {
+			title = strings.TrimSpace(item.Title)
+			if title == "" {
+				title = strings.TrimSpace(item.OriginalTitle)
+			}
+			year = parseYearPrefix(item.ReleaseDate)
+		}
+		if title == "" {
+			continue
+		}
+		posterURL := ""
+		if pp := strings.TrimSpace(item.PosterPath); pp != "" {
+			posterURL = imgBase + "/w185" + pp
+		}
+		out = append(out, TMDBSearchResult{
+			ID:        item.ID,
+			Type:      mt,
+			Title:     title,
+			Year:      year,
+			PosterURL: posterURL,
+		})
+		if len(out) >= 10 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// GetTMDBTitlePosters fetches all portrait posters for a movie/TV title from TMDB,
+// ordered with textless (iso_639_1 == null) posters first followed by highest-voted posters.
+func (a *App) GetTMDBTitlePosters(ctx context.Context, mediaType string, tmdbID int, shuffle bool) ([]string, error) {
+	if a.tmdbAPIKey() == "" {
+		return nil, fmt.Errorf("TMDB API key is not configured")
+	}
+	if tmdbID <= 0 {
+		return nil, fmt.Errorf("invalid tmdb_id")
+	}
+	mt := normalizeTMDBMediaType(mediaType)
+	cacheKey := mt + ":" + strconv.Itoa(tmdbID)
+
+	a.tmdbTitlePostersMu.RLock()
+	if a.tmdbTitlePostersCache != nil {
+		if ent, ok := a.tmdbTitlePostersCache[cacheKey]; ok && time.Since(ent.CachedAt) < tmdbTitlePostersTTL {
+			out := append([]string(nil), ent.URLs...)
+			a.tmdbTitlePostersMu.RUnlock()
+			if shuffle && len(out) > 1 {
+				shuffleStringSlice(out)
+			}
+			return out, nil
+		}
+	}
+	a.tmdbTitlePostersMu.RUnlock()
+
+	reqCtx, cancel := context.WithTimeout(ctx, tmdbRequestTimeout)
+	raw, err := a.tmdbGET(reqCtx, fmt.Sprintf("/%s/%d/images", mt, tmdbID), nil)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+
+	var imgs tmdbImagesResp
+	if err := json.Unmarshal(raw, &imgs); err != nil {
+		return nil, fmt.Errorf("decode tmdb title images: %w", err)
+	}
+
+	type candidatePoster struct {
+		filePath string
+		textless bool
+		score    float64
+		votes    int
+		width    int
+	}
+	seenPath := make(map[string]bool)
+	candidates := make([]candidatePoster, 0, len(imgs.Posters))
+	for _, p := range imgs.Posters {
+		fp := strings.TrimSpace(p.FilePath)
+		if fp == "" || seenPath[fp] {
+			continue
+		}
+		if p.Width > 0 && p.Height > 0 && p.Height <= p.Width {
+			continue
+		}
+		seenPath[fp] = true
+		isTextless := p.Iso639_1 == nil || strings.TrimSpace(*p.Iso639_1) == ""
+		score := p.VoteAverage + math.Log10(float64(p.VoteCount+1))*0.9
+		candidates = append(candidates, candidatePoster{
+			filePath: fp,
+			textless: isTextless,
+			score:    score,
+			votes:    p.VoteCount,
+			width:    p.Width,
+		})
+	}
+
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].textless != candidates[j].textless {
+			return candidates[i].textless
+		}
+		if candidates[i].score != candidates[j].score {
+			return candidates[i].score > candidates[j].score
+		}
+		if candidates[i].votes != candidates[j].votes {
+			return candidates[i].votes > candidates[j].votes
+		}
+		return candidates[i].width > candidates[j].width
+	})
+
+	imgBase := a.tmdbImageBase()
+	urls := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		urls = append(urls, imgBase+"/w780"+c.filePath)
+	}
+
+	a.tmdbTitlePostersMu.Lock()
+	if a.tmdbTitlePostersCache == nil {
+		a.tmdbTitlePostersCache = make(map[string]tmdbTitlePostersEntry)
+	}
+	if len(a.tmdbTitlePostersCache) >= 256 {
+		for k := range a.tmdbTitlePostersCache {
+			delete(a.tmdbTitlePostersCache, k)
+			break
+		}
+	}
+	a.tmdbTitlePostersCache[cacheKey] = tmdbTitlePostersEntry{
+		URLs:     append([]string(nil), urls...),
+		CachedAt: time.Now(),
+	}
+	a.tmdbTitlePostersMu.Unlock()
+
+	out := append([]string(nil), urls...)
+	if shuffle && len(out) > 1 {
+		shuffleStringSlice(out)
+	}
+	return out, nil
 }

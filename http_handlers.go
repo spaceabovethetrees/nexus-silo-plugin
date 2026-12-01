@@ -616,25 +616,45 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/poster/artwork", func(w http.ResponseWriter, r *http.Request) {
 		listID, _ := strconv.Atoi(r.URL.Query().Get("list_id"))
 		shuffle := r.URL.Query().Get("shuffle") == "1" || r.URL.Query().Get("shuffle") == "true"
+		source := strings.TrimSpace(r.URL.Query().Get("source"))
+		genre := strings.TrimSpace(r.URL.Query().Get("genre"))
+		if genre == "" && strings.HasPrefix(strings.ToLower(source), "genre:") {
+			genre = strings.TrimSpace(source[len("genre:"):])
+		}
 
-		a.mu.RLock()
-		var meta MDBListMeta
-		var hasMeta bool
-		for _, cl := range a.state.CachedLists {
-			if cl.ID == listID {
-				meta = cl
-				hasMeta = true
-				break
+		var allURLs []string
+		if genre != "" {
+			if a.tmdbAPIKey() == "" {
+				http.Error(w, "TMDB API key is not configured", http.StatusBadRequest)
+				return
 			}
-		}
-		rule := a.state.Rules[listID]
-		colID := ""
-		if rule != nil {
-			colID = rule.SiloCollectionID
-		}
-		a.mu.RUnlock()
+			var err error
+			allURLs, err = a.collectTMDBGenreTextlessArtworkURLs(r.Context(), genre, shuffle)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+		} else {
+			a.mu.RLock()
+			var meta MDBListMeta
+			var hasMeta bool
+			for _, cl := range a.state.CachedLists {
+				if cl.ID == listID {
+					meta = cl
+					hasMeta = true
+					break
+				}
+			}
+			rule := a.state.Rules[listID]
+			colID := ""
+			if rule != nil {
+				colID = rule.SiloCollectionID
+			}
+			a.mu.RUnlock()
 
-		allURLs := a.collectListArtworkURLs(r.Context(), listID, meta, hasMeta, colID, shuffle)
+			allURLs = a.collectListArtworkURLs(r.Context(), listID, meta, hasMeta, colID, shuffle)
+		}
+
 		total := len(allURLs)
 		urls := allURLs
 		if len(urls) > 18 {
@@ -740,6 +760,63 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			"ok":             true,
 			"hero_backdrops": backdrops,
 			"count":          len(backdrops),
+		})
+	})
+
+	mux.HandleFunc("GET /api/tmdb/search", func(w http.ResponseWriter, r *http.Request) {
+		if a.tmdbAPIKey() == "" {
+			http.Error(w, "TMDB API key is not configured", http.StatusBadRequest)
+			return
+		}
+		mediaType := strings.TrimSpace(r.URL.Query().Get("type"))
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		results, err := a.SearchTMDBTitles(r.Context(), mediaType, q)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if results == nil {
+			results = []TMDBSearchResult{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results": results,
+		})
+	})
+
+	mux.HandleFunc("GET /api/tmdb/title-posters", func(w http.ResponseWriter, r *http.Request) {
+		if a.tmdbAPIKey() == "" {
+			http.Error(w, "TMDB API key is not configured", http.StatusBadRequest)
+			return
+		}
+		mediaType := strings.TrimSpace(r.URL.Query().Get("type"))
+		tmdbID, err := strconv.Atoi(r.URL.Query().Get("tmdb_id"))
+		if err != nil || tmdbID <= 0 {
+			http.Error(w, "invalid tmdb_id", http.StatusBadRequest)
+			return
+		}
+		shuffle := r.URL.Query().Get("shuffle") == "1" || r.URL.Query().Get("shuffle") == "true"
+
+		allURLs, err := a.GetTMDBTitlePosters(r.Context(), mediaType, tmdbID, shuffle)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		total := len(allURLs)
+		urls := allURLs
+		if len(urls) > 18 {
+			urls = urls[:18]
+		}
+		if urls == nil {
+			urls = []string{}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"urls":  urls,
+			"total": total,
 		})
 	})
 

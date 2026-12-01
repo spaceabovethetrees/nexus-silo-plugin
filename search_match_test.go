@@ -2126,12 +2126,27 @@ func TestSiloPosterUploadDeleteAndHTTPRoutes(t *testing.T) {
 }
 
 func TestPosterBlurAndEmblemOpacityBounds(t *testing.T) {
+	cZero := normalizePosterConfig(PosterConfig{
+		FontFamily: "bebas",
+		BlurAmount: 0,
+	})
+	if cZero.BlurAmount != 0 {
+		t.Fatalf("expected blur_amount=0 to be preserved, got %v", cZero.BlurAmount)
+	}
+	rawZero, err := json.Marshal(cZero)
+	if err != nil {
+		t.Fatalf("marshal zero blur config failed: %v", err)
+	}
+	if !strings.Contains(string(rawZero), `"blur_amount":0`) {
+		t.Fatalf("expected JSON to explicitly serialize blur_amount:0, got %s", string(rawZero))
+	}
+
 	cLow := normalizePosterConfig(PosterConfig{
-		BlurAmount:    0.02,
+		BlurAmount:    -0.05,
 		EmblemOpacity: floatPtr(0.01),
 	})
-	if cLow.BlurAmount != 0.10 {
-		t.Fatalf("expected min blur_amount clamp 0.10, got %v", cLow.BlurAmount)
+	if cLow.BlurAmount != 0.0 {
+		t.Fatalf("expected min blur_amount clamp 0.0, got %v", cLow.BlurAmount)
 	}
 	if cLow.EmblemOpacity == nil || *cLow.EmblemOpacity != 0.10 {
 		t.Fatalf("expected min emblem_opacity clamp 0.10, got %+v", cLow.EmblemOpacity)
@@ -2148,19 +2163,54 @@ func TestPosterBlurAndEmblemOpacityBounds(t *testing.T) {
 		t.Fatalf("expected max emblem_opacity clamp 1.0, got %+v", cHigh.EmblemOpacity)
 	}
 
-	// Render synthetic source artwork JPEG for blur range testing (10% and 90%).
+	// Render synthetic source artwork JPEG with sharp checkerboard contrast for 0% vs blurred comparison.
 	art := image.NewRGBA(image.Rect(0, 0, 120, 180))
 	for y := 0; y < 180; y++ {
 		for x := 0; x < 120; x++ {
-			art.SetRGBA(x, y, color.RGBA{R: uint8((x * 2) % 255), G: uint8((y * 2) % 255), B: 180, A: 255})
+			if ((x / 10) + (y / 10))%2 == 0 {
+				art.SetRGBA(x, y, color.RGBA{R: 250, G: 250, B: 250, A: 255})
+			} else {
+				art.SetRGBA(x, y, color.RGBA{R: 15, G: 15, B: 25, A: 255})
+			}
 		}
 	}
 	var artBuf bytes.Buffer
-	if err := jpeg.Encode(&artBuf, art, &jpeg.Options{Quality: 90}); err != nil {
+	if err := jpeg.Encode(&artBuf, art, &jpeg.Options{Quality: 95}); err != nil {
 		t.Fatalf("jpeg encode synthetic art failed: %v", err)
 	}
 
-	for _, b := range []float64{0.10, 0.45, 0.90} {
+	crispCanvas, ok := renderBlurredArtworkBase(artBuf.Bytes(), 0.0)
+	if !ok || crispCanvas.Bounds().Dx() != posterWidth || crispCanvas.Bounds().Dy() != posterHeight {
+		t.Fatalf("expected crisp 0%% blur base 1000x1500, got ok=%v bounds=%v", ok, crispCanvas.Bounds())
+	}
+	blurredCanvas, ok := renderBlurredArtworkBase(artBuf.Bytes(), 0.50)
+	if !ok {
+		t.Fatal("expected blurred 50% base to succeed")
+	}
+	// Verify 0% blur retains significantly higher local contrast than 50% blur.
+	var crispDiff, blurDiff int64
+	for x := 100; x < 900; x += 2 {
+		r1, _, _, _ := crispCanvas.At(x, 750).RGBA()
+		r2, _, _, _ := crispCanvas.At(x+2, 750).RGBA()
+		d := int64(r1>>8) - int64(r2>>8)
+		if d < 0 {
+			d = -d
+		}
+		crispDiff += d
+
+		br1, _, _, _ := blurredCanvas.At(x, 750).RGBA()
+		br2, _, _, _ := blurredCanvas.At(x+2, 750).RGBA()
+		bd := int64(br1>>8) - int64(br2>>8)
+		if bd < 0 {
+			bd = -bd
+		}
+		blurDiff += bd
+	}
+	if crispDiff <= blurDiff*3 {
+		t.Fatalf("expected 0%% blur to preserve sharp edges vs 50%% blur: crispDiff=%d blurDiff=%d", crispDiff, blurDiff)
+	}
+
+	for _, b := range []float64{0.0, 0.10, 0.45, 0.90} {
 		cfg := defaultPosterConfig()
 		cfg.BackgroundType = "artwork"
 		cfg.BlurAmount = b
@@ -2620,28 +2670,38 @@ func TestTMDBv3TextlessBackdropsSettingsAndEmojiDataURLs(t *testing.T) {
 		t.Fatalf("POST /api/tmdb/backdrops/refresh status=%d body=%s", refRec.Code, refRec.Body.String())
 	}
 
-	// Verify manifest.json 2-array route parity and optional tmdb_api_key schema field.
+	// Verify manifest.json 2-array route parity, Required/Optional credential labels, and new TMDB routes.
 	var man struct {
 		GlobalConfigSchema []struct {
 			JSONSchema string `json:"json_schema"`
 			AdminForm  struct {
 				Fields []struct {
 					Key      string `json:"key"`
+					Label    string `json:"label"`
 					Required bool   `json:"required"`
 				} `json:"fields"`
 			} `json:"admin_form"`
 		} `json:"global_config_schema"`
 		Capabilities []struct {
 			HTTPRoutes *struct {
-				Routes []json.RawMessage `json:"routes"`
+				Routes []struct {
+					ID   string `json:"id"`
+					Path string `json:"path"`
+				} `json:"routes"`
 			} `json:"http_routes"`
 		} `json:"capabilities"`
-		HTTPRoutes []json.RawMessage `json:"http_routes"`
+		HTTPRoutes []struct {
+			ID   string `json:"id"`
+			Path string `json:"path"`
+		} `json:"http_routes"`
 	}
 	if err := json.Unmarshal(manifestJSON, &man); err != nil {
 		t.Fatalf("unmarshal manifest.json failed: %v", err)
 	}
-	var capRoutes []json.RawMessage
+	var capRoutes []struct {
+		ID   string `json:"id"`
+		Path string `json:"path"`
+	}
 	for _, c := range man.Capabilities {
 		if c.HTTPRoutes != nil {
 			capRoutes = c.HTTPRoutes.Routes
@@ -2650,13 +2710,211 @@ func TestTMDBv3TextlessBackdropsSettingsAndEmojiDataURLs(t *testing.T) {
 	if len(capRoutes) == 0 || len(capRoutes) != len(man.HTTPRoutes) {
 		t.Fatalf("manifest 2-array route count mismatch: cap=%d top=%d", len(capRoutes), len(man.HTTPRoutes))
 	}
-	if len(man.GlobalConfigSchema) == 0 || len(man.GlobalConfigSchema[0].AdminForm.Fields) != 3 || man.GlobalConfigSchema[0].AdminForm.Fields[2].Key != "tmdb_api_key" || man.GlobalConfigSchema[0].AdminForm.Fields[2].Required {
-		t.Fatalf("expected optional tmdb_api_key as 3rd field in manifest global_config_schema, got %+v", man.GlobalConfigSchema)
+	capPaths := make(map[string]bool)
+	topPaths := make(map[string]bool)
+	for _, r := range capRoutes {
+		capPaths[r.Path] = true
+	}
+	for _, r := range man.HTTPRoutes {
+		topPaths[r.Path] = true
+	}
+	for _, reqPath := range []string{"/api/tmdb/search", "/api/tmdb/title-posters"} {
+		if !capPaths[reqPath] || !topPaths[reqPath] {
+			t.Fatalf("expected route %s in both manifest.json arrays", reqPath)
+		}
+	}
+	fields := man.GlobalConfigSchema[0].AdminForm.Fields
+	if len(fields) != 3 ||
+		fields[0].Label != "MDBList API Key (Required)" || !fields[0].Required ||
+		fields[1].Label != "Silo Admin API Key (Required)" || !fields[1].Required ||
+		fields[2].Key != "tmdb_api_key" || fields[2].Label != "TMDB API Key (Optional)" || fields[2].Required {
+		t.Fatalf("unexpected credential fields in manifest global_config_schema: %+v", fields)
 	}
 
 	// Verify logs.go masks api_key=.
 	masked := maskSecrets("GET https://api.themoviedb.org/3/movie/top_rated?api_key=supersecret123&page=1")
 	if strings.Contains(masked, "supersecret123") {
 		t.Fatalf("expected api_key secret masked, got %q", masked)
+	}
+}
+
+func TestTMDBStrictTextlessPriorityGenreAndTitleSearch(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/lists/88/items/" {
+			// Item 1 has NO textless poster; Items 2 & 3 DO have textless posters.
+			_, _ = w.Write([]byte(`{"movies":[
+				{"id":3001,"mediatype":"movie","title":"Fallback First","poster":"https://mdblist.local/fb1.jpg","ids":{"tmdb":3001}},
+				{"id":3002,"mediatype":"movie","title":"Has Textless A","poster":"https://mdblist.local/fb2.jpg","ids":{"tmdb":3002}},
+				{"id":3003,"mediatype":"movie","title":"Has Textless B","poster":"https://mdblist.local/fb3.jpg","ids":{"tmdb":3003}}
+			],"shows":[],"pagination":{"total":3,"has_more":false}}`))
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/3/") && r.URL.Query().Get("api_key") != "tmdb-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/3/movie/3001/images":
+			// Only language-bearing and landscape posters -> must NOT qualify as textless portrait.
+			_, _ = w.Write([]byte(`{"id":3001,"posters":[{"iso_639_1":"en","file_path":"/en3001.jpg","width":1000,"height":1500},{"iso_639_1":null,"file_path":"/land3001.jpg","width":1500,"height":1000}]}`))
+		case "/3/movie/3002/images":
+			_, _ = w.Write([]byte(`{"id":3002,"posters":[{"iso_639_1":null,"file_path":"/tl3002.jpg","vote_average":8.0,"vote_count":10,"width":1000,"height":1500}]}`))
+		case "/3/movie/3003/images":
+			_, _ = w.Write([]byte(`{"id":3003,"posters":[{"iso_639_1":null,"file_path":"/tl3003.jpg","vote_average":8.2,"vote_count":12,"width":1000,"height":1500}]}`))
+		case "/3/discover/movie":
+			if r.URL.Query().Get("with_genres") != "28" {
+				t.Fatalf("expected movie action genre 28, got %q", r.URL.Query().Get("with_genres"))
+			}
+			_, _ = w.Write([]byte(`{"page":1,"results":[{"id":3002,"title":"Action Movie","poster_path":"/texted.jpg"}]}`))
+		case "/3/discover/tv":
+			if r.URL.Query().Get("with_genres") != "10759" {
+				t.Fatalf("expected tv action genre 10759, got %q", r.URL.Query().Get("with_genres"))
+			}
+			_, _ = w.Write([]byte(`{"page":1,"results":[{"id":4001,"name":"Action Show","poster_path":"/texted_tv.jpg"}]}`))
+		case "/3/tv/4001/images":
+			_, _ = w.Write([]byte(`{"id":4001,"posters":[{"iso_639_1":null,"file_path":"/tl4001.jpg","vote_average":7.8,"vote_count":8,"width":800,"height":1200}]}`))
+		case "/3/search/movie":
+			var items []string
+			for i := 1; i <= 12; i++ {
+				items = append(items, fmt.Sprintf(`{"id":%d,"title":"Vertigo %d","release_date":"1958-05-09","poster_path":"/v%d.jpg"}`, 420+i, i, i))
+			}
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"page":1,"results":[%s]}`, strings.Join(items, ","))))
+		case "/3/movie/426/images":
+			// Notice NO include_image_language=null filter should be passed here so all posters return!
+			if r.URL.Query().Get("include_image_language") != "" {
+				t.Fatalf("title-posters must not filter include_image_language, got %q", r.URL.Query().Get("include_image_language"))
+			}
+			_, _ = w.Write([]byte(`{"id":426,"posters":[
+				{"iso_639_1":"en","file_path":"/v_en_top.jpg","vote_average":9.5,"vote_count":100,"width":1000,"height":1500},
+				{"iso_639_1":"fr","file_path":"/v_fr_low.jpg","vote_average":5.0,"vote_count":2,"width":1000,"height":1500},
+				{"iso_639_1":null,"file_path":"/v_textless.jpg","vote_average":7.0,"vote_count":5,"width":1000,"height":1500},
+				{"iso_639_1":null,"file_path":"/v_landscape.jpg","vote_average":9.9,"vote_count":500,"width":1600,"height":900}
+			]}`))
+		default:
+			_, _ = w.Write([]byte(`{"results":[],"posters":[]}`))
+		}
+	})
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:             filepath.Join(tmpDir, "state.json"),
+		logPath:               filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:        "https://mock.mdblist.local",
+		tmdbBaseURL:           "https://mock.tmdb.local/3",
+		tmdbImgBase:           "https://image.tmdb.org/t/p",
+		httpCli:               cli,
+		siloCli:               cli,
+		logger:                hclog.NewNullLogger(),
+		seenEvents:            make(map[string]time.Time),
+		jobQueue:              make(chan JobRequest, 4),
+		metaSyncing:           true,
+		tmdbTextlessCache:     make(map[string]tmdbTextlessEntry),
+		tmdbGenreCache:        make(map[string]tmdbGenreCacheEntry),
+		tmdbTitlePostersCache: make(map[string]tmdbTitlePostersEntry),
+		discoverPosterCache:   make(map[int][]string),
+		state: PluginState{
+			MDBListAPIKey: "sup-key",
+			SiloAPIKey:    "silo-key",
+			TMDBAPIKey:    "tmdb-key",
+			CachedLists: []MDBListMeta{{
+				ID:             88,
+				Name:           "Mixed Textless Test",
+				Category:       "own",
+				Type:           "static",
+				PreviewPosters: []string{"https://mdblist.local/preview_fallback.jpg"},
+			}},
+			Rules: make(map[int]*ListSyncRule),
+		},
+	}
+	mux := app.buildHTTPMux()
+
+	// 1. Strict textless priority in collectListArtworkURLs: all textless URLs must precede fallback posters.
+	artRec := httptest.NewRecorder()
+	mux.ServeHTTP(artRec, httptest.NewRequest(http.MethodGet, "/api/poster/artwork?list_id=88&shuffle=0", nil))
+	if artRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/poster/artwork list 88 status=%d body=%s", artRec.Code, artRec.Body.String())
+	}
+	var artList struct {
+		URLs []string `json:"urls"`
+	}
+	_ = json.Unmarshal(artRec.Body.Bytes(), &artList)
+	if len(artList.URLs) < 3 ||
+		artList.URLs[0] != "https://image.tmdb.org/t/p/w780/tl3002.jpg" ||
+		artList.URLs[1] != "https://image.tmdb.org/t/p/w780/tl3003.jpg" ||
+		artList.URLs[2] != "https://mdblist.local/fb1.jpg" {
+		t.Fatalf("expected textless URLs strictly before text-bearing fallback, got %+v", artList.URLs)
+	}
+
+	// 2. Genre discover returns 100% textless portrait covers only.
+	genRec := httptest.NewRecorder()
+	mux.ServeHTTP(genRec, httptest.NewRequest(http.MethodGet, "/api/poster/artwork?list_id=0&source=genre:action&shuffle=0", nil))
+	if genRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/poster/artwork?source=genre:action status=%d body=%s", genRec.Code, genRec.Body.String())
+	}
+	var genPayload struct {
+		URLs []string `json:"urls"`
+	}
+	_ = json.Unmarshal(genRec.Body.Bytes(), &genPayload)
+	if len(genPayload.URLs) != 2 ||
+		genPayload.URLs[0] != "https://image.tmdb.org/t/p/w780/tl3002.jpg" ||
+		genPayload.URLs[1] != "https://image.tmdb.org/t/p/w780/tl4001.jpg" {
+		t.Fatalf("expected 100%% textless portrait covers for action genre, got %+v", genPayload.URLs)
+	}
+
+	// 3. GET /api/tmdb/search caps at 10 results with year and thumbnail.
+	srRec := httptest.NewRecorder()
+	mux.ServeHTTP(srRec, httptest.NewRequest(http.MethodGet, "/api/tmdb/search?type=movie&q=Vertigo", nil))
+	if srRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/tmdb/search status=%d body=%s", srRec.Code, srRec.Body.String())
+	}
+	var srPayload struct {
+		Results []TMDBSearchResult `json:"results"`
+	}
+	_ = json.Unmarshal(srRec.Body.Bytes(), &srPayload)
+	if len(srPayload.Results) != 10 || srPayload.Results[0].Year != 1958 {
+		t.Fatalf("expected 10 search results with year=1958, got len=%d first=%+v", len(srPayload.Results), srPayload.Results)
+	}
+
+	// 4. GET /api/tmdb/title-posters returns all portrait posters (textless first, then highest-voted).
+	tpRec := httptest.NewRecorder()
+	mux.ServeHTTP(tpRec, httptest.NewRequest(http.MethodGet, "/api/tmdb/title-posters?type=movie&tmdb_id=426&shuffle=0", nil))
+	if tpRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/tmdb/title-posters status=%d body=%s", tpRec.Code, tpRec.Body.String())
+	}
+	var tpPayload struct {
+		URLs  []string `json:"urls"`
+		Total int      `json:"total"`
+	}
+	_ = json.Unmarshal(tpRec.Body.Bytes(), &tpPayload)
+	if tpPayload.Total != 3 || len(tpPayload.URLs) != 3 ||
+		tpPayload.URLs[0] != "https://image.tmdb.org/t/p/w780/v_textless.jpg" ||
+		tpPayload.URLs[1] != "https://image.tmdb.org/t/p/w780/v_en_top.jpg" ||
+		tpPayload.URLs[2] != "https://image.tmdb.org/t/p/w780/v_fr_low.jpg" {
+		t.Fatalf("unexpected title-posters ordering or portrait filter: %+v", tpPayload)
+	}
+
+	// 5. Strict TMDB gate: clearing tmdb_api_key rejects genre/search/title-posters endpoints.
+	app.mu.Lock()
+	app.state.TMDBAPIKey = ""
+	app.mu.Unlock()
+	for _, path := range []string{
+		"/api/poster/artwork?list_id=0&source=genre:action",
+		"/api/tmdb/search?type=movie&q=Vertigo",
+		"/api/tmdb/title-posters?type=movie&tmdb_id=426",
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 when TMDB key missing for %s, got %d", path, rec.Code)
+		}
 	}
 }

@@ -81,9 +81,9 @@ https://raw.githubusercontent.com/spaceabovethetrees/silo-plugins/main/repositor
 ## Configuration
 
 1. In Silo Server, go to **Admin → Integrations → Plugins → Nexus** and enter:
-   * **MDBList API Key** (from `mdblist.com/preferences/#api`)
-   * **Silo Admin API Key** (generated under **Admin → Sign-In & Security → API Keys**)
-   * **TMDB API Key *(Optional)*** (v3 API Key from `themoviedb.org/settings/api` for textless collection covers and HD widescreen backdrops)
+   * **MDBList API Key (Required)** (from `mdblist.com/preferences/#api`)
+   * **Silo Admin API Key (Required)** (generated under **Admin → Sign-In & Security → API Keys**)
+   * **TMDB API Key (Optional)** (v3 API Key from `themoviedb.org/settings/api` for textless collection covers and HD widescreen backdrops)
 2. Save your settings and open **Nexus** in the Silo admin sidebar to fetch your lists and enable the ones you want to sync.
 3. Sync runs automatically every **24 hours** by default — you can configure a more frequent schedule directly inside **Nexus** under **Tasks**.
 

@@ -188,6 +188,14 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 		a.tmdbTextlessMu.Lock()
 		a.tmdbTextlessCache = make(map[string]tmdbTextlessEntry)
 		a.tmdbTextlessMu.Unlock()
+
+		a.tmdbGenreMu.Lock()
+		a.tmdbGenreCache = make(map[string]tmdbGenreCacheEntry)
+		a.tmdbGenreMu.Unlock()
+
+		a.tmdbTitlePostersMu.Lock()
+		a.tmdbTitlePostersCache = make(map[string]tmdbTitlePostersEntry)
+		a.tmdbTitlePostersMu.Unlock()
 	}
 
 	go a.refreshHostCache()

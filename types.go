@@ -361,7 +361,7 @@ type PosterConfig struct {
 	AutoLineBreak        *bool              `json:"auto_line_break,omitempty"`
 	BackgroundType       string             `json:"background_type,omitempty"` // "artwork" or "gradient"
 	ArtworkURL           string             `json:"artwork_url,omitempty"`
-	BlurAmount           float64            `json:"blur_amount,omitempty"` // 0.10..0.90
+	BlurAmount           float64            `json:"blur_amount"` // 0.00..0.90
 	OverlayTopColor      string             `json:"overlay_top_color,omitempty"`
 	OverlayTopOpacity    *float64           `json:"overlay_top_opacity,omitempty"`
 	OverlayBottomOpacity *float64           `json:"overlay_bottom_opacity,omitempty"`
@@ -501,6 +501,15 @@ type HeroBackdrop struct {
 	Year        int    `json:"year,omitempty"`
 	MediaType   string `json:"media_type"`
 	BackdropURL string `json:"backdrop_url"`
+}
+
+// TMDBSearchResult represents a single Movie or TV match returned by GET /api/tmdb/search.
+type TMDBSearchResult struct {
+	ID        int    `json:"id"`
+	Type      string `json:"type"`
+	Title     string `json:"title"`
+	Year      int    `json:"year,omitempty"`
+	PosterURL string `json:"poster_url,omitempty"`
 }
 
 // StateResponse models the full JSON payload returned by GET /api/state.
