@@ -3,94 +3,394 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	goruntime "runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
 var (
-	secretMaskRe = regexp.MustCompile(`(?i)(api_key=|apikey=|Bearer\s+)[A-Za-z0-9._-]+`)
-	hostMaskRe   = regexp.MustCompile(`https?://[A-Za-z0-9._-]+(?::\d+)?`)
-	ipv4MaskRe   = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`)
+	secretMaskRe    = regexp.MustCompile(`(?i)(api_key=|apikey=|access_token=|token=|secret=|password=|x-api-key\s*[:=]\s*|authorization\s*[:=]\s*bearer\s+|bearer\s+)([^\s&;"'<>\]}]+)`)
+	secretJSONField = regexp.MustCompile(`(?i)("(?:api_?key|mdblist_api_key|silo_api_key|tmdb_api_key|access_token|token|secret|password|auth_token)"\s*:\s*")([^"]*)(")`)
+	hostMaskRe      = regexp.MustCompile(`https?://[A-Za-z0-9._-]+(?::\d+)?`)
+	ipv4MaskRe      = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`)
+	dailyLogNameRe  = regexp.MustCompile(`^nexus-(\d{4}-\d{2}-\d{2})\.jsonl$`)
 )
 
 func maskSecrets(s string) string {
-	return secretMaskRe.ReplaceAllString(s, "${1}[REDACTED]")
+	if s == "" {
+		return ""
+	}
+	out := secretJSONField.ReplaceAllString(s, "${1}[REDACTED]${3}")
+	out = secretMaskRe.ReplaceAllString(out, "${1}[REDACTED]")
+	return out
 }
 
-func (a *App) writeLog(level, category, message, details string) {
-	a.logMu.Lock()
-	defer a.logMu.Unlock()
-
-	entry := LogEntry{
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Level:     level,
-		Category:  category,
-		Message:   maskSecrets(message),
-		Details:   maskSecrets(details),
+func maskSecretsWithKnown(s string, knownSecrets []string) string {
+	if s == "" {
+		return ""
 	}
-
-	cutoff := time.Now().UTC().Add(-logRetention)
-	var kept []string
-
-	if raw, err := os.ReadFile(a.logPath); err == nil {
-		scanner := bufio.NewScanner(bytes.NewReader(raw))
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
-			}
-			var existing LogEntry
-			if json.Unmarshal([]byte(line), &existing) == nil {
-				if ts, err := time.Parse(time.RFC3339, existing.Timestamp); err == nil && ts.Before(cutoff) {
-					continue
-				}
-			}
-			kept = append(kept, line)
+	out := s
+	for _, sec := range knownSecrets {
+		if sec != "" {
+			out = strings.ReplaceAll(out, sec, "[REDACTED]")
 		}
 	}
-
-	if encoded, err := json.Marshal(entry); err == nil {
-		kept = append(kept, string(encoded))
-	}
-
-	joined := strings.Join(kept, "\n") + "\n"
-	for len(joined) > maxLogFileBytes && len(kept) > 1 {
-		kept = kept[1:]
-		joined = strings.Join(kept, "\n") + "\n"
-	}
-
-	_ = os.WriteFile(a.logPath, []byte(joined), 0o600)
+	return maskSecrets(out)
 }
 
-func (a *App) readLogs() []LogEntry {
-	a.logMu.Lock()
-	defer a.logMu.Unlock()
-
-	cutoff := time.Now().UTC().Add(-logRetention)
-	var out []LogEntry
-	raw, err := os.ReadFile(a.logPath)
-	if err != nil {
-		return out
+func sanitizeMetaValue(v any, knownSecrets []string) any {
+	switch typed := v.(type) {
+	case string:
+		return maskSecretsWithKnown(typed, knownSecrets)
+	case []string:
+		cp := make([]string, len(typed))
+		for i, item := range typed {
+			cp[i] = maskSecretsWithKnown(item, knownSecrets)
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(typed))
+		for i, item := range typed {
+			cp[i] = sanitizeMetaValue(item, knownSecrets)
+		}
+		return cp
+	case map[string]any:
+		return sanitizeMetaMap(typed, knownSecrets)
+	default:
+		return v
 	}
+}
+
+func sanitizeMetaMap(meta map[string]any, knownSecrets []string) map[string]any {
+	if len(meta) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(meta))
+	for k, v := range meta {
+		lower := strings.ToLower(strings.TrimSpace(k))
+		if lower == "api_key" || lower == "apikey" || lower == "password" || lower == "secret" || lower == "token" || lower == "access_token" || strings.HasSuffix(lower, "_api_key") {
+			out[k] = "[REDACTED]"
+			continue
+		}
+		out[k] = sanitizeMetaValue(v, knownSecrets)
+	}
+	return out
+}
+
+func (a *App) activeSecrets() []string {
+	a.mu.RLock()
+	candidates := []string{
+		strings.TrimSpace(a.state.MDBListAPIKey),
+		strings.TrimSpace(a.state.SiloAPIKey),
+		strings.TrimSpace(a.state.TMDBAPIKey),
+	}
+	a.mu.RUnlock()
+
+	seen := make(map[string]bool, len(candidates)*2)
+	var out []string
+	add := func(s string) {
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	for _, raw := range candidates {
+		if raw == "" {
+			continue
+		}
+		add(raw)
+		if esc := url.QueryEscape(raw); esc != "" && esc != raw {
+			add(esc)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return len(out[i]) > len(out[j])
+	})
+	return out
+}
+
+func (a *App) isDebugLogging() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.state.DebugLogging
+}
+
+func (a *App) isDryRunMode() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.state.DryRunMode
+}
+
+func (a *App) resolveLogDir() string {
+	if strings.TrimSpace(a.logDir) != "" {
+		return a.logDir
+	}
+	if strings.TrimSpace(a.statePath) != "" {
+		return filepath.Join(filepath.Dir(a.statePath), "logs")
+	}
+	if strings.TrimSpace(a.logPath) != "" {
+		return filepath.Join(filepath.Dir(a.logPath), "logs")
+	}
+	return filepath.Join(resolveStateDir(), "logs")
+}
+
+func parseEntryDate(ts string, fallback time.Time) string {
+	if parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(ts)); err == nil {
+		return parsed.UTC().Format("2006-01-02")
+	}
+	if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(ts)); err == nil {
+		return parsed.UTC().Format("2006-01-02")
+	}
+	return fallback.UTC().Format("2006-01-02")
+}
+
+func parseEntryTime(ts string) (time.Time, bool) {
+	if parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(ts)); err == nil {
+		return parsed.UTC(), true
+	}
+	if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(ts)); err == nil {
+		return parsed.UTC(), true
+	}
+	return time.Time{}, false
+}
+
+func normalizeLogEntry(entry LogEntry, secrets []string) LogEntry {
+	if strings.TrimSpace(entry.Timestamp) == "" {
+		entry.Timestamp = time.Now().UTC().Format(time.RFC3339)
+	}
+	lvl := strings.ToUpper(strings.TrimSpace(entry.Level))
+	if lvl == "" {
+		lvl = "INFO"
+	}
+	entry.Level = lvl
+
+	mod := strings.ToUpper(strings.TrimSpace(entry.Module))
+	cat := strings.ToUpper(strings.TrimSpace(entry.Category))
+	if mod == "" {
+		mod = cat
+	}
+	if cat == "" {
+		cat = mod
+	}
+	if mod == "" {
+		mod = "SYSTEM"
+		cat = "SYSTEM"
+	}
+	entry.Module = mod
+	entry.Category = cat
+	entry.Step = strings.ToUpper(strings.TrimSpace(entry.Step))
+	entry.RunID = strings.TrimSpace(entry.RunID)
+	entry.Message = maskSecretsWithKnown(entry.Message, secrets)
+	entry.Details = maskSecretsWithKnown(entry.Details, secrets)
+	entry.Meta = sanitizeMetaMap(entry.Meta, secrets)
+	return entry
+}
+
+func readJSONLFile(path string, cutoff time.Time) []LogEntry {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	var out []LogEntry
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
 		var item LogEntry
-		if json.Unmarshal([]byte(line), &item) == nil {
-			if ts, err := time.Parse(time.RFC3339, item.Timestamp); err == nil && ts.Before(cutoff) {
+		if json.Unmarshal([]byte(line), &item) != nil {
+			continue
+		}
+		if !cutoff.IsZero() {
+			if ts, ok := parseEntryTime(item.Timestamp); ok && ts.Before(cutoff) {
 				continue
 			}
-			out = append(out, item)
 		}
+		if item.Module == "" && item.Category != "" {
+			item.Module = item.Category
+		}
+		if item.Category == "" && item.Module != "" {
+			item.Category = item.Module
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (a *App) appendDailyFileLocked(day string, line []byte) {
+	dir := a.resolveLogDir()
+	_ = os.MkdirAll(dir, 0o755)
+	p := filepath.Join(dir, "nexus-"+day+".jsonl")
+	if info, err := os.Stat(p); err == nil && info.Size()+int64(len(line)) > maxDailyLogBytes {
+		return
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write(line)
+	_ = f.Close()
+}
+
+func (a *App) purgeExpiredLogFilesLocked(now time.Time) {
+	dir := a.resolveLogDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoffDate := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -logRetentionDays)
+	for _, de := range entries {
+		if de.IsDir() {
+			continue
+		}
+		m := dailyLogNameRe.FindStringSubmatch(de.Name())
+		if len(m) != 2 {
+			continue
+		}
+		fileDate, parseErr := time.Parse("2006-01-02", m[1])
+		if parseErr != nil {
+			continue
+		}
+		if fileDate.UTC().Before(cutoffDate) {
+			_ = os.Remove(filepath.Join(dir, de.Name()))
+		}
+	}
+}
+
+func (a *App) listDailyLogFilesLocked() []string {
+	dir := a.resolveLogDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, de := range entries {
+		if de.IsDir() {
+			continue
+		}
+		if dailyLogNameRe.MatchString(de.Name()) {
+			files = append(files, filepath.Join(dir, de.Name()))
+		}
+	}
+	sort.Strings(files)
+	return files
+}
+
+func (a *App) ensureLogsLoadedLocked(secrets []string) {
+	if a.logLoaded {
+		return
+	}
+	now := time.Now().UTC()
+	dir := a.resolveLogDir()
+	_ = os.MkdirAll(dir, 0o755)
+
+	// One-time migration from legacy single-file sync.log to daily JSONL files.
+	if strings.TrimSpace(a.logPath) != "" {
+		if legacyEntries := readJSONLFile(a.logPath, now.Add(-logRetention)); len(legacyEntries) > 0 {
+			for _, item := range legacyEntries {
+				norm := normalizeLogEntry(item, secrets)
+				encoded, err := json.Marshal(norm)
+				if err != nil {
+					continue
+				}
+				day := parseEntryDate(norm.Timestamp, now)
+				a.appendDailyFileLocked(day, append(encoded, '\n'))
+			}
+			_ = os.Remove(a.logPath)
+		} else if _, statErr := os.Stat(a.logPath); statErr == nil {
+			_ = os.Remove(a.logPath)
+		}
+	}
+
+	a.purgeExpiredLogFilesLocked(now)
+	a.lastPurgeDay = now.Format("2006-01-02")
+
+	cutoff := now.Add(-logRetention)
+	var ring []LogEntry
+	for _, fp := range a.listDailyLogFilesLocked() {
+		ring = append(ring, readJSONLFile(fp, cutoff)...)
+	}
+	if len(ring) > logRingCapacity {
+		ring = append([]LogEntry(nil), ring[len(ring)-logRingCapacity:]...)
+	}
+	a.logRing = ring
+	a.logLoaded = true
+}
+
+func (a *App) appendLogEntry(entry LogEntry) {
+	secrets := a.activeSecrets()
+	norm := normalizeLogEntry(entry, secrets)
+	encoded, err := json.Marshal(norm)
+	if err != nil {
+		return
+	}
+	line := append(encoded, '\n')
+	now := time.Now().UTC()
+	day := parseEntryDate(norm.Timestamp, now)
+	today := now.Format("2006-01-02")
+
+	a.logMu.Lock()
+	defer a.logMu.Unlock()
+
+	a.ensureLogsLoadedLocked(secrets)
+	if a.lastPurgeDay != today {
+		a.purgeExpiredLogFilesLocked(now)
+		a.lastPurgeDay = today
+	}
+
+	a.logRing = append(a.logRing, norm)
+	if len(a.logRing) > logRingCapacity {
+		a.logRing = append([]LogEntry(nil), a.logRing[len(a.logRing)-logRingCapacity:]...)
+	}
+
+	a.appendDailyFileLocked(day, line)
+}
+
+func (a *App) writeLog(level, category, message, details string) {
+	a.appendLogEntry(LogEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Level:     level,
+		Category:  category,
+		Module:    category,
+		Message:   message,
+		Details:   details,
+	})
+}
+
+func (a *App) readLogs() []LogEntry {
+	secrets := a.activeSecrets()
+	a.logMu.Lock()
+	defer a.logMu.Unlock()
+
+	a.ensureLogsLoadedLocked(secrets)
+	out := make([]LogEntry, len(a.logRing))
+	copy(out, a.logRing)
+	return out
+}
+
+func (a *App) readAllRetainedLogs() []LogEntry {
+	secrets := a.activeSecrets()
+	a.logMu.Lock()
+	defer a.logMu.Unlock()
+
+	a.ensureLogsLoadedLocked(secrets)
+	cutoff := time.Now().UTC().Add(-logRetention)
+	var out []LogEntry
+	for _, fp := range a.listDailyLogFilesLocked() {
+		out = append(out, readJSONLFile(fp, cutoff)...)
 	}
 	return out
 }
@@ -98,13 +398,443 @@ func (a *App) readLogs() []LogEntry {
 func (a *App) clearLogs() error {
 	a.logMu.Lock()
 	defer a.logMu.Unlock()
-	return os.WriteFile(a.logPath, []byte(""), 0o600)
+
+	a.logRing = nil
+	a.logLoaded = true
+	dir := a.resolveLogDir()
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, de := range entries {
+			if !de.IsDir() && dailyLogNameRe.MatchString(de.Name()) {
+				_ = os.Remove(filepath.Join(dir, de.Name()))
+			}
+		}
+	}
+	if strings.TrimSpace(a.logPath) != "" {
+		_ = os.Remove(a.logPath)
+	}
+	return nil
+}
+
+// --- RunTracer Structured Decision-Trace Engine ---
+
+// RunTrace captures correlated, multi-step operational and debug events under a shared run_id.
+type RunTrace struct {
+	app       *App
+	runID     string
+	module    string
+	trigger   string
+	dryRun    bool
+	startedAt time.Time
+}
+
+func runIDPrefixForModule(module string) string {
+	switch strings.ToUpper(strings.TrimSpace(module)) {
+	case "SYNC":
+		return "sync"
+	case "EVENT":
+		return "event"
+	case "CREDENTIALS":
+		return "cred"
+	case "AUTOMATE":
+		return "auto"
+	default:
+		clean := strings.ToLower(strings.TrimSpace(module))
+		var b strings.Builder
+		for _, r := range clean {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				b.WriteRune(r)
+			}
+			if b.Len() >= 8 {
+				break
+			}
+		}
+		if b.Len() == 0 {
+			return "run"
+		}
+		return b.String()
+	}
+}
+
+func generateRunID(module string, now time.Time) string {
+	var buf [2]byte
+	_, _ = rand.Read(buf[:])
+	return fmt.Sprintf("%s-%s-%s", runIDPrefixForModule(module), now.UTC().Format("20060102-150405"), hex.EncodeToString(buf[:]))
+}
+
+// StartRunTrace initializes a correlated RunTrace and emits its TRIGGER log entry.
+func (a *App) StartRunTrace(module, trigger string, dryRun bool) *RunTrace {
+	now := time.Now().UTC()
+	mod := strings.ToUpper(strings.TrimSpace(module))
+	if mod == "" {
+		mod = "SYSTEM"
+	}
+	trig := strings.TrimSpace(trigger)
+	if trig == "" {
+		trig = "manual"
+	}
+	tr := &RunTrace{
+		app:       a,
+		runID:     generateRunID(mod, now),
+		module:    mod,
+		trigger:   trig,
+		dryRun:    dryRun,
+		startedAt: now,
+	}
+	tr.app.appendLogEntry(LogEntry{
+		Timestamp: now.Format(time.RFC3339),
+		Level:     "INFO",
+		Category:  mod,
+		Module:    mod,
+		RunID:     tr.runID,
+		Step:      "TRIGGER",
+		DryRun:    dryRun,
+		Message:   fmt.Sprintf("Started %s run (trigger=%s)", mod, trig),
+		Meta: map[string]any{
+			"trigger": trig,
+			"dry_run": dryRun,
+		},
+	})
+	return tr
+}
+
+// RunID returns the unique correlation ID for this trace.
+func (t *RunTrace) RunID() string {
+	if t == nil {
+		return ""
+	}
+	return t.runID
+}
+
+// IsDryRun reports whether this trace is executing in Dry-Run simulation mode.
+func (t *RunTrace) IsDryRun() bool {
+	return t != nil && t.dryRun
+}
+
+// Step emits an INFO-level step entry in the run trace.
+func (t *RunTrace) Step(message, details string) {
+	if t == nil || t.app == nil {
+		return
+	}
+	t.app.appendLogEntry(LogEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Level:     "INFO",
+		Category:  t.module,
+		Module:    t.module,
+		RunID:     t.runID,
+		Step:      "STEP",
+		DryRun:    t.dryRun,
+		Message:   message,
+		Details:   details,
+	})
+}
+
+// DebugVar emits a DEBUG-level variable inspection entry when DebugLogging is enabled.
+func (t *RunTrace) DebugVar(name string, value any, reason string) {
+	if t == nil || t.app == nil || !t.app.isDebugLogging() {
+		return
+	}
+	meta := map[string]any{
+		"var":   name,
+		"value": value,
+	}
+	if strings.TrimSpace(reason) != "" {
+		meta["reason"] = reason
+	}
+	t.app.appendLogEntry(LogEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Level:     "DEBUG",
+		Category:  t.module,
+		Module:    t.module,
+		RunID:     t.runID,
+		Step:      "VAR",
+		DryRun:    t.dryRun,
+		Message:   fmt.Sprintf("%s = %v", name, value),
+		Details:   reason,
+		Meta:      meta,
+	})
+}
+
+// EvalRule logs rule evaluation outcome: INFO on MATCH, or DEBUG on non-match when DebugLogging is enabled.
+func (t *RunTrace) EvalRule(ruleName string, matched bool, reason string, meta map[string]any) {
+	if t == nil || t.app == nil {
+		return
+	}
+	if !matched && !t.app.isDebugLogging() {
+		return
+	}
+	level := "DEBUG"
+	outcome := "SKIP"
+	if matched {
+		level = "INFO"
+		outcome = "MATCH"
+	}
+	merged := make(map[string]any, len(meta)+2)
+	for k, v := range meta {
+		merged[k] = v
+	}
+	merged["rule"] = ruleName
+	merged["matched"] = matched
+
+	t.app.appendLogEntry(LogEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Level:     level,
+		Category:  t.module,
+		Module:    t.module,
+		RunID:     t.runID,
+		Step:      "EVAL_RULE",
+		DryRun:    t.dryRun,
+		Message:   fmt.Sprintf("Rule %s: %s", ruleName, outcome),
+		Details:   reason,
+		Meta:      merged,
+	})
+}
+
+// APICall logs an external/internal HTTP call with timing. 2xx calls are DEBUG (only when DebugLogging is on); failures are WARN/ERROR.
+func (t *RunTrace) APICall(service, method, endpoint string, statusCode int, durationMs int64, err error) {
+	if t == nil || t.app == nil {
+		return
+	}
+	isSuccess := err == nil && statusCode >= 200 && statusCode < 300
+	if isSuccess && !t.app.isDebugLogging() {
+		return
+	}
+
+	level := "DEBUG"
+	if !isSuccess {
+		if err == nil && statusCode >= 400 && statusCode < 500 {
+			level = "WARN"
+		} else if statusCode == 429 {
+			level = "WARN"
+		} else {
+			level = "ERROR"
+		}
+	}
+
+	details := ""
+	if err != nil {
+		details = err.Error()
+	}
+
+	msg := fmt.Sprintf("%s %s %s -> HTTP %d (%dms)", service, method, endpoint, statusCode, durationMs)
+	if statusCode == 0 && err != nil {
+		msg = fmt.Sprintf("%s %s %s -> failed (%dms)", service, method, endpoint, durationMs)
+	}
+
+	t.app.appendLogEntry(LogEntry{
+		Timestamp:  time.Now().UTC().Format(time.RFC3339),
+		Level:      level,
+		Category:   t.module,
+		Module:     t.module,
+		RunID:      t.runID,
+		Step:       "API_CALL",
+		DurationMs: durationMs,
+		DryRun:     t.dryRun,
+		Message:    msg,
+		Details:    details,
+		Meta: map[string]any{
+			"service":     service,
+			"method":      method,
+			"endpoint":    endpoint,
+			"status_code": statusCode,
+		},
+	})
+}
+
+// DryRunAction records a simulated write action with dry_run=true without mutating Silo.
+func (t *RunTrace) DryRunAction(action, target, details string) {
+	if t == nil || t.app == nil {
+		return
+	}
+	t.app.appendLogEntry(LogEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Level:     "INFO",
+		Category:  t.module,
+		Module:    t.module,
+		RunID:     t.runID,
+		Step:      "DRY_RUN",
+		DryRun:    true,
+		Message:   fmt.Sprintf("[DRY-RUN] %s: %s", action, target),
+		Details:   details,
+		Meta: map[string]any{
+			"action": action,
+			"target": target,
+		},
+	})
+}
+
+// Warn emits a WARN-level entry in the run trace.
+func (t *RunTrace) Warn(message, details string) {
+	if t == nil || t.app == nil {
+		return
+	}
+	t.app.appendLogEntry(LogEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Level:     "WARN",
+		Category:  t.module,
+		Module:    t.module,
+		RunID:     t.runID,
+		Step:      "WARN",
+		DryRun:    t.dryRun,
+		Message:   message,
+		Details:   details,
+	})
+}
+
+// Error emits an ERROR-level entry in the run trace.
+func (t *RunTrace) Error(message, details string) {
+	if t == nil || t.app == nil {
+		return
+	}
+	t.app.appendLogEntry(LogEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Level:     "ERROR",
+		Category:  t.module,
+		Module:    t.module,
+		RunID:     t.runID,
+		Step:      "ERROR",
+		DryRun:    t.dryRun,
+		Message:   message,
+		Details:   details,
+	})
+}
+
+// Finish emits the terminal COMPLETE entry with total elapsed duration_ms.
+func (t *RunTrace) Finish(summary string, err error) {
+	if t == nil || t.app == nil {
+		return
+	}
+	durMs := time.Since(t.startedAt).Milliseconds()
+	if durMs < 0 {
+		durMs = 0
+	}
+	level := "INFO"
+	details := ""
+	if err != nil {
+		level = "ERROR"
+		details = err.Error()
+	}
+	t.app.appendLogEntry(LogEntry{
+		Timestamp:  time.Now().UTC().Format(time.RFC3339),
+		Level:      level,
+		Category:   t.module,
+		Module:     t.module,
+		RunID:      t.runID,
+		Step:       "COMPLETE",
+		DurationMs: durMs,
+		DryRun:     t.dryRun,
+		Message:    summary,
+		Details:    details,
+	})
+}
+
+// BuildDebugDownloadLog formats all retained diagnostic logs with full operational context
+// (titles, list names, collection IDs, variables, rule evaluations) and credential-only redaction.
+func (a *App) BuildDebugDownloadLog() string {
+	entries := a.readAllRetainedLogs()
+	secrets := a.activeSecrets()
+	creds, checkedAt := a.SnapshotCredentials()
+
+	a.mu.RLock()
+	debugOn := a.state.DebugLogging
+	dryRunOn := a.state.DryRunMode
+	autoEvent := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
+	totalLists := len(a.state.CachedLists)
+	activeCount := 0
+	for _, r := range a.state.Rules {
+		if r != nil && r.Enabled {
+			activeCount++
+		}
+	}
+	plan := a.state.RateLimit.Plan
+	if plan == "" {
+		plan = "unknown"
+	}
+	sched := a.cachedSched
+	a.mu.RUnlock()
+
+	credParts := make([]string, 0, len(creds))
+	for _, c := range creds {
+		credParts = append(credParts, fmt.Sprintf("%s=%s", c.ID, c.Status))
+	}
+	if checkedAt == "" {
+		checkedAt = "never"
+	}
+
+	schedSummary := "manual"
+	if sched.Found {
+		if sched.Enabled {
+			if sched.TriggerType == "interval" && sched.IntervalMs > 0 {
+				schedSummary = fmt.Sprintf("interval_%dm (enabled=true)", sched.IntervalMs/60000)
+			} else {
+				schedSummary = fmt.Sprintf("%s (enabled=true)", sched.TriggerType)
+			}
+		} else {
+			schedSummary = "manual (enabled=false)"
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString("=== Nexus Raw Debug Log ===\n")
+	sb.WriteString(fmt.Sprintf("Generated: %s\n", time.Now().UTC().Format(time.RFC3339)))
+	sb.WriteString(fmt.Sprintf("Plugin: %s v%s (%s/%s)\n", pluginID, pluginVersion, goruntime.GOOS, goruntime.GOARCH))
+	sb.WriteString(fmt.Sprintf("Flags: debug_logging=%v | dry_run_mode=%v | auto_sync_on_event=%v\n", debugOn, dryRunOn, autoEvent))
+	sb.WriteString(fmt.Sprintf("Credentials (%s): %s\n", checkedAt, strings.Join(credParts, ", ")))
+	sb.WriteString(fmt.Sprintf("Schedule: %s | Active Rules: %d/%d | MDBList Plan: %s\n", schedSummary, activeCount, totalLists, plan))
+	sb.WriteString(fmt.Sprintf("Entries: %d (14-day daily JSONL retention, credential-only redaction)\n", len(entries)))
+	sb.WriteString("====================================================\n\n")
+
+	if len(entries) == 0 {
+		sb.WriteString("(No retained log entries recorded)\n")
+		return sb.String()
+	}
+
+	for _, e := range entries {
+		mod := e.Module
+		if mod == "" {
+			mod = e.Category
+		}
+		if mod == "" {
+			mod = "SYSTEM"
+		}
+		var line strings.Builder
+		line.WriteString(fmt.Sprintf("%s [%s] [%s]", e.Timestamp, e.Level, mod))
+		if e.RunID != "" {
+			line.WriteString(fmt.Sprintf(" [run=%s]", e.RunID))
+		}
+		if e.Step != "" {
+			line.WriteString(fmt.Sprintf(" [step=%s]", e.Step))
+		}
+		if e.DurationMs > 0 {
+			line.WriteString(fmt.Sprintf(" [%dms]", e.DurationMs))
+		}
+		if e.DryRun {
+			line.WriteString(" [DRY-RUN]")
+		}
+		line.WriteString(" ")
+		line.WriteString(maskSecretsWithKnown(e.Message, secrets))
+		if det := maskSecretsWithKnown(e.Details, secrets); det != "" {
+			line.WriteString(" | ")
+			line.WriteString(det)
+		}
+		if len(e.Meta) > 0 {
+			cleanMeta := sanitizeMetaMap(e.Meta, secrets)
+			if rawMeta, err := json.Marshal(cleanMeta); err == nil {
+				line.WriteString(" | meta=")
+				line.WriteString(maskSecretsWithKnown(string(rawMeta), secrets))
+			}
+		}
+		line.WriteString("\n")
+		sb.WriteString(line.String())
+	}
+
+	return sb.String()
 }
 
 // BuildAnonymizedReportLog formats the last 24 hours of logs with credentials, list titles,
 // collection IDs, and local network addresses redacted for safe GitHub issue reporting.
 func (a *App) BuildAnonymizedReportLog() string {
 	entries := a.readLogs()
+	secrets := a.activeSecrets()
 	cutoff := time.Now().UTC().Add(-24 * time.Hour)
 
 	a.mu.RLock()
@@ -188,7 +918,7 @@ func (a *App) BuildAnonymizedReportLog() string {
 
 	var recent []LogEntry
 	for _, e := range entries {
-		if ts, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && ts.Before(cutoff) {
+		if ts, ok := parseEntryTime(e.Timestamp); ok && ts.Before(cutoff) {
 			continue
 		}
 		recent = append(recent, e)
@@ -219,7 +949,7 @@ func (a *App) BuildAnonymizedReportLog() string {
 	reColRef := regexp.MustCompile(`(?i)(collection |collections/|id=)(\d{10,})`)
 
 	cleanLine := func(s string) string {
-		out := maskSecrets(s)
+		out := maskSecretsWithKnown(s, secrets)
 		out = reParenID.ReplaceAllStringFunc(out, func(m string) string {
 			parts := reParenID.FindStringSubmatch(m)
 			idNum, _ := strconv.Atoi(parts[1])
@@ -256,12 +986,16 @@ func (a *App) BuildAnonymizedReportLog() string {
 	}
 
 	for _, e := range recent {
+		mod := e.Module
+		if mod == "" {
+			mod = e.Category
+		}
 		msg := cleanLine(e.Message)
 		det := cleanLine(e.Details)
 		if det != "" {
-			sb.WriteString(fmt.Sprintf("%s [%s] [%s] %s | %s\n", e.Timestamp, e.Level, e.Category, msg, det))
+			sb.WriteString(fmt.Sprintf("%s [%s] [%s] %s | %s\n", e.Timestamp, e.Level, mod, msg, det))
 		} else {
-			sb.WriteString(fmt.Sprintf("%s [%s] [%s] %s\n", e.Timestamp, e.Level, e.Category, msg))
+			sb.WriteString(fmt.Sprintf("%s [%s] [%s] %s\n", e.Timestamp, e.Level, mod, msg))
 		}
 	}
 	return sb.String()

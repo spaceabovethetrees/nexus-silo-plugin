@@ -19,6 +19,7 @@
     <div class="top-nav">
       <a id="backLink" class="back-link" href="/admin/plugins">← Back to Silo</a>
       <div class="top-controls">
+        <button type="button" id="dryRunTopbarPill" class="dry-run-pill hidden" onclick="openMasterSettingsGeneral()" title="Dry-Run / Simulation Mode active">DRY-RUN</button>
         <button type="button" id="heroCycleBtn" class="sm hero-ctl-btn" onclick="cycleHeroBackdrop()" style="display:none;" aria-label="Cycle background artwork">↻</button>
         <button type="button" id="heroToggleBtn" class="sm hero-ctl-btn" onclick="toggleHeroBackdrop()" aria-pressed="true" aria-label="Toggle background artwork">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2.5-2.5L3 19"/></svg>
@@ -167,7 +168,7 @@
       <p id="reqCredGateBody" class="supporter-gate-body">MDBList API Key and Silo Server API Key are required. Please provide valid credentials in Nexus Plugin Settings before opening Nexus.</p>
       <div id="reqCredGateList" class="req-cred-gate-list"></div>
       <div class="req-cred-gate-actions">
-        <a id="reqCredGateSettingsBtn" class="supporter-gate-cta" href="/admin/plugins">Nexus Plugin Settings ↗</a>
+        <a id="reqCredGateSettingsBtn" class="supporter-gate-cta" href="/admin/plugins/community.nexus">Nexus Plugin Settings ↗</a>
         <button type="button" id="reqCredGateRecheckBtn" class="req-cred-recheck-btn" onclick="recheckCredentialsFromGate()">Re-check credentials</button>
       </div>
     </div>
@@ -196,7 +197,7 @@
     </div>
   </div>
 
-  <!-- Fullscreen 7-Day Debug Log Modal -->
+  <!-- Fullscreen 14-Day Debug Log Modal -->
   <div id="logsModal" class="modal-backdrop" onclick="if(event.target===this) closeLogsModal()">
     <div class="modal-box" role="dialog" aria-modal="true">
       <div class="modal-head">
@@ -205,17 +206,27 @@
           <p id="lblLogSubtitle"></p>
         </div>
         <div class="modal-head-actions">
+          <div class="log-debug-toggle">
+            <span id="lblLogDebugToggle">Debug Logging</span>
+            <button type="button" id="swLogDebugLogging" role="switch" aria-checked="false" class="silo-switch sm" onclick="toggleDebugLogging()" aria-labelledby="lblLogDebugToggle"></button>
+          </div>
+          <button type="button" class="sm primary" id="btnLogDownloadDebug" onclick="downloadDebugLog()">Download Debug Log</button>
           <button class="sm" id="btnLogRefresh" onclick="loadLogs()"></button>
           <button class="sm" id="btnLogExportLog" onclick="exportLogs('log')"></button>
           <button class="sm" id="btnLogExportJson" onclick="exportLogs('json')"></button>
           <button class="sm" id="btnLogClear" onclick="clearLogs()"></button>
-          <button class="sm primary" id="btnLogClose" onclick="closeLogsModal()"></button>
+          <button class="sm" id="btnLogClose" onclick="closeLogsModal()"></button>
         </div>
       </div>
       <div class="modal-tools">
         <div class="modal-tools-left">
           <select id="logLevelFilter" onchange="renderLogs()"></select>
+          <select id="logModuleFilter" onchange="renderLogs()"></select>
           <input type="text" id="logSearchInput" oninput="renderLogs()" />
+          <div id="logRunFilterChip" class="log-run-chip hidden">
+            <span id="logRunFilterLabel"></span>
+            <button type="button" id="btnLogRunFilterClear" class="log-run-chip-clear" aria-label="Clear run filter" onclick="clearLogRunFilter()">×</button>
+          </div>
         </div>
         <div id="logCountInfo" class="log-count-info"></div>
       </div>
@@ -318,10 +329,36 @@
           <button type="button" id="masterTabAbout" class="master-nav-item" onclick="switchMasterTab('about')">About</button>
         </aside>
         <div class="master-settings-content">
-          <div id="masterPanelGeneral" class="master-panel master-empty-panel hidden">
+          <div id="masterPanelGeneral" class="master-panel master-scroll-panel hidden">
             <div class="master-panel-head">
               <h3 id="generalPanelTitle">General</h3>
-              <p id="generalPanelSub" class="master-panel-sub">General plugin preferences will appear here.</p>
+              <p id="generalPanelSub" class="master-panel-sub">Configure diagnostic tracing and safe Dry-Run simulation mode.</p>
+            </div>
+
+            <div class="studio-section general-setting-card">
+              <div class="general-card-row">
+                <div class="general-card-copy">
+                  <div class="general-card-title-row">
+                    <span id="generalDebugTitle" class="general-card-title">Debug Logging</span>
+                    <span id="generalDebugBadge" class="badge general-status-badge">Off</span>
+                  </div>
+                  <p id="generalDebugDesc" class="general-card-desc">Record verbose DEBUG traces including variable values, rule evaluation reasons, and API call timings. Only credentials and API keys are redacted.</p>
+                </div>
+                <button type="button" id="swGeneralDebugLogging" role="switch" aria-checked="false" class="silo-switch" onclick="toggleDebugLogging()" aria-labelledby="generalDebugTitle"></button>
+              </div>
+            </div>
+
+            <div class="studio-section general-setting-card">
+              <div class="general-card-row">
+                <div class="general-card-copy">
+                  <div class="general-card-title-row">
+                    <span id="generalDryRunTitle" class="general-card-title">Dry-Run / Simulation Mode</span>
+                    <span id="generalDryRunBadge" class="badge general-status-badge">Off</span>
+                  </div>
+                  <p id="generalDryRunDesc" class="general-card-desc">Run full syncs, library matching, and rule evaluation normally without modifying Silo collections, items, ordering, or posters.</p>
+                </div>
+                <button type="button" id="swGeneralDryRunMode" role="switch" aria-checked="false" class="silo-switch" onclick="toggleDryRunMode()" aria-labelledby="generalDryRunTitle"></button>
+              </div>
             </div>
           </div>
 
@@ -646,7 +683,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.3.0-beta.7</span>
+                    <span id="aboutVersionBadge" class="badge">v1.4.0-beta.1</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

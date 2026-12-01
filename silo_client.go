@@ -11,9 +11,21 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
+	"time"
 )
 
 func (a *App) siloRequest(ctx context.Context, method, path string, body any, headers map[string]string) ([]byte, int, error) {
+	return a.siloRequestWithTrace(ctx, nil, method, path, body, headers)
+}
+
+func (a *App) siloRequestWithTrace(ctx context.Context, trace *RunTrace, method, path string, body any, headers map[string]string) ([]byte, int, error) {
+	if a.isDryRunMode() && method != http.MethodGet && method != http.MethodHead && strings.Contains(path, "/collections") {
+		if trace != nil {
+			trace.DryRunAction(method, path, "blocked mutating Silo collection write in Dry-Run mode")
+		}
+		return nil, http.StatusPreconditionFailed, fmt.Errorf("dry-run mode active: blocked %s %s", method, path)
+	}
+
 	baseURL := a.resolveSiloBaseURL()
 	a.mu.RLock()
 	apiKey := a.state.SiloAPIKey
@@ -44,18 +56,33 @@ func (a *App) siloRequest(ctx context.Context, method, path string, body any, he
 		req.Header.Set(k, v)
 	}
 
+	callStart := time.Now()
 	resp, err := a.siloCli.Do(req)
+	durMs := time.Since(callStart).Milliseconds()
 	if err != nil {
+		if trace != nil {
+			trace.APICall("SILO", method, path, 0, durMs, err)
+		}
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if trace != nil {
+			trace.APICall("SILO", method, path, resp.StatusCode, durMs, err)
+		}
 		return nil, resp.StatusCode, err
 	}
 	if resp.StatusCode >= 400 {
-		return respBytes, resp.StatusCode, fmt.Errorf("Silo %s %s -> HTTP %d: %s", method, path, resp.StatusCode, string(respBytes))
+		apiErr := fmt.Errorf("Silo %s %s -> HTTP %d: %s", method, path, resp.StatusCode, string(respBytes))
+		if trace != nil {
+			trace.APICall("SILO", method, path, resp.StatusCode, durMs, apiErr)
+		}
+		return respBytes, resp.StatusCode, apiErr
+	}
+	if trace != nil {
+		trace.APICall("SILO", method, path, resp.StatusCode, durMs, nil)
 	}
 	return respBytes, resp.StatusCode, nil
 }
@@ -63,6 +90,9 @@ func (a *App) siloRequest(ctx context.Context, method, path string, body any, he
 // UploadCollectionPoster uploads a JPEG poster image to Silo via PUT /api/v2/admin/collections/{id}/poster
 // using multipart/form-data field "image" as defined in Silo's OpenAPI specification.
 func (a *App) UploadCollectionPoster(ctx context.Context, colID string, jpegBytes []byte) (bool, string, error) {
+	if a.isDryRunMode() {
+		return false, "", fmt.Errorf("dry-run mode active: blocked poster upload to collection %s", colID)
+	}
 	if strings.TrimSpace(colID) == "" {
 		return false, "", fmt.Errorf("collection id is required")
 	}
@@ -126,6 +156,12 @@ func (a *App) UploadCollectionPoster(ctx context.Context, colID string, jpegByte
 // DeleteCollectionPoster removes a custom poster on a Silo collection via DELETE /api/v2/admin/collections/{id}/image?type=poster.
 func (a *App) DeleteCollectionPoster(ctx context.Context, colID string) error {
 	if strings.TrimSpace(colID) == "" {
+		return nil
+	}
+	if a.isDryRunMode() {
+		trace := a.StartRunTrace("POSTER", "delete_poster", true)
+		trace.DryRunAction("DELETE_POSTER", colID, "blocked poster deletion in Dry-Run simulation mode")
+		trace.Finish("Simulated poster deletion (Dry-Run)", nil)
 		return nil
 	}
 	path := "/api/v2/admin/collections/" + url.PathEscape(colID) + "/image?type=poster"
@@ -367,6 +403,11 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 		origDescs[l.ID] = listUpstreamDescription(l, true)
 	}
 
+	type pendingLog struct {
+		level, category, msg string
+	}
+	var pendingLogs []pendingLog
+
 	changed := false
 	for _, r := range a.state.Rules {
 		if r == nil || r.SiloCollectionID == "" {
@@ -383,7 +424,7 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 				r.DeletedInSilo = true
 			}
 			changed = true
-			a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Collection %s for list #%d was deleted in Silo; sync disabled", oldID, r.ListID), "")
+			pendingLogs = append(pendingLogs, pendingLog{"WARN", "COLLECTION", fmt.Sprintf("Collection %s for list #%d was deleted in Silo; sync disabled", oldID, r.ListID)})
 			continue
 		}
 
@@ -395,7 +436,7 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 		if !r.PendingLibraryPush && len(cm.LibraryIDs) > 0 && !sameStringSet(r.LibraryIDs, cm.LibraryIDs) {
 			r.LibraryIDs = append([]string(nil), cm.LibraryIDs...)
 			changed = true
-			a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted library selection %v from Silo for list #%d", cm.LibraryIDs, r.ListID), "")
+			pendingLogs = append(pendingLogs, pendingLog{"INFO", "COLLECTION", fmt.Sprintf("Adopted library selection %v from Silo for list #%d", cm.LibraryIDs, r.ListID)})
 		}
 
 		if !r.PendingTitlePush && cm.Title != "" {
@@ -417,7 +458,7 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 					r.PendingPosterPush = true
 				}
 				changed = true
-				a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted collection title '%s' from Silo for list #%d", cm.Title, r.ListID), "")
+				pendingLogs = append(pendingLogs, pendingLog{"INFO", "COLLECTION", fmt.Sprintf("Adopted collection title '%s' from Silo for list #%d", cm.Title, r.ListID)})
 			}
 		}
 
@@ -449,7 +490,7 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 					}
 					r.LastSyncedDescription = cm.Description
 					changed = true
-					a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Adopted collection description update from Silo for list #%d", r.ListID), "")
+					pendingLogs = append(pendingLogs, pendingLog{"INFO", "COLLECTION", fmt.Sprintf("Adopted collection description update from Silo for list #%d", r.ListID)})
 				}
 			}
 		}
@@ -458,6 +499,9 @@ func (a *App) ReconcileSiloCollections(ctx context.Context) map[string]string {
 		_ = a.saveStateLocked()
 	}
 	a.mu.Unlock()
+	for _, pl := range pendingLogs {
+		a.writeLog(pl.level, pl.category, pl.msg, "")
+	}
 	return byMgmtKey
 }
 
@@ -470,6 +514,13 @@ func (a *App) DeleteSiloCollection(ctx context.Context, listID int) error {
 		colID = rule.SiloCollectionID
 	}
 	a.mu.RUnlock()
+
+	if a.isDryRunMode() {
+		trace := a.StartRunTrace("SYNC", "delete_collection", true)
+		trace.DryRunAction("DELETE_COLLECTION", fmt.Sprintf("list #%d (collection=%s)", listID, colID), "blocked collection deletion in Dry-Run simulation mode")
+		trace.Finish("Simulated collection deletion (Dry-Run)", nil)
+		return nil
+	}
 
 	if colID == "" {
 		byKey := a.ReconcileSiloCollections(ctx)
@@ -507,6 +558,10 @@ func (a *App) DeleteSiloCollection(ctx context.Context, listID int) error {
 }
 
 func (a *App) buildSiloCatalogIndex(ctx context.Context) ([]siloCatalogItem, error) {
+	return a.buildSiloCatalogIndexWithTrace(ctx, nil)
+}
+
+func (a *App) buildSiloCatalogIndexWithTrace(ctx context.Context, trace *RunTrace) ([]siloCatalogItem, error) {
 	var all []siloCatalogItem
 	for _, mediaType := range []string{"movie", "series"} {
 		cursor := ""
@@ -517,7 +572,7 @@ func (a *App) buildSiloCatalogIndex(ctx context.Context) ([]siloCatalogItem, err
 			if cursor != "" {
 				q.Set("cursor", cursor)
 			}
-			raw, _, err := a.siloRequest(ctx, http.MethodGet, "/api/v2/admin/catalog/items?"+q.Encode(), nil, nil)
+			raw, _, err := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/admin/catalog/items?"+q.Encode(), nil, nil)
 			if err != nil {
 				return nil, err
 			}

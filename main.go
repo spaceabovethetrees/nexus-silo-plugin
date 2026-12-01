@@ -26,12 +26,15 @@ var embeddedUI embed.FS
 var embeddedChangelog string
 
 const (
-	pluginID        = "community.nexus"
-	pluginVersion   = "1.3.0-beta.7"
-	mdblistBase     = "https://api.mdblist.com"
-	logRetention    = 7 * 24 * time.Hour
-	maxLogFileBytes = 2 * 1024 * 1024
-	eventDebounce   = 15 * time.Second
+	pluginID         = "community.nexus"
+	pluginVersion    = "1.4.0-beta.1"
+	mdblistBase      = "https://api.mdblist.com"
+	logRetention     = 14 * 24 * time.Hour
+	logRetentionDays = 14
+	maxLogFileBytes  = 2 * 1024 * 1024
+	maxDailyLogBytes = 25 * 1024 * 1024
+	logRingCapacity  = 2500
+	eventDebounce    = 15 * time.Second
 )
 
 func loadManifest() (*pluginv1.PluginManifest, error) {

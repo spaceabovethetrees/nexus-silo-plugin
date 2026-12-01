@@ -91,11 +91,17 @@ const WatchlistListID = -1
 
 // LogEntry represents a single persisted diagnostic log record.
 type LogEntry struct {
-	Timestamp string `json:"timestamp"`
-	Level     string `json:"level"`    // "INFO", "WARN", "ERROR"
-	Category  string `json:"category"` // "SYNC", "REFRESH", "API", "COLLECTION", "CONFIG", "EVENT"
-	Message   string `json:"message"`
-	Details   string `json:"details,omitempty"`
+	Timestamp  string         `json:"timestamp"`
+	Level      string         `json:"level"`                 // "DEBUG", "INFO", "WARN", "ERROR"
+	Category   string         `json:"category"`              // Legacy category or module mirror
+	Module     string         `json:"module,omitempty"`      // "SYNC", "AUTOMATE", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG", "SYSTEM"
+	RunID      string         `json:"run_id,omitempty"`      // e.g. "sync-20261201-141005-a3f1"
+	Step       string         `json:"step,omitempty"`        // e.g. "TRIGGER", "EVAL_RULE", "VAR", "API_CALL", "DRY_RUN", "COMPLETE"
+	DurationMs int64          `json:"duration_ms,omitempty"` // Execution or call duration in ms
+	DryRun     bool           `json:"dry_run,omitempty"`     // True when simulated in Dry-Run mode
+	Message    string         `json:"message"`
+	Details    string         `json:"details,omitempty"`
+	Meta       map[string]any `json:"meta,omitempty"`
 }
 
 // RateLimitInfo tracks MDBList daily API quota usage and reset timing.
@@ -451,6 +457,8 @@ type PluginState struct {
 	TMDBAPIKey           string                      `json:"tmdb_api_key,omitempty"`
 	SiloBaseURL          string                      `json:"silo_base_url"`
 	AutoSyncOnEvent      *bool                       `json:"auto_sync_on_event"`
+	DebugLogging         bool                        `json:"debug_logging"`
+	DryRunMode           bool                        `json:"dry_run_mode"`
 	PosterSettings       PosterMasterSettings        `json:"poster_settings"`
 	TMDBSettings         TMDBBackdropSettings        `json:"tmdb_settings"`
 	HeroBackdropCache    []HeroBackdrop              `json:"hero_backdrop_cache,omitempty"`
@@ -535,6 +543,8 @@ type StateResponse struct {
 	Credentials            []CredentialStatus          `json:"credentials"`
 	CredentialsCheckedAt   string                      `json:"credentials_checked_at"`
 	AutoSyncOnEvent        bool                        `json:"auto_sync_on_event"`
+	DebugLogging           bool                        `json:"debug_logging"`
+	DryRunMode             bool                        `json:"dry_run_mode"`
 	PosterSettings         PosterMasterSettings        `json:"poster_settings"`
 	TMDBSettings           TMDBBackdropSettings        `json:"tmdb_settings"`
 	BuiltinPosterTemplates []PosterTemplate            `json:"builtin_poster_templates"`

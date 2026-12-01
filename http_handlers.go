@@ -129,6 +129,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			Credentials:            creds,
 			CredentialsCheckedAt:   checkedAt,
 			AutoSyncOnEvent:        a.isAutoSyncOnEventEnabled(),
+			DebugLogging:           a.state.DebugLogging,
+			DryRunMode:             a.state.DryRunMode,
 			PosterSettings:         normalizePosterMasterSettings(a.state.PosterSettings),
 			TMDBSettings:           normalizeTMDBBackdropSettings(a.state.TMDBSettings),
 			BuiltinPosterTemplates: BuiltinPosterTemplates(),
@@ -162,28 +164,61 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			AutoSyncOnEvent *bool `json:"auto_sync_on_event"`
+			DebugLogging    *bool `json:"debug_logging"`
+			DryRunMode      *bool `json:"dry_run_mode"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		a.mu.Lock()
-		prev := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
+		prevAuto := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
+		prevDebug := a.state.DebugLogging
+		prevDryRun := a.state.DryRunMode
+
 		if body.AutoSyncOnEvent != nil {
 			a.state.AutoSyncOnEvent = body.AutoSyncOnEvent
 		}
-		val := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
-		changed := prev != val
-		if changed {
+		if body.DebugLogging != nil {
+			a.state.DebugLogging = *body.DebugLogging
+		}
+		if body.DryRunMode != nil {
+			a.state.DryRunMode = *body.DryRunMode
+		}
+
+		autoVal := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
+		debugVal := a.state.DebugLogging
+		dryRunVal := a.state.DryRunMode
+
+		autoChanged := prevAuto != autoVal
+		debugChanged := prevDebug != debugVal
+		dryRunChanged := prevDryRun != dryRunVal
+		if autoChanged || dryRunChanged {
 			a.cacheEpoch++
 		}
-		_ = a.saveStateLocked()
+		err := a.saveStateLocked()
 		a.mu.Unlock()
-		if changed {
-			a.enqueueJob(JobRequest{Kind: "posters", SingleListID: 0})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
-		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Auto-sync on Silo library event set to %v", val), "")
-		w.WriteHeader(http.StatusNoContent)
+		if autoChanged {
+			a.enqueueJob(JobRequest{Kind: "posters", SingleListID: 0})
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Auto-sync on Silo library event set to %v", autoVal), "")
+		}
+		if debugChanged {
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Debug logging set to %v", debugVal), "")
+		}
+		if dryRunChanged {
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Dry-Run simulation mode set to %v", dryRunVal), "")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                 true,
+			"auto_sync_on_event": autoVal,
+			"debug_logging":      debugVal,
+			"dry_run_mode":       dryRunVal,
+		})
 	})
 
 	mux.HandleFunc("POST /api/schedule", func(w http.ResponseWriter, r *http.Request) {
@@ -410,6 +445,15 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		report := a.BuildAnonymizedReportLog()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"report": report})
+	})
+
+	mux.HandleFunc("GET /api/logs/debug-download", func(w http.ResponseWriter, r *http.Request) {
+		content := a.BuildDebugDownloadLog()
+		filename := fmt.Sprintf("nexus-debug-log-%s.log", time.Now().UTC().Format("2006-01-02"))
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_, _ = w.Write([]byte(content))
 	})
 
 	mux.HandleFunc("GET /api/changelog", func(w http.ResponseWriter, r *http.Request) {
@@ -718,6 +762,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 				http.Error(w, err.Error(), http.StatusBadGateway)
 				return
 			}
+		}
+
+		if a.isDryRunMode() {
+			w.WriteHeader(http.StatusNoContent)
+			return
 		}
 
 		a.mu.Lock()

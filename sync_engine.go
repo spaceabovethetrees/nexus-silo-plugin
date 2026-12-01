@@ -38,6 +38,10 @@ type App struct {
 	startupPosterOnce     sync.Once
 	statePath             string
 	logPath               string
+	logDir                string
+	logLoaded             bool
+	lastPurgeDay          string
+	logRing               []LogEntry
 	mdblistBaseURL        string
 	tmdbBaseURL           string
 	tmdbImgBase           string
@@ -79,6 +83,7 @@ func NewApp(logger hclog.Logger) *App {
 	app := &App{
 		statePath:             filepath.Join(dir, "state.json"),
 		logPath:               filepath.Join(dir, "sync.log"),
+		logDir:                filepath.Join(dir, "logs"),
 		httpCli:               &http.Client{Timeout: 12 * time.Second},
 		siloCli:               &http.Client{Timeout: 10 * time.Second},
 		logger:                logger,
@@ -274,12 +279,21 @@ func (a *App) ScheduleDebouncedEventSync(eventID, eventName string) {
 
 		if !hasActive || !a.areRequiredCredentialsValid() {
 			if hasActive && !a.areRequiredCredentialsValid() {
-				a.writeLog("WARN", "EVENT", fmt.Sprintf("Paused event sync (%s): required credentials are not valid", eventName), "")
+				trace := a.StartRunTrace("EVENT", eventName, a.isDryRunMode())
+				trace.DebugVar("event_id", eventID, "incoming Silo event")
+				trace.EvalRule("required_credentials", false, "required credentials are not valid", nil)
+				trace.Warn(fmt.Sprintf("Paused event sync (%s): required credentials are not valid", eventName), "")
+				trace.Finish("Paused event sync: invalid required credentials", nil)
 			}
 			return
 		}
 
-		a.writeLog("INFO", "EVENT", fmt.Sprintf("Auto-sync triggered by Silo event (%s)", eventName), "debounce=15s")
+		trace := a.StartRunTrace("EVENT", eventName, a.isDryRunMode())
+		trace.DebugVar("event_id", eventID, "incoming Silo event")
+		trace.DebugVar("auto_sync_on_event", true, "debounced 15s library event trigger")
+		trace.EvalRule("auto_sync_event", true, "library event triggered debounced sync", map[string]any{"event_name": eventName, "debounce_sec": int(eventDebounce.Seconds())})
+		trace.Step(fmt.Sprintf("Auto-sync triggered by Silo event (%s)", eventName), "debounce=15s")
+		trace.Finish("Queued debounced event_sync job", nil)
 		a.enqueueJob(JobRequest{Kind: "event_sync", Trigger: "event"})
 	}()
 }
@@ -323,6 +337,7 @@ func fallbackCollectionTitle(desiredTitle string, listID int, attempt int) strin
 
 func (a *App) saveCollectionWithFallback(
 	ctx context.Context,
+	trace *RunTrace,
 	colID string,
 	rule *ListSyncRule,
 	desiredTitle string,
@@ -361,7 +376,7 @@ func (a *App) saveCollectionWithFallback(
 		}
 		payload["title"] = candidateTitle
 
-		respRaw, _, err := a.siloRequest(ctx, method, path, payload, headers)
+		respRaw, _, err := a.siloRequestWithTrace(ctx, trace, method, path, payload, headers)
 		if err != nil {
 			lastErr = err
 			if !isDuplicateCollectionTitleError(err) {
@@ -403,9 +418,19 @@ func (a *App) saveCollectionWithFallback(
 			if isCreate {
 				action = "created"
 			}
-			a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Collection title '%s' already existed in Silo; %s as '%s' (list #%d)", desiredTitle, action, candidateTitle, rule.ListID), "")
+			msg := fmt.Sprintf("Collection title '%s' already existed in Silo; %s as '%s' (list #%d)", desiredTitle, action, candidateTitle, rule.ListID)
+			if trace != nil {
+				trace.Warn(msg, "")
+			} else {
+				a.writeLog("WARN", "COLLECTION", msg, "")
+			}
 		} else if isCreate {
-			a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Created Silo collection '%s' (id=%s)", candidateTitle, colID), "")
+			msg := fmt.Sprintf("Created Silo collection '%s' (id=%s)", candidateTitle, colID)
+			if trace != nil {
+				trace.Step(msg, "")
+			} else {
+				a.writeLog("INFO", "COLLECTION", msg, "")
+			}
 		}
 
 		return colID, candidateTitle, nil
@@ -435,7 +460,11 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 	}
 
 	start := time.Now()
-	a.writeLog("INFO", "SYNC", fmt.Sprintf("Starting sync (trigger=%s, single_list=%d)", trigger, singleListID), "")
+	dryRun := a.isDryRunMode()
+	trace := a.StartRunTrace("SYNC", trigger, dryRun)
+	trace.DebugVar("single_list_id", singleListID, "sync scope (0 = all enabled)")
+	trace.DebugVar("dry_run_mode", dryRun, "simulation mode")
+	trace.DebugVar("auto_sync_on_event", a.isAutoSyncOnEventEnabled(), "library event auto-sync")
 
 	byMgmtKey := a.ReconcileSiloCollections(ctx)
 
@@ -455,22 +484,27 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		}
 	}
 	a.mu.RUnlock()
+	trace.DebugVar("rules_to_run", len(rulesToRun), "enabled rules selected")
 
 	if singleListID == 0 && len(rulesToRun) == 0 {
-		a.mu.Lock()
-		a.state.LastFullSync = time.Now().UTC().Format(time.RFC3339)
-		a.state.LastSyncTrigger = trigger
-		_ = a.saveStateLocked()
-		a.mu.Unlock()
-		a.writeLog("INFO", "SYNC", fmt.Sprintf("Completed sync of 0 list(s) in %s (no enabled rules)", time.Since(start).Round(time.Millisecond)), "")
+		if !dryRun {
+			a.mu.Lock()
+			a.state.LastFullSync = time.Now().UTC().Format(time.RFC3339)
+			a.state.LastSyncTrigger = trigger
+			_ = a.saveStateLocked()
+			a.mu.Unlock()
+		}
+		trace.Finish(fmt.Sprintf("Completed sync of 0 list(s) in %s (no enabled rules)", time.Since(start).Round(time.Millisecond)), nil)
 		return nil
 	}
 
-	catalog, err := a.buildSiloCatalogIndex(ctx)
+	catalog, err := a.buildSiloCatalogIndexWithTrace(ctx, trace)
 	if err != nil {
-		a.writeLog("ERROR", "SYNC", "Failed to read Silo catalog", err.Error())
+		trace.Error("Failed to read Silo catalog", err.Error())
+		trace.Finish("Sync failed while reading Silo catalog", err)
 		return fmt.Errorf("failed to read Silo catalog: %w", err)
 	}
+	trace.DebugVar("silo_catalog_items", len(catalog), "indexed Silo media items")
 
 	for idxRule, rule := range rulesToRun {
 		meta, hasMeta := listMetaMap[rule.ListID]
@@ -483,6 +517,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		}
 
 		a.setJobStatus(true, "sync", fmt.Sprintf("%s (%d/%d)", title, idxRule+1, len(rulesToRun)), "")
+		trace.DebugVar("sync_rule_target", fmt.Sprintf("#%d:%s", rule.ListID, title), fmt.Sprintf("rule %d/%d", idxRule+1, len(rulesToRun)))
 
 		category := "own"
 		if hasMeta && meta.Category != "" {
@@ -491,12 +526,16 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			meta = MDBListMeta{ID: rule.ListID, Category: category}
 		}
 
+		fetchStart := time.Now()
 		items, posters, err := a.fetchMDBListItemsForMeta(ctx, meta, rule.MaxItems)
+		fetchDur := time.Since(fetchStart).Milliseconds()
 		if err != nil {
-			a.writeLog("ERROR", "SYNC", fmt.Sprintf("Failed fetching items for list '%s' (#%d)", title, rule.ListID), err.Error())
+			trace.APICall("MDBLIST", http.MethodGet, fmt.Sprintf("/lists/%d/items", rule.ListID), 0, fetchDur, err)
+			trace.Error(fmt.Sprintf("Failed fetching items for list '%s' (#%d)", title, rule.ListID), err.Error())
 			a.recordRuleStatus(rule.ListID, category, "", 0, 0, nil, "Error: "+err.Error())
 			continue
 		}
+		trace.APICall("MDBLIST", http.MethodGet, fmt.Sprintf("/lists/%d/items", rule.ListID), http.StatusOK, fetchDur, nil)
 
 		allowedLibs := make(map[string]bool)
 		for _, lid := range rule.LibraryIDs {
@@ -572,6 +611,20 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			}
 		}
 
+		trace.EvalRule(
+			fmt.Sprintf("list:%d:%s", rule.ListID, title),
+			len(orderedContentIDs) > 0,
+			fmt.Sprintf("matched %d/%d items against Silo libraries %v", len(orderedContentIDs), len(items), rule.LibraryIDs),
+			map[string]any{
+				"list_id":         rule.ListID,
+				"title":           title,
+				"matched":         len(orderedContentIDs),
+				"total":           len(items),
+				"preserve_order":  rule.PreserveOrder,
+				"hide_when_empty": rule.HideWhenEmpty,
+			},
+		)
+
 		visibility := "visible"
 		if rule.HideWhenEmpty && len(orderedContentIDs) == 0 {
 			visibility = "hidden"
@@ -603,19 +656,98 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			desiredDesc = listUpstreamDescription(meta, hasMeta)
 		}
 
+		if dryRun {
+			if colID == "" {
+				trace.DryRunAction("CREATE_COLLECTION", title, fmt.Sprintf("list=#%d visibility=%s libs=%v matched=%d/%d", rule.ListID, visibility, rule.LibraryIDs, len(orderedContentIDs), len(items)))
+				if len(orderedContentIDs) > 0 {
+					trace.DryRunAction("ADD_ITEMS", title, fmt.Sprintf("would add %d items", len(orderedContentIDs)))
+				}
+				if rule.PreserveOrder && len(orderedContentIDs) > 1 && len(orderedContentIDs) <= 200 {
+					trace.DryRunAction("REORDER_ITEMS", title, fmt.Sprintf("would apply MDBList rank order (%d items)", len(orderedContentIDs)))
+				}
+				_ = a.syncCollectionPosterIfNeededWithTrace(ctx, trace, rule.ListID, meta, hasMeta, "dry-run", true, false, true)
+				a.recordDryRunRuleStatus(rule.ListID, category, len(orderedContentIDs), len(items), posters, fmt.Sprintf("Dry-Run (+%d, -0)", len(orderedContentIDs)))
+				trace.Step(fmt.Sprintf("[DRY-RUN] Simulated '%s' (#%d): %d/%d matched (+%d, -0)", title, rule.ListID, len(orderedContentIDs), len(items), len(orderedContentIDs)), "")
+				continue
+			}
+
+			trace.DryRunAction("UPDATE_COLLECTION", title, fmt.Sprintf("collection=%s list=#%d visibility=%s libs=%v", colID, rule.ListID, visibility, rule.LibraryIDs))
+			var allMemberIDs []string
+			memberCursor := ""
+			membersOK := true
+			for {
+				mq := url.Values{}
+				mq.Set("limit", "200")
+				if memberCursor != "" {
+					mq.Set("cursor", memberCursor)
+				}
+				membersRaw, _, mErr := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/admin/collections/"+colID+"/items?"+mq.Encode(), nil, nil)
+				if mErr != nil {
+					membersOK = false
+					break
+				}
+				var members struct {
+					Items []struct {
+						MediaItemID string `json:"media_item_id"`
+					} `json:"items"`
+					Page struct {
+						NextCursor string `json:"next_cursor"`
+						HasMore    bool   `json:"has_more"`
+					} `json:"page"`
+				}
+				_ = json.Unmarshal(membersRaw, &members)
+				for _, m := range members.Items {
+					allMemberIDs = append(allMemberIDs, m.MediaItemID)
+				}
+				if !members.Page.HasMore || members.Page.NextCursor == "" {
+					break
+				}
+				memberCursor = members.Page.NextCursor
+			}
+
+			simAdded, simRemoved := 0, 0
+			if membersOK {
+				currentSet := make(map[string]bool, len(allMemberIDs))
+				for _, mediaID := range allMemberIDs {
+					currentSet[mediaID] = true
+					if !seenContent[mediaID] {
+						simRemoved++
+					}
+				}
+				for _, cid := range orderedContentIDs {
+					if !currentSet[cid] {
+						simAdded++
+					}
+				}
+				if simRemoved > 0 {
+					trace.DryRunAction("REMOVE_ITEMS", title, fmt.Sprintf("collection=%s would remove %d items", colID, simRemoved))
+				}
+				if simAdded > 0 {
+					trace.DryRunAction("ADD_ITEMS", title, fmt.Sprintf("collection=%s would add %d items", colID, simAdded))
+				}
+				if rule.PreserveOrder && len(orderedContentIDs) > 1 && len(orderedContentIDs) <= 200 && (simAdded > 0 || simRemoved > 0 || !sameOrderedIDs(allMemberIDs, orderedContentIDs)) {
+					trace.DryRunAction("REORDER_ITEMS", title, fmt.Sprintf("collection=%s would reorder %d items", colID, len(orderedContentIDs)))
+				}
+			}
+			_ = a.syncCollectionPosterIfNeededWithTrace(ctx, trace, rule.ListID, meta, hasMeta, colID, false, false, true)
+			a.recordDryRunRuleStatus(rule.ListID, category, len(orderedContentIDs), len(items), posters, fmt.Sprintf("Dry-Run (+%d, -%d)", simAdded, simRemoved))
+			trace.Step(fmt.Sprintf("[DRY-RUN] Simulated '%s' (#%d): %d/%d matched (+%d, -%d)", title, rule.ListID, len(orderedContentIDs), len(items), simAdded, simRemoved), "")
+			continue
+		}
+
 		if colID == "" {
 			var createErr error
-			colID, title, createErr = a.saveCollectionWithFallback(ctx, "", rule, title, desiredDesc, visibility, mgmtKey, primaryLib)
+			colID, title, createErr = a.saveCollectionWithFallback(ctx, trace, "", rule, title, desiredDesc, visibility, mgmtKey, primaryLib)
 			if createErr != nil {
-				a.writeLog("ERROR", "COLLECTION", fmt.Sprintf("Failed creating Silo collection '%s'", title), createErr.Error())
+				trace.Error(fmt.Sprintf("Failed creating Silo collection '%s'", title), createErr.Error())
 				a.recordRuleStatus(rule.ListID, category, "", len(orderedContentIDs), len(items), posters, "Create failed: "+createErr.Error())
 				continue
 			}
 		} else {
 			var patchErr error
-			_, title, patchErr = a.saveCollectionWithFallback(ctx, colID, rule, title, desiredDesc, visibility, mgmtKey, primaryLib)
+			_, title, patchErr = a.saveCollectionWithFallback(ctx, trace, colID, rule, title, desiredDesc, visibility, mgmtKey, primaryLib)
 			if patchErr != nil {
-				a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Failed updating Silo collection %s (%s)", colID, title), patchErr.Error())
+				trace.Warn(fmt.Sprintf("Failed updating Silo collection %s (%s)", colID, title), patchErr.Error())
 			}
 		}
 
@@ -629,7 +761,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			if memberCursor != "" {
 				mq.Set("cursor", memberCursor)
 			}
-			membersRaw, _, mErr := a.siloRequest(ctx, http.MethodGet, "/api/v2/admin/collections/"+colID+"/items?"+mq.Encode(), nil, nil)
+			membersRaw, _, mErr := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/admin/collections/"+colID+"/items?"+mq.Encode(), nil, nil)
 			if mErr != nil {
 				membersOK = false
 				break
@@ -668,11 +800,11 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			}
 			if allPresent {
 				posterStatus := "OK"
-				if pErr := a.syncCollectionPosterIfNeeded(ctx, rule.ListID, meta, hasMeta, colID, isNewCollection, false); pErr != nil {
+				if pErr := a.syncCollectionPosterIfNeededWithTrace(ctx, trace, rule.ListID, meta, hasMeta, colID, isNewCollection, false, false); pErr != nil {
 					posterStatus = "OK (poster warning: " + pErr.Error() + ")"
 				}
 				a.recordRuleStatus(rule.ListID, category, colID, len(orderedContentIDs), len(items), posters, posterStatus)
-				a.writeLog("INFO", "SYNC", fmt.Sprintf("Synced '%s' (#%d): %d/%d matched in Silo (+0, -0)", title, rule.ListID, len(orderedContentIDs), len(items)), "")
+				trace.Step(fmt.Sprintf("Synced '%s' (#%d): %d/%d matched in Silo (+0, -0)", title, rule.ListID, len(orderedContentIDs), len(items)), "")
 				continue
 			}
 		}
@@ -683,7 +815,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 				currentSet[mediaID] = true
 				if !seenContent[mediaID] {
 					for attempt := 0; attempt < 4; attempt++ {
-						_, code, delErr := a.siloRequest(ctx, http.MethodDelete, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, mediaID), nil, map[string]string{
+						_, code, delErr := a.siloRequestWithTrace(ctx, trace, http.MethodDelete, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, mediaID), nil, map[string]string{
 							"If-Match": "*",
 						})
 						if delErr == nil || code == http.StatusNotFound {
@@ -699,7 +831,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 				if !currentSet[cid] {
 					pos := idx + 1
 					for attempt := 0; attempt < 4; attempt++ {
-						_, _, putErr := a.siloRequest(ctx, http.MethodPut, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, cid), map[string]any{
+						_, _, putErr := a.siloRequestWithTrace(ctx, trace, http.MethodPut, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, cid), map[string]any{
 							"position": pos,
 						}, map[string]string{
 							"If-Match": "*",
@@ -715,31 +847,59 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 
 			if rule.PreserveOrder && len(orderedContentIDs) > 1 {
 				if len(orderedContentIDs) <= 200 {
-					_, _, _ = a.siloRequest(ctx, http.MethodPut, fmt.Sprintf("/api/v2/admin/collections/%s/items/order", colID), map[string]any{
+					_, _, _ = a.siloRequestWithTrace(ctx, trace, http.MethodPut, fmt.Sprintf("/api/v2/admin/collections/%s/items/order", colID), map[string]any{
 						"ordered_ids": orderedContentIDs,
 					}, map[string]string{"If-Match": "*"})
 				} else {
-					a.writeLog("INFO", "SYNC", fmt.Sprintf("Skipped rank ordering for '%s' (#%d): %d matched items exceed Silo 200-item order limit", title, rule.ListID, len(orderedContentIDs)), "")
+					trace.Step(fmt.Sprintf("Skipped rank ordering for '%s' (#%d): %d matched items exceed Silo 200-item order limit", title, rule.ListID, len(orderedContentIDs)), "")
 				}
 			}
 		}
 
 		ruleSyncStatus := "OK"
-		if pErr := a.syncCollectionPosterIfNeeded(ctx, rule.ListID, meta, hasMeta, colID, isNewCollection, false); pErr != nil {
+		if pErr := a.syncCollectionPosterIfNeededWithTrace(ctx, trace, rule.ListID, meta, hasMeta, colID, isNewCollection, false, false); pErr != nil {
 			ruleSyncStatus = "OK (poster warning: " + pErr.Error() + ")"
 		}
 		a.recordRuleStatus(rule.ListID, category, colID, len(orderedContentIDs), len(items), posters, ruleSyncStatus)
-		a.writeLog("INFO", "SYNC", fmt.Sprintf("Synced '%s' (#%d): %d/%d matched in Silo (+%d, -%d)", title, rule.ListID, len(orderedContentIDs), len(items), addedCount, removedCount), "")
+		trace.Step(fmt.Sprintf("Synced '%s' (#%d): %d/%d matched in Silo (+%d, -%d)", title, rule.ListID, len(orderedContentIDs), len(items), addedCount, removedCount), "")
 	}
 
-	a.mu.Lock()
-	a.state.LastFullSync = time.Now().UTC().Format(time.RFC3339)
-	a.state.LastSyncTrigger = trigger
-	_ = a.saveStateLocked()
-	a.mu.Unlock()
-
-	a.writeLog("INFO", "SYNC", fmt.Sprintf("Completed sync of %d list(s) in %s", len(rulesToRun), time.Since(start).Round(time.Millisecond)), "")
+	if !dryRun {
+		a.mu.Lock()
+		a.state.LastFullSync = time.Now().UTC().Format(time.RFC3339)
+		a.state.LastSyncTrigger = trigger
+		_ = a.saveStateLocked()
+		a.mu.Unlock()
+		trace.Finish(fmt.Sprintf("Completed sync of %d list(s) in %s", len(rulesToRun), time.Since(start).Round(time.Millisecond)), nil)
+	} else {
+		trace.Finish(fmt.Sprintf("Completed Dry-Run simulation of %d list(s) in %s", len(rulesToRun), time.Since(start).Round(time.Millisecond)), nil)
+	}
 	return nil
+}
+
+func (a *App) recordDryRunRuleStatus(listID int, category string, matched int, total int, posters []string, status string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if r, ok := a.state.Rules[listID]; ok {
+		r.LastMatchedCount = matched
+		if total > 0 {
+			r.LastTotalCount = total
+		}
+		r.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
+		r.LastStatus = status
+	}
+	for i := range a.state.CachedLists {
+		cl := &a.state.CachedLists[i]
+		if cl.ID == listID && (category == "" || cl.Category == category) {
+			if len(posters) > 0 {
+				cl.PreviewPosters = posters
+			}
+			if listID == WatchlistListID && total > 0 {
+				cl.Items = total
+			}
+		}
+	}
+	_ = a.saveStateLocked()
 }
 
 func (a *App) recordRuleStatus(listID int, category, colID string, matched int, total int, posters []string, status string) {
@@ -810,6 +970,10 @@ func (a *App) scheduleStartupPosterReconcile() {
 }
 
 func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta MDBListMeta, hasMeta bool, colID string, isNewCollection, force bool) error {
+	return a.syncCollectionPosterIfNeededWithTrace(ctx, nil, listID, meta, hasMeta, colID, isNewCollection, force, a.isDryRunMode())
+}
+
+func (a *App) syncCollectionPosterIfNeededWithTrace(ctx context.Context, trace *RunTrace, listID int, meta MDBListMeta, hasMeta bool, colID string, isNewCollection, force, dryRun bool) error {
 	if colID == "" {
 		return nil
 	}
@@ -829,7 +993,7 @@ func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta
 	a.mu.RUnlock()
 
 	if !isPosterEnabledForRule(&ruleCopy, master) {
-		if ruleCopy.PendingPosterPush {
+		if ruleCopy.PendingPosterPush && !dryRun {
 			a.mu.Lock()
 			if r := a.state.Rules[listID]; r != nil {
 				r.PendingPosterPush = false
@@ -847,6 +1011,24 @@ func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta
 		return nil
 	}
 
+	if dryRun {
+		if trace != nil {
+			trace.DryRunAction("UPLOAD_POSTER", fmt.Sprintf("%s (list #%d)", spec.Text, listID), fmt.Sprintf("collection=%s hash=%s", colID, specHash[:12]))
+		} else {
+			a.appendLogEntry(LogEntry{
+				Timestamp: time.Now().UTC().Format(time.RFC3339),
+				Level:     "INFO",
+				Category:  "POSTER",
+				Module:    "POSTER",
+				Step:      "DRY_RUN",
+				DryRun:    true,
+				Message:   fmt.Sprintf("[DRY-RUN] UPLOAD_POSTER: %s (list #%d)", spec.Text, listID),
+				Details:   fmt.Sprintf("collection=%s", colID),
+			})
+		}
+		return nil
+	}
+
 	jpgBytes, err := RenderPosterJPEG(spec)
 	if err != nil {
 		a.mu.Lock()
@@ -855,7 +1037,7 @@ func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta
 			_ = a.saveStateLocked()
 		}
 		a.mu.Unlock()
-		a.writeLog("ERROR", "COLLECTION", fmt.Sprintf("Failed rendering Nexus poster for list #%d", listID), err.Error())
+		a.writeLog("ERROR", "POSTER", fmt.Sprintf("Failed rendering Nexus poster for list #%d", listID), err.Error())
 		return err
 	}
 
@@ -867,7 +1049,7 @@ func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta
 			_ = a.saveStateLocked()
 		}
 		a.mu.Unlock()
-		a.writeLog("ERROR", "COLLECTION", fmt.Sprintf("Failed uploading Nexus poster to Silo collection %s (list #%d)", colID, listID), upErr.Error())
+		a.writeLog("ERROR", "POSTER", fmt.Sprintf("Failed uploading Nexus poster to Silo collection %s (list #%d)", colID, listID), upErr.Error())
 		return upErr
 	}
 
@@ -884,12 +1066,14 @@ func (a *App) syncCollectionPosterIfNeeded(ctx context.Context, listID int, meta
 	a.cacheEpoch++
 	a.mu.Unlock()
 
-	a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Uploaded Nexus poster to Silo collection %s (list #%d, title=%q)", colID, listID, spec.Text), "")
+	a.writeLog("INFO", "POSTER", fmt.Sprintf("Uploaded Nexus poster to Silo collection %s (list #%d, title=%q)", colID, listID, spec.Text), "")
 	return nil
 }
 
 // RegenerateAllActivePosters renders and uploads posters for all active rules with a linked Silo collection.
 func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) error {
+	dryRun := a.isDryRunMode()
+	trace := a.StartRunTrace("POSTER", "regenerate", dryRun)
 	a.ReconcileSiloCollections(ctx)
 
 	a.mu.RLock()
@@ -905,6 +1089,7 @@ func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) err
 	}
 	a.mu.RUnlock()
 	sort.Ints(targets)
+	trace.DebugVar("poster_targets", len(targets), "active collections eligible for poster check")
 
 	var firstErr error
 	failCount := 0
@@ -921,20 +1106,20 @@ func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) err
 		}
 		meta, hasMeta := listMetaMap[listID]
 		a.setJobStatus(true, "posters", fmt.Sprintf("%d/%d", idx+1, len(targets)), "")
-		if err := a.syncCollectionPosterIfNeeded(ctx, listID, meta, hasMeta, colID, false, forceAll); err != nil {
+		if err := a.syncCollectionPosterIfNeededWithTrace(ctx, trace, listID, meta, hasMeta, colID, false, forceAll, dryRun); err != nil {
 			failCount++
 			if firstErr == nil {
 				firstErr = err
 			}
 		}
 	}
-	if failCount == 0 && len(targets) > 0 {
+	if !dryRun && failCount == 0 && len(targets) > 0 {
 		a.mu.Lock()
 		a.state.LastFullSync = time.Now().UTC().Format(time.RFC3339)
 		_ = a.saveStateLocked()
 		a.mu.Unlock()
 	}
-	a.writeLog("INFO", "COLLECTION", fmt.Sprintf("Completed poster update pass for %d active collection(s) (failures=%d)", len(targets), failCount), "")
+	trace.Finish(fmt.Sprintf("Completed poster update pass for %d active collection(s) (failures=%d)", len(targets), failCount), firstErr)
 	if firstErr != nil {
 		return fmt.Errorf("%d poster upload(s) failed: %w", failCount, firstErr)
 	}

@@ -8,7 +8,7 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.3.0-beta.7", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.4.0-beta.1", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let stateLoadedOnce = false;
 let credentialsValidating = false;
 function normalizeHeroMode(raw) {
@@ -33,6 +33,7 @@ let activeTab = "all";
 let initialActiveOrder = new Set();
 let syncingListIds = new Set();
 let logEntries = [];
+let activeLogRunId = "";
 let pendingSaves = new Map();
 let pendingDeleteListId = null;
 let discoverMode = "search";
@@ -177,6 +178,7 @@ function applyStaticTranslations() {
   validateIssueForm();
 
   document.getElementById("lblAutoEvent").textContent = t("autoSyncEventLabel");
+  renderDryRunPill();
   document.getElementById("btnLogs").textContent = t("logsBtn");
   document.getElementById("btnMasterSettings").textContent = t("settingsBtn");
   document.getElementById("btnRefresh").textContent = t("refresh");
@@ -197,12 +199,16 @@ function applyStaticTranslations() {
 
   document.getElementById("lblLogTitle").textContent = t("logTitle");
   document.getElementById("lblLogSubtitle").textContent = t("logSubtitle");
+  setTextById("lblLogDebugToggle", t("logDebugToggleLabel"));
+  setTextById("btnLogDownloadDebug", t("logDownloadDebugBtn"));
   document.getElementById("btnLogRefresh").textContent = t("logRefresh");
   document.getElementById("btnLogExportLog").textContent = t("logExportLog");
   document.getElementById("btnLogExportJson").textContent = t("logExportJson");
   document.getElementById("btnLogClear").textContent = t("logClear");
   document.getElementById("btnLogClose").textContent = t("logClose");
   document.getElementById("logSearchInput").placeholder = t("logSearch");
+  renderLogsHeaderDebugSwitch();
+  updateLogRunFilterChip();
 
   document.getElementById("orderPopRec").textContent = t("orderInfoRecommended");
   document.getElementById("orderPopHead").textContent = t("orderInfoHeading");
@@ -234,11 +240,13 @@ function applyStaticTranslations() {
   const lprev = lsel.value || "ALL";
   lsel.innerHTML = `
     <option value="ALL">${escapeHtml(t("logFilterAll"))}</option>
+    <option value="DEBUG">${escapeHtml(t("logFilterDebug"))}</option>
     <option value="INFO">${escapeHtml(t("logFilterInfo"))}</option>
     <option value="WARN">${escapeHtml(t("logFilterWarn"))}</option>
     <option value="ERROR">${escapeHtml(t("logFilterError"))}</option>
   `;
   lsel.value = lprev;
+  populateLogModuleFilter();
 }
 
 function renderStatusFilter() {
@@ -277,6 +285,106 @@ function renderAutoEventSwitch() {
   const sw = document.getElementById("swAutoEvent");
   sw.classList.toggle("on", on);
   sw.setAttribute("aria-checked", String(on));
+}
+
+function renderDryRunPill() {
+  const pill = document.getElementById("dryRunTopbarPill");
+  if (!pill) return;
+  const active = Boolean(state && state.dry_run_mode);
+  pill.textContent = t("dryRunTopbarPill");
+  pill.title = t("dryRunTopbarTitle");
+  pill.classList.toggle("hidden", !active);
+}
+
+function renderLogsHeaderDebugSwitch() {
+  const sw = document.getElementById("swLogDebugLogging");
+  if (!sw) return;
+  const on = Boolean(state && state.debug_logging);
+  sw.classList.toggle("on", on);
+  sw.setAttribute("aria-checked", String(on));
+}
+
+function renderGeneralPanel() {
+  const debugOn = Boolean(state && state.debug_logging);
+  const dryRunOn = Boolean(state && state.dry_run_mode);
+
+  const swDbg = document.getElementById("swGeneralDebugLogging");
+  if (swDbg) {
+    swDbg.classList.toggle("on", debugOn);
+    swDbg.setAttribute("aria-checked", String(debugOn));
+  }
+  const dbgBadge = document.getElementById("generalDebugBadge");
+  if (dbgBadge) {
+    dbgBadge.textContent = debugOn ? t("generalDebugOn") : t("generalDebugOff");
+    dbgBadge.classList.toggle("ok", debugOn);
+  }
+
+  const swDry = document.getElementById("swGeneralDryRunMode");
+  if (swDry) {
+    swDry.classList.toggle("on", dryRunOn);
+    swDry.setAttribute("aria-checked", String(dryRunOn));
+  }
+  const dryBadge = document.getElementById("generalDryRunBadge");
+  if (dryBadge) {
+    dryBadge.textContent = dryRunOn ? t("generalDryRunOn") : t("generalDryRunOff");
+    dryBadge.classList.toggle("warn", dryRunOn);
+  }
+}
+
+function openMasterSettingsGeneral() {
+  openMasterSettingsModal("general");
+}
+
+async function toggleDebugLogging() {
+  const prev = Boolean(state && state.debug_logging);
+  const next = !prev;
+  state.debug_logging = next;
+  renderGeneralPanel();
+  renderLogsHeaderDebugSwitch();
+  try {
+    const res = await apiFetch("api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ debug_logging: next })
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    if (document.getElementById("logsModal")?.classList.contains("open")) {
+      await loadLogs();
+    }
+  } catch (e) {
+    state.debug_logging = prev;
+    renderGeneralPanel();
+    renderLogsHeaderDebugSwitch();
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
+async function toggleDryRunMode() {
+  const prev = Boolean(state && state.dry_run_mode);
+  const next = !prev;
+  state.dry_run_mode = next;
+  renderGeneralPanel();
+  renderDryRunPill();
+  try {
+    const res = await apiFetch("api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dry_run_mode: next })
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    if (document.getElementById("logsModal")?.classList.contains("open")) {
+      await loadLogs();
+    }
+  } catch (e) {
+    state.dry_run_mode = prev;
+    renderGeneralPanel();
+    renderDryRunPill();
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
 }
 
 async function toggleAutoEvent() {
@@ -662,6 +770,8 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   }
   updateBackLink();
   renderAutoEventSwitch();
+  renderDryRunPill();
+  renderLogsHeaderDebugSwitch();
   renderStatusFilter();
   renderHeroBackdrop();
   renderSupporterGate();
@@ -672,6 +782,9 @@ async function loadState(captureInitialOrder = false, opts = {}) {
     populateArtworkSourceSelect("studio");
     updateArtworkControlsAvailability("studio");
     populateTMDBSettingsUI();
+  }
+  if (activeMasterTab === "general") {
+    renderGeneralPanel();
   }
   if (activeMasterTab === "status") {
     renderStatusPanel();
@@ -995,7 +1108,7 @@ function renderRequiredCredentialsGate() {
   if (settingsBtn) {
     settingsBtn.textContent = t("reqCredGateSettingsBtn");
     const base = getSiloOrigin();
-    settingsBtn.href = base ? `${base}/admin/plugins` : "/admin/plugins";
+    settingsBtn.href = base ? `${base}/admin/plugins/community.nexus` : "/admin/plugins/community.nexus";
   }
   if (recheckBtn) {
     recheckBtn.disabled = credentialsValidating;
@@ -2659,9 +2772,11 @@ async function syncNow(listId) {
   startJobPolling();
 }
 
-// --- 7-Day Debug Log Modal ---
+// --- 14-Day Debug Log Modal ---
 
 async function openLogsModal() {
+  renderLogsHeaderDebugSwitch();
+  updateLogRunFilterChip();
   document.getElementById("logsModal").classList.add("open");
   await loadLogs();
 }
@@ -3520,20 +3635,84 @@ async function unlikeListFromCard(ev, listId) {
   setActionStatus(`✓ ${t("unlikedToast", { name })}`, "ok", false);
 }
 
+const CORE_LOG_MODULES = ["SYNC", "AUTOMATE", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG"];
+
+function populateLogModuleFilter() {
+  const msel = document.getElementById("logModuleFilter");
+  if (!msel) return;
+  const prev = msel.value || "ALL";
+  const mods = new Set(CORE_LOG_MODULES);
+  for (const e of logEntries) {
+    const m = String(e.module || e.category || "").trim().toUpperCase();
+    if (m) mods.add(m);
+  }
+  const ordered = Array.from(mods).sort((a, b) => {
+    const ia = CORE_LOG_MODULES.indexOf(a);
+    const ib = CORE_LOG_MODULES.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+  msel.innerHTML = `<option value="ALL">${escapeHtml(t("logFilterModuleAll"))}</option>` +
+    ordered.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+  msel.value = mods.has(prev) ? prev : "ALL";
+}
+
+function updateLogRunFilterChip() {
+  const chip = document.getElementById("logRunFilterChip");
+  const lbl = document.getElementById("logRunFilterLabel");
+  if (!chip || !lbl) return;
+  if (!activeLogRunId) {
+    chip.classList.add("hidden");
+    lbl.textContent = "";
+  } else {
+    chip.classList.remove("hidden");
+    lbl.textContent = t("logRunFilterPrefix", { runId: activeLogRunId });
+  }
+}
+
+function filterLogsByRunId(runId) {
+  activeLogRunId = String(runId || "").trim();
+  updateLogRunFilterChip();
+  renderLogs();
+}
+
+function clearLogRunFilter() {
+  activeLogRunId = "";
+  updateLogRunFilterChip();
+  renderLogs();
+}
+
 async function loadLogs() {
   const res = await apiFetch("api/logs");
   if (!res.ok) return;
   const data = await res.json();
   logEntries = (data.entries || []).slice().reverse();
+  populateLogModuleFilter();
   renderLogs();
 }
 
 function renderLogs() {
   const lvl = document.getElementById("logLevelFilter").value;
+  const modSel = document.getElementById("logModuleFilter")?.value || "ALL";
   const q = document.getElementById("logSearchInput").value.toLowerCase();
   const filtered = logEntries.filter(e => {
+    const mod = String(e.module || e.category || "").toUpperCase();
     if (lvl !== "ALL" && e.level !== lvl) return false;
-    if (q && !(e.message.toLowerCase().includes(q) || (e.details || "").toLowerCase().includes(q) || e.category.toLowerCase().includes(q))) return false;
+    if (modSel !== "ALL" && mod !== modSel) return false;
+    if (activeLogRunId && String(e.run_id || "") !== activeLogRunId) return false;
+    if (q) {
+      const metaStr = e.meta ? JSON.stringify(e.meta).toLowerCase() : "";
+      const hit =
+        String(e.message || "").toLowerCase().includes(q) ||
+        String(e.details || "").toLowerCase().includes(q) ||
+        mod.toLowerCase().includes(q) ||
+        String(e.run_id || "").toLowerCase().includes(q) ||
+        String(e.step || "").toLowerCase().includes(q) ||
+        metaStr.includes(q);
+      if (!hit) return false;
+    }
     return true;
   });
   document.getElementById("logCountInfo").textContent = `${filtered.length} / ${logEntries.length}`;
@@ -3542,19 +3721,72 @@ function renderLogs() {
     stream.innerHTML = `<div class="muted-empty-inline">${escapeHtml(t("logEmpty"))}</div>`;
     return;
   }
-  stream.innerHTML = filtered.map(e => `
-    <div class="log-row">
-      <span class="log-ts">${escapeHtml((e.timestamp || "").replace("T", " ").replace("Z", " UTC"))}</span>
-      <span class="log-lvl ${escapeHtml(e.level)}">${escapeHtml(e.level)}</span>
-      <span class="log-cat">[${escapeHtml(e.category)}]</span>
-      <div class="log-msg">${escapeHtml(e.message)}${e.details ? `<span class="log-det">${escapeHtml(e.details)}</span>` : ""}</div>
-    </div>
-  `).join("");
+  stream.innerHTML = filtered.map(e => {
+    const mod = String(e.module || e.category || "SYSTEM").toUpperCase();
+    const runBadge = e.run_id
+      ? `<button type="button" class="log-run-badge" onclick="filterLogsByRunId(this.dataset.runId)" data-run-id="${escapeHtml(e.run_id)}">${escapeHtml(e.run_id)}</button>`
+      : "";
+    const stepBadge = e.step
+      ? `<span class="log-step">${escapeHtml(e.step)}</span>`
+      : "";
+    const durBadge = typeof e.duration_ms === "number" && e.duration_ms > 0
+      ? `<span class="log-dur-badge">${e.duration_ms}ms</span>`
+      : "";
+    const dryBadge = e.dry_run
+      ? `<span class="log-dry-badge">${escapeHtml(t("logDryRunBadge"))}</span>`
+      : "";
+    const metaLine = e.meta && Object.keys(e.meta).length > 0
+      ? `<span class="log-meta-line">${escapeHtml(JSON.stringify(e.meta))}</span>`
+      : "";
+    return `
+      <div class="log-row">
+        <div class="log-row-head">
+          <span class="log-ts">${escapeHtml((e.timestamp || "").replace("T", " ").replace("Z", " UTC"))}</span>
+          <span class="log-lvl ${escapeHtml(e.level)}">${escapeHtml(e.level)}</span>
+          <span class="log-mod">${escapeHtml(mod)}</span>
+          ${stepBadge}
+          ${runBadge}
+          ${durBadge}
+          ${dryBadge}
+        </div>
+        <div class="log-msg">${escapeHtml(e.message)}${e.details ? `<span class="log-det">${escapeHtml(e.details)}</span>` : ""}${metaLine}</div>
+      </div>
+    `;
+  }).join("");
 }
 
 async function clearLogs() {
+  activeLogRunId = "";
+  updateLogRunFilterChip();
   await apiFetch("api/logs", { method: "DELETE" });
   await loadLogs();
+}
+
+async function downloadDebugLog() {
+  const btn = document.getElementById("btnLogDownloadDebug");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("api/logs/debug-download");
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get("Content-Disposition") || "";
+    const m = disp.match(/filename="?([^"]+)"?/i);
+    const filename = m && m[1] ? m[1] : `nexus-debug-log-${new Date().toISOString().slice(0, 10)}.log`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function exportLogs(fmt) {
@@ -3567,7 +3799,14 @@ function exportLogs(fmt) {
     mime = "application/json;charset=utf-8";
     ext = "json";
   } else {
-    content = ordered.map(e => `${e.timestamp} [${e.level}] [${e.category}] ${e.message}${e.details ? " | " + e.details : ""}`).join("\n");
+    content = ordered.map(e => {
+      const mod = e.module || e.category || "SYSTEM";
+      const runPart = e.run_id ? ` [run=${e.run_id}]` : "";
+      const stepPart = e.step ? ` [step=${e.step}]` : "";
+      const durPart = e.duration_ms > 0 ? ` [${e.duration_ms}ms]` : "";
+      const dryPart = e.dry_run ? " [DRY-RUN]" : "";
+      return `${e.timestamp} [${e.level}] [${mod}]${runPart}${stepPart}${durPart}${dryPart} ${e.message}${e.details ? " | " + e.details : ""}`;
+    }).join("\n");
   }
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -3792,6 +4031,10 @@ function applyMasterSettingsTranslations() {
   setTextById("masterTabAbout", t("masterTabAbout"));
   setTextById("generalPanelTitle", t("generalPanelTitle"));
   setTextById("generalPanelSub", t("generalPanelSub"));
+  setTextById("generalDebugTitle", t("generalDebugTitle"));
+  setTextById("generalDebugDesc", t("generalDebugDesc"));
+  setTextById("generalDryRunTitle", t("generalDryRunTitle"));
+  setTextById("generalDryRunDesc", t("generalDryRunDesc"));
 
   setTextById("statusPanelTitle", t("statusPanelTitle"));
   setTextById("statusPanelSub", t("statusPanelSub"));
@@ -3829,6 +4072,7 @@ function applyMasterSettingsTranslations() {
   setTextById("aboutAckImaging", t("aboutAckImaging"));
 
   populateAboutPanel();
+  renderGeneralPanel();
   populateTMDBSettingsUI();
   renderStatusPanel();
   updateMasterFooterButtons();
@@ -4994,6 +5238,7 @@ function switchMasterTab(tab) {
     document.getElementById(btnId)?.classList.toggle("active", isAct);
     document.getElementById(panelId)?.classList.toggle("hidden", !isAct);
   }
+  if (valid === "general") renderGeneralPanel();
   if (valid === "tmdb") populateTMDBSettingsUI();
   if (valid === "status") renderStatusPanel();
   if (valid === "about") populateAboutPanel();
@@ -5109,7 +5354,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.3.0-beta.7").trim();
+  const rawVer = String(state.plugin_version || "1.4.0-beta.1").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }
@@ -5227,7 +5472,7 @@ async function fetchNewTMDBBackdrops() {
   }
 }
 
-function openMasterSettingsModal() {
+function openMasterSettingsModal(initialTab = "poster") {
   const ms = getMasterPosterSettings();
   studioCtx.master.listId = 0;
   studioCtx.master.artworkMode = "bg";
@@ -5266,7 +5511,7 @@ function openMasterSettingsModal() {
   if (tplIn) tplIn.value = "";
   updateTemplateToolbarUI("master");
 
-  switchMasterTab("poster");
+  switchMasterTab(initialTab);
   document.getElementById("masterSettingsModal").classList.add("open");
   refreshStudioPreview("master", true);
   loadArtworkStrip("master", 0, false);

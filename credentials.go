@@ -328,6 +328,8 @@ func (a *App) ValidateAllCredentials(ctx context.Context) ([]CredentialStatus, s
 	a.credRunMu.Lock()
 	defer a.credRunMu.Unlock()
 
+	trace := a.StartRunTrace("CREDENTIALS", "validate", a.isDryRunMode())
+
 	doneCh := make(chan struct{})
 	a.credFlightMu.Lock()
 	a.credInFlight = doneCh
@@ -369,6 +371,7 @@ func (a *App) ValidateAllCredentials(ctx context.Context) ([]CredentialStatus, s
 				Status:      CredentialStatusNotConfigured,
 				LastChecked: time.Now().UTC().Format(time.RFC3339),
 			}
+			trace.EvalRule("credential:"+def.ID, false, "not configured", map[string]any{"tier": def.Tier, "configured": false})
 			continue
 		}
 		wg.Add(1)
@@ -376,9 +379,20 @@ func (a *App) ValidateAllCredentials(ctx context.Context) ([]CredentialStatus, s
 			defer wg.Done()
 			pCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 			defer cancel()
+			callStart := time.Now()
 			err := p.Validate(pCtx, a, key)
+			durMs := time.Since(callStart).Milliseconds()
 			ts := time.Now().UTC().Format(time.RFC3339)
+			statusCode := 200
 			if err != nil {
+				statusCode = 0
+				if strings.Contains(err.Error(), "HTTP 401") {
+					statusCode = 401
+				} else if strings.Contains(err.Error(), "HTTP 403") {
+					statusCode = 403
+				}
+				trace.APICall(strings.ToUpper(p.ID), http.MethodGet, "/validate", statusCode, durMs, err)
+				trace.EvalRule("credential:"+p.ID, false, sanitizeCredentialError(err.Error(), key), map[string]any{"tier": p.Tier, "configured": true})
 				results[idx] = CredentialStatus{
 					ID:          p.ID,
 					Name:        p.Name,
@@ -390,6 +404,8 @@ func (a *App) ValidateAllCredentials(ctx context.Context) ([]CredentialStatus, s
 					ErrorDetail: sanitizeCredentialError(err.Error(), key),
 				}
 			} else {
+				trace.APICall(strings.ToUpper(p.ID), http.MethodGet, "/validate", statusCode, durMs, nil)
+				trace.EvalRule("credential:"+p.ID, true, "valid", map[string]any{"tier": p.Tier, "configured": true})
 				results[idx] = CredentialStatus{
 					ID:          p.ID,
 					Name:        p.Name,
@@ -440,7 +456,7 @@ func (a *App) ValidateAllCredentials(ctx context.Context) ([]CredentialStatus, s
 	for _, st := range results {
 		parts = append(parts, fmt.Sprintf("%s=%s", st.ID, st.Status))
 	}
-	a.writeLog("INFO", "CREDENTIALS", "Validated plugin credentials", strings.Join(parts, ", "))
+	trace.Finish("Validated plugin credentials ("+strings.Join(parts, ", ")+")", nil)
 	return cloneCredentialStatuses(results), checkedAt
 }
 
