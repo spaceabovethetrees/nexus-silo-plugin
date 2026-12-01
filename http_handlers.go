@@ -118,10 +118,12 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			PluginVersion:          pluginVersion,
 			HasMDBListKey:          a.state.MDBListAPIKey != "",
 			HasSiloKey:             a.state.SiloAPIKey != "",
+			HasTMDBKey:             strings.TrimSpace(a.state.TMDBAPIKey) != "",
 			IsSupporter:            a.isSupporterTierLocked(),
 			CacheEpoch:             epoch,
 			AutoSyncOnEvent:        a.isAutoSyncOnEventEnabled(),
 			PosterSettings:         normalizePosterMasterSettings(a.state.PosterSettings),
+			TMDBSettings:           normalizeTMDBBackdropSettings(a.state.TMDBSettings),
 			BuiltinPosterTemplates: BuiltinPosterTemplates(),
 			PosterFonts:            GetPosterFontCatalog(),
 			PosterEmojis:           GetPosterEmojiCatalog(),
@@ -632,17 +634,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		}
 		a.mu.RUnlock()
 
-		allURLs := a.collectListArtworkURLs(r.Context(), listID, meta, hasMeta, colID)
+		allURLs := a.collectListArtworkURLs(r.Context(), listID, meta, hasMeta, colID, shuffle)
 		total := len(allURLs)
-		if shuffle && len(allURLs) > 1 {
-			for i := len(allURLs) - 1; i > 0; i-- {
-				j := cryptoRandIntn(i + 1)
-				allURLs[i], allURLs[j] = allURLs[j], allURLs[i]
-			}
-		}
 		urls := allURLs
-		if len(urls) > 10 {
-			urls = urls[:10]
+		if len(urls) > 18 {
+			urls = urls[:18]
 		}
 		if urls == nil {
 			urls = []string{}
@@ -707,6 +703,52 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		a.cacheEpoch++
 		a.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
+	})
+
+	mux.HandleFunc("PUT /api/tmdb/settings", func(w http.ResponseWriter, r *http.Request) {
+		var incoming TMDBBackdropSettings
+		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		normalized := normalizeTMDBBackdropSettings(incoming)
+		a.mu.Lock()
+		a.state.TMDBSettings = normalized
+		err := a.saveStateLocked()
+		a.mu.Unlock()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated TMDB backdrop settings (interval=%ds, fade=%ds, ken_burns=%s)", normalized.SlideIntervalSec, normalized.FadeDurationSec, normalized.KenBurnsMode), "")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":            true,
+			"tmdb_settings": normalized,
+		})
+	})
+
+	mux.HandleFunc("POST /api/tmdb/backdrops/refresh", func(w http.ResponseWriter, r *http.Request) {
+		backdrops, err := a.ForceRefreshHeroBackdrops(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":             true,
+			"hero_backdrops": backdrops,
+			"count":          len(backdrops),
+		})
+	})
+
+	mux.HandleFunc("GET /api/poster/emojis", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"emojis": GetPosterEmojiCatalog(),
+		})
 	})
 
 	mux.HandleFunc("GET /api/poster/emoji", func(w http.ResponseWriter, r *http.Request) {

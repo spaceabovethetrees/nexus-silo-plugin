@@ -2390,3 +2390,273 @@ func TestPosterEmojiAndSkipJobEndpoints(t *testing.T) {
 		t.Fatalf("expected normal PUT /api/poster/settings to enqueue 1 job, got len=%d", got)
 	}
 }
+
+func TestTMDBv3TextlessBackdropsSettingsAndEmojiDataURLs(t *testing.T) {
+	var tmdbImageCalls atomic.Int32
+	var tmdbListCalls atomic.Int32
+	var sawBearerHeader atomic.Bool
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(strings.ToLower(r.Header.Get("Authorization")), "bearer") {
+			sawBearerHeader.Store(true)
+		}
+
+		// Mock MDBList items endpoint (20 items so artwork strip returns 18).
+		if r.URL.Path == "/lists/77/items/" {
+			var movies []string
+			for i := 1; i <= 20; i++ {
+				movies = append(movies, fmt.Sprintf(`{"id":%d,"mediatype":"movie","title":"Movie %d","poster":"https://mdblist.local/p%d.jpg","ids":{"tmdb":%d}}`, 1000+i, i, i, 1000+i))
+			}
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"movies":[%s],"shows":[],"pagination":{"total":20,"has_more":false}}`, strings.Join(movies, ","))))
+			return
+		}
+
+		// TMDB v3 requests must always authenticate via ?api_key=
+		if strings.HasPrefix(r.URL.Path, "/3/") {
+			if r.URL.Query().Get("api_key") != "tmdb-v3-secret" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		}
+
+		switch r.URL.Path {
+		case "/3/movie/1001/images":
+			tmdbImageCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":1001,"posters":[{"iso_639_1":"en","file_path":"/texted.jpg","vote_average":9.0,"vote_count":50,"width":1000,"height":1500},{"iso_639_1":null,"file_path":"/textless1001.jpg","vote_average":8.5,"vote_count":20,"width":1000,"height":1500}]}`))
+		case "/3/tv/2002/images":
+			tmdbImageCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":2002,"posters":[{"iso_639_1":null,"file_path":"/textless2002.jpg","vote_average":7.2,"vote_count":15,"width":800,"height":1200}]}`))
+		case "/3/movie/top_rated", "/3/tv/top_rated", "/3/movie/popular", "/3/tv/popular":
+			tmdbListCalls.Add(1)
+			pg := r.URL.Query().Get("page")
+			if pg == "" {
+				pg = "1"
+			}
+			isTV := strings.HasPrefix(r.URL.Path, "/3/tv/")
+			kind := "m"
+			if strings.Contains(r.URL.Path, "popular") {
+				kind += "p"
+			} else {
+				kind += "t"
+			}
+			if isTV {
+				kind = "s" + kind[1:]
+			}
+			var items []string
+			for i := 1; i <= 15; i++ {
+				bp := fmt.Sprintf("/%s-p%s-%d.jpg", kind, pg, i)
+				if isTV {
+					items = append(items, fmt.Sprintf(`{"id":%d,"name":"Show %s %d","backdrop_path":"%s","first_air_date":"2022-05-01","vote_average":8.1,"vote_count":150}`, i, kind, i, bp))
+				} else {
+					items = append(items, fmt.Sprintf(`{"id":%d,"title":"Film %s %d","backdrop_path":"%s","release_date":"2023-03-10","vote_average":8.4,"vote_count":220}`, i, kind, i, bp))
+				}
+			}
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"page":1,"results":[%s]}`, strings.Join(items, ","))))
+		default:
+			if strings.HasSuffix(r.URL.Path, "/images") {
+				tmdbImageCalls.Add(1)
+				_, _ = w.Write([]byte(`{"id":999,"posters":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+
+	tmpDir := t.TempDir()
+	app := &App{
+		statePath:           filepath.Join(tmpDir, "state.json"),
+		logPath:             filepath.Join(tmpDir, "sync.log"),
+		mdblistBaseURL:      "https://mock.mdblist.local",
+		tmdbBaseURL:         "https://mock.tmdb.local/3",
+		tmdbImgBase:         "https://image.tmdb.org/t/p",
+		httpCli:             cli,
+		siloCli:             cli,
+		logger:              hclog.NewNullLogger(),
+		seenEvents:          make(map[string]time.Time),
+		jobQueue:            make(chan JobRequest, 4),
+		metaSyncing:         true,
+		tmdbTextlessCache:   make(map[string]tmdbTextlessEntry),
+		discoverPosterCache: make(map[int][]string),
+		state: PluginState{
+			MDBListAPIKey: "sup-key",
+			SiloAPIKey:    "silo-key",
+			TMDBAPIKey:    "tmdb-v3-secret",
+			CachedLists:   []MDBListMeta{{ID: 77, Name: "Top 20", Category: "own", Type: "static", Items: 20}},
+			Rules:         make(map[int]*ListSyncRule),
+		},
+	}
+
+	// 1. Textless poster lookup picks iso_639_1 == null, uses ?api_key=, and caches locally.
+	u1 := app.resolveTMDBTextlessPosterURL(context.Background(), "movie", 1001)
+	if u1 != "https://image.tmdb.org/t/p/w780/textless1001.jpg" {
+		t.Fatalf("unexpected textless movie poster URL: %q", u1)
+	}
+	u2 := app.resolveTMDBTextlessPosterURL(context.Background(), "series", 2002)
+	if u2 != "https://image.tmdb.org/t/p/w780/textless2002.jpg" {
+		t.Fatalf("unexpected textless tv poster URL: %q", u2)
+	}
+	hitsBeforeCache := tmdbImageCalls.Load()
+	if u1Cached := app.resolveTMDBTextlessPosterURL(context.Background(), "movie", 1001); u1Cached != u1 || tmdbImageCalls.Load() != hitsBeforeCache {
+		t.Fatalf("expected cached textless lookup with 0 extra HTTP hits, got %q (delta=%d)", u1Cached, tmdbImageCalls.Load()-hitsBeforeCache)
+	}
+
+	// 2. TMDB top_rated + popular backdrop fetch returns 30-50 w1280 backdrops and persists 24h cache to state.json.
+	backdrops := app.refreshHeroBackdrops(context.Background())
+	if len(backdrops) < 30 || len(backdrops) > 50 {
+		t.Fatalf("expected 30..50 TMDB backdrops, got %d", len(backdrops))
+	}
+	if !strings.HasPrefix(backdrops[0].BackdropURL, "https://image.tmdb.org/t/p/w1280/") {
+		t.Fatalf("expected w1280 TMDB backdrop URL, got %q", backdrops[0].BackdropURL)
+	}
+	if sawBearerHeader.Load() {
+		t.Fatal("TMDB client must never send Authorization: Bearer header")
+	}
+
+	// Reloading App state from disk restores 24h HeroBackdropCache so GetOrWarmHeroBackdrops makes 0 HTTP requests.
+	reloaded := &App{
+		statePath:           app.statePath,
+		logPath:             app.logPath,
+		tmdbBaseURL:         app.tmdbBaseURL,
+		tmdbImgBase:         app.tmdbImgBase,
+		httpCli:             cli,
+		siloCli:             cli,
+		logger:              hclog.NewNullLogger(),
+		tmdbTextlessCache:   make(map[string]tmdbTextlessEntry),
+		discoverPosterCache: make(map[int][]string),
+	}
+	reloaded.loadState()
+	listCallsBefore := tmdbListCalls.Load()
+	warmed := reloaded.GetOrWarmHeroBackdrops()
+	time.Sleep(30 * time.Millisecond)
+	if len(warmed) != len(backdrops) || tmdbListCalls.Load() != listCallsBefore {
+		t.Fatalf("expected disk-restored 24h backdrop cache with 0 extra TMDB calls, got len=%d delta=%d", len(warmed), tmdbListCalls.Load()-listCallsBefore)
+	}
+
+	// 3. HTTP endpoints: /api/poster/emojis, /api/poster/artwork (18 covers), /api/tmdb/settings, /api/tmdb/backdrops/refresh, /api/state.
+	mux := app.buildHTTPMux()
+
+	emojisRec := httptest.NewRecorder()
+	mux.ServeHTTP(emojisRec, httptest.NewRequest(http.MethodGet, "/api/poster/emojis", nil))
+	if emojisRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/poster/emojis status=%d", emojisRec.Code)
+	}
+	var emojisPayload struct {
+		Emojis []PosterEmojiInfo `json:"emojis"`
+	}
+	if err := json.Unmarshal(emojisRec.Body.Bytes(), &emojisPayload); err != nil {
+		t.Fatalf("decode /api/poster/emojis failed: %v", err)
+	}
+	if len(emojisPayload.Emojis) < 120 {
+		t.Fatalf("expected >= 120 expanded Twemoji entries, got %d", len(emojisPayload.Emojis))
+	}
+	for _, em := range emojisPayload.Emojis {
+		if !strings.HasPrefix(em.DataURL, "data:image/png;base64,") {
+			t.Fatalf("expected base64 PNG data_url on emoji %q (%s), got %q", em.Label, em.Code, em.DataURL)
+		}
+	}
+
+	artRec := httptest.NewRecorder()
+	mux.ServeHTTP(artRec, httptest.NewRequest(http.MethodGet, "/api/poster/artwork?list_id=77&shuffle=0", nil))
+	if artRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/poster/artwork status=%d", artRec.Code)
+	}
+	var artPayload struct {
+		URLs  []string `json:"urls"`
+		Total int      `json:"total"`
+	}
+	if err := json.Unmarshal(artRec.Body.Bytes(), &artPayload); err != nil {
+		t.Fatalf("decode /api/poster/artwork failed: %v", err)
+	}
+	if len(artPayload.URLs) != 18 || artPayload.URLs[0] != "https://image.tmdb.org/t/p/w780/textless1001.jpg" {
+		t.Fatalf("expected 18 artwork URLs starting with TMDB textless poster, got len=%d first=%q", len(artPayload.URLs), artPayload.URLs[0])
+	}
+
+	// Verify fallback to MDBList cover when TMDB key is cleared.
+	app.mu.Lock()
+	app.state.TMDBAPIKey = ""
+	app.mu.Unlock()
+	artFallbackRec := httptest.NewRecorder()
+	mux.ServeHTTP(artFallbackRec, httptest.NewRequest(http.MethodGet, "/api/poster/artwork?list_id=77&shuffle=0", nil))
+	var artFallback struct {
+		URLs []string `json:"urls"`
+	}
+	_ = json.Unmarshal(artFallbackRec.Body.Bytes(), &artFallback)
+	if len(artFallback.URLs) != 18 || artFallback.URLs[0] != "https://mdblist.local/p1.jpg" {
+		t.Fatalf("expected MDBList fallback when TMDB key empty, got %+v", artFallback.URLs)
+	}
+	app.mu.Lock()
+	app.state.TMDBAPIKey = "tmdb-v3-secret"
+	app.mu.Unlock()
+
+	// Verify /api/tmdb/settings clamps and normalizes Ken Burns settings.
+	tmdbSetRec := httptest.NewRecorder()
+	mux.ServeHTTP(tmdbSetRec, httptest.NewRequest(http.MethodPut, "/api/tmdb/settings", strings.NewReader(`{"slide_interval_sec":42,"fade_duration_sec":1,"ken_burns_mode":"zoom_in"}`)))
+	if tmdbSetRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/tmdb/settings status=%d body=%s", tmdbSetRec.Code, tmdbSetRec.Body.String())
+	}
+	if app.state.TMDBSettings.SlideIntervalSec != 30 || app.state.TMDBSettings.FadeDurationSec != 1 || app.state.TMDBSettings.KenBurnsMode != "zoom_in" {
+		t.Fatalf("unexpected clamped TMDBSettings: %+v", app.state.TMDBSettings)
+	}
+
+	// Verify defaults on zero-value TMDBBackdropSettings.
+	defKB := normalizeTMDBBackdropSettings(TMDBBackdropSettings{})
+	if defKB.SlideIntervalSec != 15 || defKB.FadeDurationSec != 5 || defKB.KenBurnsMode != "zoom_out" {
+		t.Fatalf("unexpected default TMDBBackdropSettings: %+v", defKB)
+	}
+
+	// Verify POST /api/tmdb/backdrops/refresh returns fresh backdrops.
+	refRec := httptest.NewRecorder()
+	mux.ServeHTTP(refRec, httptest.NewRequest(http.MethodPost, "/api/tmdb/backdrops/refresh", nil))
+	if refRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/tmdb/backdrops/refresh status=%d body=%s", refRec.Code, refRec.Body.String())
+	}
+
+	// Verify manifest.json 2-array route parity and optional tmdb_api_key schema field.
+	var man struct {
+		GlobalConfigSchema []struct {
+			JSONSchema string `json:"json_schema"`
+			AdminForm  struct {
+				Fields []struct {
+					Key      string `json:"key"`
+					Required bool   `json:"required"`
+				} `json:"fields"`
+			} `json:"admin_form"`
+		} `json:"global_config_schema"`
+		Capabilities []struct {
+			HTTPRoutes *struct {
+				Routes []json.RawMessage `json:"routes"`
+			} `json:"http_routes"`
+		} `json:"capabilities"`
+		HTTPRoutes []json.RawMessage `json:"http_routes"`
+	}
+	if err := json.Unmarshal(manifestJSON, &man); err != nil {
+		t.Fatalf("unmarshal manifest.json failed: %v", err)
+	}
+	var capRoutes []json.RawMessage
+	for _, c := range man.Capabilities {
+		if c.HTTPRoutes != nil {
+			capRoutes = c.HTTPRoutes.Routes
+		}
+	}
+	if len(capRoutes) == 0 || len(capRoutes) != len(man.HTTPRoutes) {
+		t.Fatalf("manifest 2-array route count mismatch: cap=%d top=%d", len(capRoutes), len(man.HTTPRoutes))
+	}
+	if len(man.GlobalConfigSchema) == 0 || len(man.GlobalConfigSchema[0].AdminForm.Fields) != 3 || man.GlobalConfigSchema[0].AdminForm.Fields[2].Key != "tmdb_api_key" || man.GlobalConfigSchema[0].AdminForm.Fields[2].Required {
+		t.Fatalf("expected optional tmdb_api_key as 3rd field in manifest global_config_schema, got %+v", man.GlobalConfigSchema)
+	}
+
+	// Verify logs.go masks api_key=.
+	masked := maskSecrets("GET https://api.themoviedb.org/3/movie/top_rated?api_key=supersecret123&page=1")
+	if strings.Contains(masked, "supersecret123") {
+		t.Fatalf("expected api_key secret masked, got %q", masked)
+	}
+}

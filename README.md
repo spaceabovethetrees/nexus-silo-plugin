@@ -66,7 +66,7 @@ Instead of requiring manual re-syncs whenever you add new media, **Nexus** conti
 1. Open your **Silo Server** web interface and navigate to **Admin → Integrations → Plugins → Repositories**.
 2. Add the repository URL:
 ```text
-[https://raw.githubusercontent.com/spaceabovethetrees/silo-plugins/main/repository.json](https://raw.githubusercontent.com/spaceabovethetrees/silo-plugins/main/repository.json)
+https://raw.githubusercontent.com/spaceabovethetrees/silo-plugins/main/repository.json
 ```
 3. Locate **Nexus** in the plugin catalog and click **Install**.
 
@@ -80,11 +80,12 @@ Instead of requiring manual re-syncs whenever you add new media, **Nexus** conti
 
 ## Configuration
 
-1. Open **Nexus → Settings** in Silo Server and enter:
-   * **MDBList API Key:** Found in your [MDBList Preferences](https://mdblist.com/preferences/#api).
-   * **Silo Admin API Key:** Generated in Silo Server under **Admin → Sign-In & Security → API Keys**.
-2. Save your settings and open **Nexus** from the Silo admin sidebar.
-3. Enable the lists you want to sync, select your target libraries, and click **Sync active now**.
+1. In Silo Server, go to **Admin → Integrations → Plugins → Nexus** and enter:
+   * **MDBList API Key** (from `mdblist.com/preferences/#api`)
+   * **Silo Admin API Key** (generated under **Admin → Sign-In & Security → API Keys**)
+   * **TMDB API Key *(Optional)*** (v3 API Key from `themoviedb.org/settings/api` for textless collection covers and HD widescreen backdrops)
+2. Save your settings and open **Nexus** in the Silo admin sidebar to fetch your lists and enable the ones you want to sync.
+3. Sync runs automatically every **24 hours** by default — you can configure a more frequent schedule directly inside **Nexus** under **Tasks**.
 
 ---
 

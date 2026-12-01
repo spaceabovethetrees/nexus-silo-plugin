@@ -65,6 +65,15 @@ func (a *App) loadState() {
 		a.state.AutoSyncOnEvent = boolPtr(true)
 	}
 	a.state.PosterSettings = normalizePosterMasterSettings(a.state.PosterSettings)
+	a.state.TMDBSettings = normalizeTMDBBackdropSettings(a.state.TMDBSettings)
+	if len(a.state.HeroBackdropCache) > 0 && strings.TrimSpace(a.state.HeroBackdropCachedAt) != "" {
+		if ts, parseErr := time.Parse(time.RFC3339, a.state.HeroBackdropCachedAt); parseErr == nil {
+			a.discoverMu.Lock()
+			a.heroBackdrops = cloneHeroBackdrops(a.state.HeroBackdropCache)
+			a.heroBackdropsAt = ts
+			a.discoverMu.Unlock()
+		}
+	}
 }
 
 func (a *App) saveStateLocked() error {
@@ -116,6 +125,7 @@ func (a *App) refreshHostCache() {
 func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 	a.mu.Lock()
 	oldKey := a.state.MDBListAPIKey
+	oldTMDBKey := a.state.TMDBAPIKey
 	for _, entry := range entries {
 		if entry.GetKey() != "settings" || entry.GetValue() == nil {
 			continue
@@ -127,8 +137,16 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 		if k, ok := m["silo_api_key"].(string); ok && strings.TrimSpace(k) != "" {
 			a.state.SiloAPIKey = strings.TrimSpace(k)
 		}
+		if rawTMDB, exists := m["tmdb_api_key"]; exists {
+			if k, ok := rawTMDB.(string); ok {
+				a.state.TMDBAPIKey = strings.TrimSpace(k)
+			} else if rawTMDB == nil {
+				a.state.TMDBAPIKey = ""
+			}
+		}
 	}
 	keyChanged := a.state.MDBListAPIKey != oldKey
+	tmdbKeyChanged := a.state.TMDBAPIKey != oldTMDBKey
 	if keyChanged {
 		a.state.Profile = nil
 		a.state.RateLimit = RateLimitInfo{}
@@ -139,24 +157,37 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 		a.rateLimitedUntil = time.Time{}
 		a.cacheEpoch++
 	}
+	if tmdbKeyChanged {
+		a.state.HeroBackdropCache = nil
+		a.state.HeroBackdropCachedAt = ""
+		a.cacheEpoch++
+	}
 	_ = a.saveStateLocked()
 	shouldFetch := a.state.MDBListAPIKey != "" && (len(a.state.CachedLists) == 0 || keyChanged)
 	shouldBackfill := !keyChanged && a.state.MDBListAPIKey != "" && len(a.state.CachedLists) > 0 && a.hasMissingPostersLocked()
 	a.mu.Unlock()
 
-	if keyChanged {
+	if keyChanged || tmdbKeyChanged {
 		a.discoverMu.Lock()
-		a.discoverIndex = nil
-		a.discoverPosterEmptyAt = make(map[int]time.Time)
+		if keyChanged {
+			a.discoverIndex = nil
+			a.discoverPosterEmptyAt = make(map[int]time.Time)
+		}
 		a.heroBackdrops = nil
 		a.heroBackdropsAt = time.Time{}
 		a.heroWarming = false
 		a.discoverMu.Unlock()
-
+	}
+	if keyChanged {
 		a.discoverPosterMu.Lock()
 		a.discoverPosterCache = make(map[int][]string)
 		a.discoverPosterOrder = nil
 		a.discoverPosterMu.Unlock()
+	}
+	if tmdbKeyChanged {
+		a.tmdbTextlessMu.Lock()
+		a.tmdbTextlessCache = make(map[string]tmdbTextlessEntry)
+		a.tmdbTextlessMu.Unlock()
 	}
 
 	go a.refreshHostCache()

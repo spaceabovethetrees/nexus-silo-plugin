@@ -14,7 +14,7 @@ import (
 )
 
 var (
-	secretMaskRe = regexp.MustCompile(`(?i)(apikey=|Bearer\s+)[A-Za-z0-9._-]+`)
+	secretMaskRe = regexp.MustCompile(`(?i)(api_key=|apikey=|Bearer\s+)[A-Za-z0-9._-]+`)
 	hostMaskRe   = regexp.MustCompile(`https?://[A-Za-z0-9._-]+(?::\d+)?`)
 	ipv4MaskRe   = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`)
 )

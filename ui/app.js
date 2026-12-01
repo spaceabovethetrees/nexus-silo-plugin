@@ -8,12 +8,17 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, cache_epoch: 0, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.3.0-beta.5", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, cache_epoch: 0, has_tmdb_key: false, tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let heroEnabled = localStorage.getItem(HERO_STORAGE_KEY) !== "off";
 let heroIndex = -1;
 let sessionHeroLockedUrl = "";
 let renderedHeroUrl = "";
 let heroRetryScheduled = false;
+let heroActiveSlot = "A";
+let heroSlideTimer = null;
+let heroTransitionSeq = 0;
+let heroPoolSignature = "";
+const preloadedHeroUrls = new Set();
 let activeTab = "all";
 let initialActiveOrder = new Set();
 let syncingListIds = new Set();
@@ -168,6 +173,7 @@ function applyStaticTranslations() {
   document.getElementById("btnSyncAll").textContent = t("syncAll");
   document.getElementById("setupNotice").innerHTML = t("setupNotice");
   applyPosterStudioTranslations();
+  applyMasterSettingsTranslations();
 
   document.getElementById("lblKpiActive").textContent = t("kpiActive");
   document.getElementById("lblKpiMatched").textContent = t("kpiMatched");
@@ -590,7 +596,8 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   renderStatusFilter();
   renderHeroBackdrop();
   renderSupporterGate();
-  if (state.has_mdblist_key && (!Array.isArray(state.hero_backdrops) || state.hero_backdrops.length === 0) && !heroRetryScheduled) {
+  populateAboutPanel();
+  if ((state.has_mdblist_key || state.has_tmdb_key) && (!Array.isArray(state.hero_backdrops) || state.hero_backdrops.length === 0) && !heroRetryScheduled) {
     heroRetryScheduled = true;
     setTimeout(() => { loadState(false).catch(() => {}); }, 2500);
   }
@@ -625,14 +632,186 @@ function scheduleBackfillPoll() {
   }, 2200);
 }
 
-function renderHeroBackdrop() {
+function getEffectiveTMDBSettings() {
+  const src = tmdbDraft || state.tmdb_settings || {};
+  const intervalRaw = Number(src.slide_interval_sec);
+  const fadeRaw = Number(src.fade_duration_sec);
+  const interval = Number.isFinite(intervalRaw) && intervalRaw > 0 ? Math.max(5, Math.min(30, Math.round(intervalRaw))) : 15;
+  const fade = Number.isFinite(fadeRaw) && fadeRaw > 0 ? Math.max(1, Math.min(10, Math.round(fadeRaw))) : 5;
+  const kb = ["zoom_out", "zoom_in", "off"].includes(src.ken_burns_mode) ? src.ken_burns_mode : "zoom_out";
+  return { slide_interval_sec: interval, fade_duration_sec: fade, ken_burns_mode: kb };
+}
+
+function preloadImageURL(url, timeoutMs = 4500) {
+  return new Promise(resolve => {
+    if (!url) {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const img = new Image();
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(false);
+      }
+    }, timeoutMs);
+    img.onload = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        preloadedHeroUrls.add(url);
+        resolve(true);
+      }
+    };
+    img.onerror = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(false);
+      }
+    };
+    img.src = url;
+  });
+}
+
+function stopHeroSlideTimer() {
+  if (heroSlideTimer) {
+    clearTimeout(heroSlideTimer);
+    heroSlideTimer = null;
+  }
+}
+
+function startLayerKenBurns(layerEl, mode, durationSec) {
+  if (!layerEl) return;
+  layerEl.classList.remove("kb-zoom-out", "kb-zoom-in", "kb-off");
+  void layerEl.offsetWidth;
+  layerEl.style.animationDuration = `${durationSec}s`;
+  if (mode === "zoom_in") {
+    layerEl.classList.add("kb-zoom-in");
+  } else if (mode === "off") {
+    layerEl.classList.add("kb-off");
+  } else {
+    layerEl.classList.add("kb-zoom-out");
+  }
+}
+
+function scheduleNextHeroSlide() {
+  stopHeroSlideTimer();
+  const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
+  if (!heroEnabled || list.length <= 1) return;
+  const cfg = getEffectiveTMDBSettings();
+  const intervalSec = cfg.slide_interval_sec;
+  const effectiveFadeSec = Math.min(cfg.fade_duration_sec, Math.max(1, intervalSec - 1));
+  const waitMs = Math.max(1000, (intervalSec - effectiveFadeSec) * 1000);
+  const nextIdx = (heroIndex + 1) % list.length;
+  const nextUrl = list[nextIdx]?.backdrop_url || "";
+  if (nextUrl && !preloadedHeroUrls.has(nextUrl)) {
+    const preDelay = Math.max(200, waitMs - 2000);
+    setTimeout(() => {
+      if (heroEnabled) preloadImageURL(nextUrl, 5000);
+    }, preDelay);
+  }
+  heroSlideTimer = setTimeout(() => {
+    if (!heroEnabled || document.hidden) {
+      scheduleNextHeroSlide();
+      return;
+    }
+    const curList = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
+    if (curList.length <= 1) return;
+    heroIndex = (heroIndex + 1) % curList.length;
+    sessionHeroLockedUrl = curList[heroIndex]?.backdrop_url || "";
+    transitionToHeroBackdrop(sessionHeroLockedUrl, null);
+    updateHeroCycleButton(curList, curList[heroIndex]);
+  }, waitMs);
+}
+
+async function transitionToHeroBackdrop(targetUrl, overrideFadeSec) {
   const backdropEl = document.getElementById("heroBackdrop");
-  const imgEl = document.getElementById("heroBackdropImg");
-  const toggleBtn = document.getElementById("heroToggleBtn");
+  const layerA = document.getElementById("heroBackdropLayerA");
+  const layerB = document.getElementById("heroBackdropLayerB");
+  if (!backdropEl || !layerA || !layerB || !targetUrl) return;
+
+  const seq = ++heroTransitionSeq;
+  if (!preloadedHeroUrls.has(targetUrl)) {
+    await preloadImageURL(targetUrl, 5000);
+  }
+  if (seq !== heroTransitionSeq || !heroEnabled) return;
+
+  const cfg = getEffectiveTMDBSettings();
+  const intervalSec = cfg.slide_interval_sec;
+  const fadeSec = overrideFadeSec != null
+    ? overrideFadeSec
+    : Math.min(cfg.fade_duration_sec, Math.max(1, intervalSec - 1));
+
+  const safeUrl = encodeURI(targetUrl).replace(/"/g, "%22");
+  const isFirst = !renderedHeroUrl;
+  const incoming = isFirst ? layerA : (heroActiveSlot === "A" ? layerB : layerA);
+  const outgoing = isFirst ? layerB : (heroActiveSlot === "A" ? layerA : layerB);
+
+  incoming.style.transition = "none";
+  incoming.style.opacity = "0";
+  incoming.style.backgroundImage = `url("${safeUrl}")`;
+  incoming.style.zIndex = "1";
+  outgoing.style.zIndex = "0";
+
+  // Start Ken Burns immediately from t=0 of the incoming backdrop's lifecycle.
+  startLayerKenBurns(incoming, cfg.ken_burns_mode, intervalSec);
+  backdropEl.classList.add("active");
+
+  requestAnimationFrame(() => {
+    if (seq !== heroTransitionSeq || !heroEnabled) return;
+    const dur = isFirst ? 0.8 : fadeSec;
+    incoming.style.transition = `opacity ${dur}s ease-in-out`;
+    incoming.style.opacity = "var(--hero-opacity)";
+    if (!isFirst) {
+      outgoing.style.transition = `opacity ${dur}s ease-in-out`;
+      outgoing.style.opacity = "0";
+    }
+  });
+
+  heroActiveSlot = isFirst ? "A" : (heroActiveSlot === "A" ? "B" : "A");
+  renderedHeroUrl = targetUrl;
+  scheduleNextHeroSlide();
+}
+
+function applyLiveHeroMotionConfig() {
+  if (!heroEnabled || !renderedHeroUrl) return;
+  const activeEl = document.getElementById(heroActiveSlot === "A" ? "heroBackdropLayerA" : "heroBackdropLayerB");
+  const cfg = getEffectiveTMDBSettings();
+  startLayerKenBurns(activeEl, cfg.ken_burns_mode, cfg.slide_interval_sec);
+  scheduleNextHeroSlide();
+}
+
+function updateHeroCycleButton(list, activeItem) {
   const cycleBtn = document.getElementById("heroCycleBtn");
-  if (!backdropEl || !imgEl) return;
+  if (!cycleBtn) return;
+  if (heroEnabled && list.length > 1 && activeItem) {
+    const label = activeItem.year ? `${activeItem.title} (${activeItem.year})` : activeItem.title;
+    const cycleTitle = t("heroCycleTitle", { title: label });
+    cycleBtn.title = cycleTitle;
+    cycleBtn.setAttribute("aria-label", cycleTitle);
+    cycleBtn.style.display = "inline-flex";
+  } else {
+    cycleBtn.style.display = "none";
+  }
+}
+
+function renderHeroBackdrop(forceRestart = false) {
+  const backdropEl = document.getElementById("heroBackdrop");
+  const layerA = document.getElementById("heroBackdropLayerA");
+  const layerB = document.getElementById("heroBackdropLayerB");
+  const toggleBtn = document.getElementById("heroToggleBtn");
+  if (!backdropEl || !layerA || !layerB) return;
 
   const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
+  const sig = list.map(x => x && x.backdrop_url).slice(0, 5).join("|");
+  if (forceRestart || (heroPoolSignature && sig && heroPoolSignature !== sig)) {
+    sessionHeroLockedUrl = "";
+    heroIndex = -1;
+  }
+  heroPoolSignature = sig;
+
   if (!sessionHeroLockedUrl && list.length > 0) {
     if (heroIndex < 0 || heroIndex >= list.length) {
       heroIndex = Math.floor(Math.random() * list.length);
@@ -643,13 +822,14 @@ function renderHeroBackdrop() {
   const targetUrl = sessionHeroLockedUrl || (activeItem ? activeItem.backdrop_url : "");
 
   if (heroEnabled && targetUrl) {
-    if (renderedHeroUrl !== targetUrl) {
-      const safeUrl = encodeURI(targetUrl).replace(/"/g, "%22");
-      imgEl.style.backgroundImage = `url("${safeUrl}")`;
-      renderedHeroUrl = targetUrl;
-    }
     backdropEl.classList.add("active");
+    if (forceRestart || renderedHeroUrl !== targetUrl) {
+      transitionToHeroBackdrop(targetUrl, forceRestart ? 0.8 : null);
+    } else if (!heroSlideTimer && list.length > 1) {
+      scheduleNextHeroSlide();
+    }
   } else {
+    stopHeroSlideTimer();
     backdropEl.classList.remove("active");
   }
 
@@ -661,22 +841,22 @@ function renderHeroBackdrop() {
     toggleBtn.classList.toggle("off", !heroEnabled);
   }
 
-  if (cycleBtn) {
-    if (heroEnabled && list.length > 1 && activeItem) {
-      const label = activeItem.year ? `${activeItem.title} (${activeItem.year})` : activeItem.title;
-      const cycleTitle = t("heroCycleTitle", { title: label });
-      cycleBtn.title = cycleTitle;
-      cycleBtn.setAttribute("aria-label", cycleTitle);
-      cycleBtn.style.display = "inline-flex";
-    } else {
-      cycleBtn.style.display = "none";
-    }
-  }
+  updateHeroCycleButton(list, activeItem);
 }
 
 function toggleHeroBackdrop() {
   heroEnabled = !heroEnabled;
   localStorage.setItem(HERO_STORAGE_KEY, heroEnabled ? "on" : "off");
+  if (!heroEnabled) {
+    stopHeroSlideTimer();
+  } else if (renderedHeroUrl) {
+    const activeEl = document.getElementById(heroActiveSlot === "A" ? "heroBackdropLayerA" : "heroBackdropLayerB");
+    if (activeEl) {
+      activeEl.style.transition = "opacity 0.5s ease";
+      activeEl.style.opacity = "var(--hero-opacity)";
+    }
+    scheduleNextHeroSlide();
+  }
   renderHeroBackdrop();
 }
 
@@ -685,7 +865,8 @@ function cycleHeroBackdrop() {
   if (list.length <= 1) return;
   heroIndex = (heroIndex + 1) % list.length;
   sessionHeroLockedUrl = list[heroIndex]?.backdrop_url || "";
-  renderHeroBackdrop();
+  transitionToHeroBackdrop(sessionHeroLockedUrl, 0.85);
+  updateHeroCycleButton(list, list[heroIndex]);
 }
 
 function renderSupporterGate() {
@@ -1632,11 +1813,16 @@ function closeAllDropdowns(event) {
     if (pop && !pop.contains(event.target) && !event.target.closest("[data-order-info]")) {
       closeOrderPopover();
     }
+    const emPop = document.getElementById("emojiPickerPopover");
+    if (emPop && !emPop.contains(event.target) && !event.target.closest(".emoji-trigger-btn")) {
+      closeEmojiPickerPopover();
+    }
     if (!event.target.closest("#discoverSection") && !event.target.closest("#discoverPopover")) {
       closeDiscoverPopover();
     }
   } else {
     closeOrderPopover();
+    closeEmojiPickerPopover();
   }
 }
 
@@ -1743,8 +1929,17 @@ function onOrderInfoClick(ev, btnEl, listId) {
 
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") {
+    const emPop = document.getElementById("emojiPickerPopover");
+    if (emPop && !emPop.classList.contains("hidden")) {
+      closeEmojiPickerPopover();
+      return;
+    }
+    const rnModal = document.getElementById("releaseNotesModal");
+    if (rnModal && rnModal.classList.contains("open")) {
+      closeReleaseNotesModal();
+      return;
+    }
     closeOrderPopover();
-    closeReleaseNotesModal();
     closeDiscoverPopover();
     closeMasterSettingsModal();
     closePosterModal();
@@ -2019,7 +2214,23 @@ function getPosterEmojis() {
   ];
 }
 
+function stripEmojiVariations(s) {
+  return String(s || "").replace(/[\uFE0E\uFE0F]/g, "").trim();
+}
+
 function getEmojiIconURL(emoji, code) {
+  const list = getPosterEmojis();
+  const normCode = String(code || "").trim().toLowerCase();
+  const normEmoji = stripEmojiVariations(emoji);
+  for (const em of list) {
+    if (!em || !em.data_url) continue;
+    if (normCode && String(em.code || "").toLowerCase() === normCode) {
+      return em.data_url;
+    }
+    if (normEmoji && stripEmojiVariations(em.emoji) === normEmoji) {
+      return em.data_url;
+    }
+  }
   if (code) return `api/poster/emoji?code=${encodeURIComponent(code)}`;
   return `api/poster/emoji?emoji=${encodeURIComponent(emoji)}`;
 }
@@ -3283,14 +3494,69 @@ function populateGradientStyleSelect(selectEl) {
   selectEl.value = ["linear", "radial", "solid"].includes(prev) ? prev : "linear";
 }
 
+let activeEmojiPickerPrefix = null;
+let activeMasterTab = "poster";
+let tmdbDraft = null;
+let tmdbDirty = false;
+const stripLoadTokens = { master: 0, studio: 0 };
+
 function populateEmojiPickerGrid(prefix) {
-  const picker = elByPrefix(prefix, "EmojiPicker");
+  const picker = document.getElementById("emojiPickerPopover");
   if (!picker) return;
   const emojis = getPosterEmojis();
   picker.innerHTML = emojis.map(em => {
     const src = getEmojiIconURL(em.emoji, em.code);
-    return `<button type="button" class="emoji-pick-btn" title="${escapeHtml(em.label || em.emoji)}" onclick="addEmojiLayer('${prefix}', '${escapeHtml(em.emoji)}', '${escapeHtml(em.code || "")}')"><img src="${src}" alt="${escapeHtml(em.emoji)}" loading="lazy" /></button>`;
+    return `<button type="button" class="emoji-pick-btn" title="${escapeHtml(em.label || em.emoji)}" onclick="addEmojiLayer('${prefix}', '${escapeHtml(em.emoji)}', '${escapeHtml(em.code || "")}')"><img src="${src}" alt="${escapeHtml(em.emoji)}" /></button>`;
   }).join("");
+}
+
+function closeEmojiPickerPopover() {
+  const picker = document.getElementById("emojiPickerPopover");
+  if (picker) picker.classList.add("hidden");
+  activeEmojiPickerPrefix = null;
+}
+
+function applyMasterSettingsTranslations() {
+  setTextById("masterTabGeneral", t("masterTabGeneral"));
+  setTextById("masterTabPoster", t("masterTabPoster"));
+  setTextById("masterTabTmdb", t("masterTabTmdb"));
+  setTextById("masterTabAbout", t("masterTabAbout"));
+  setTextById("generalPanelTitle", t("generalPanelTitle"));
+  setTextById("generalPanelSub", t("generalPanelSub"));
+
+  setTextById("tmdbPanelTitle", t("tmdbPanelTitle"));
+  setTextById("tmdbPanelSub", t("tmdbPanelSub"));
+  setTextById("tmdbKeyStatusTitle", t("tmdbKeyStatusTitle"));
+  setTextById("tmdbKeyStatusNote", t("tmdbKeyStatusNote"));
+  setTextById("btnTmdbFetchBackdrops", t("tmdbFetchBackdropsBtn"));
+  setTextById("lblTmdbSlideInterval", t("tmdbSlideIntervalLbl"));
+  setTextById("lblTmdbFadeDuration", t("tmdbFadeDurationLbl"));
+  setTextById("lblTmdbKenBurns", t("tmdbKenBurnsLbl"));
+  setTextById("tmdbKbZoomOut", t("tmdbKbZoomOut"));
+  setTextById("tmdbKbZoomIn", t("tmdbKbZoomIn"));
+  setTextById("tmdbKbOff", t("tmdbKbOff"));
+  setTextById("btnTmdbResetDefaults", t("tmdbResetDefaultsBtn"));
+
+  setTextById("aboutBrandTitle", t("aboutBrandTitle"));
+  setTextById("aboutArchNote", t("aboutArchNote"));
+  setTextById("aboutGithubLink", `${t("aboutGithubBtn")} ↗`);
+  setTextById("aboutReleaseNotesBtn", t("aboutReleaseNotesBtn"));
+  setTextById("aboutIssuesLink", `${t("aboutIssuesBtn")} ↗`);
+  setTextById("aboutLicenseLbl", t("aboutLicenseLbl"));
+  setTextById("aboutLicenseText", t("aboutLicenseText"));
+  setTextById("aboutNoticeLbl", t("aboutNoticeLbl"));
+  setTextById("aboutDisclaimerText", t("aboutDisclaimerText"));
+  setTextById("aboutAckTitle", t("aboutAckTitle"));
+  setTextById("aboutAckSilo", t("aboutAckSilo"));
+  setTextById("aboutAckMdblist", t("aboutAckMdblist"));
+  setTextById("aboutAckTmdb", t("aboutAckTmdb"));
+  setTextById("aboutAckFonts", t("aboutAckFonts"));
+  setTextById("aboutAckTwemoji", t("aboutAckTwemoji"));
+  setTextById("aboutAckImaging", t("aboutAckImaging"));
+
+  populateAboutPanel();
+  populateTMDBSettingsUI();
+  updateMasterFooterButtons();
 }
 
 function applyPosterStudioTranslations() {
@@ -3308,8 +3574,13 @@ function applyPosterStudioTranslations() {
   setTextById("btnPosterModalCancel", t("cancelBtn"));
   setTextById("btnPosterModalSave", t("saveApplyBtn"));
 
+  const btnIcoSrc = getEmojiIconURL("🎬", "1f3ac");
+
   for (const p of ["master", "studio"]) {
     const Cap = capPrefix(p);
+    const btnIco = document.getElementById(`${p}EmojiBtnIco`);
+    if (btnIco && btnIcoSrc) btnIco.src = btnIcoSrc;
+
     setTextById(`lbl${Cap}Templates`, t("posterTemplatesLbl"));
     setTextById(`btn${Cap}DeleteTemplate`, "");
     const delBtn = document.getElementById(`btn${Cap}DeleteTemplate`);
@@ -3352,7 +3623,6 @@ function applyPosterStudioTranslations() {
     setTextById(`lbl${Cap}ShowStatusDot`, t("posterShowStatusDotLbl"));
 
     setTextById(`lbl${Cap}EmojisBtn`, t("posterEmojisBtn"));
-    setTextById(`${p}EmojiDragHint`, t("emojiDragHint"));
     setTextById(`btn${Cap}ClearEmojis`, t("clearBtn"));
     setTextById(`lbl${Cap}EmojiScale`, t("posterEmojiScaleLbl"));
     setTextById(`lbl${Cap}EmojiRot`, t("posterEmojiRotLbl"));
@@ -3366,7 +3636,7 @@ function applyPosterStudioTranslations() {
     setTextById(`lbl${Cap}Shuffle`, t("shuffleArtworkBtn"));
 
     populateGradientStyleSelect(document.getElementById(`${p}GradStyleSelect`));
-    populateEmojiPickerGrid(p);
+    updateArtworkStatusHint(p);
   }
 }
 
@@ -3603,11 +3873,42 @@ function renderEmojiStudioUI(prefix) {
   renderEmojiStageOverlay(prefix);
 }
 
-function toggleEmojiPicker(prefix) {
-  const picker = elByPrefix(prefix, "EmojiPicker");
-  if (!picker) return;
-  if (!picker.innerHTML) populateEmojiPickerGrid(prefix);
-  picker.classList.toggle("hidden");
+function toggleEmojiPicker(event, prefix) {
+  if (event) event.stopPropagation();
+  const picker = document.getElementById("emojiPickerPopover");
+  const cap = capPrefix(prefix);
+  const btn = document.getElementById(`btn${cap}OpenEmojiPicker`);
+  if (!picker || !btn) return;
+
+  const isOpen = !picker.classList.contains("hidden");
+  if (isOpen && activeEmojiPickerPrefix === prefix) {
+    closeEmojiPickerPopover();
+    return;
+  }
+
+  activeEmojiPickerPrefix = prefix;
+  populateEmojiPickerGrid(prefix);
+  picker.classList.remove("hidden");
+
+  const btnRect = btn.getBoundingClientRect();
+  const popRect = picker.getBoundingClientRect();
+  const pad = 12;
+  const gap = 8;
+
+  let top = btnRect.bottom + gap;
+  if (top + popRect.height > window.innerHeight - pad && btnRect.top - gap - popRect.height >= pad) {
+    top = btnRect.top - gap - popRect.height;
+  }
+  top = Math.max(pad, Math.min(top, window.innerHeight - popRect.height - pad));
+
+  let left = btnRect.left;
+  if (left + popRect.width > window.innerWidth - pad) {
+    left = window.innerWidth - popRect.width - pad;
+  }
+  left = Math.max(pad, left);
+
+  picker.style.top = `${Math.round(top)}px`;
+  picker.style.left = `${Math.round(left)}px`;
 }
 
 function addEmojiLayer(prefix, emoji, code) {
@@ -3951,9 +4252,25 @@ function resetStudioAutoArtwork(prefix) {
   refreshStudioPreview(prefix, true);
 }
 
+function getArtworkHintText(prefix) {
+  return studioCtx[prefix].artworkMode === "palette"
+    ? t("posterArtworkHintPalette")
+    : t("posterArtworkHintBg");
+}
+
+function updateArtworkStatusHint(prefix) {
+  const statusEl = elByPrefix(prefix, "ArtworkStatus");
+  const strip = elByPrefix(prefix, "ArtworkStrip");
+  if (!statusEl) return;
+  if (strip && strip.children.length > 0) {
+    statusEl.textContent = getArtworkHintText(prefix);
+  }
+}
+
 function setArtworkClickMode(prefix, mode) {
   studioCtx[prefix].artworkMode = mode === "palette" ? "palette" : "bg";
   updateStudioVisibility(prefix);
+  updateArtworkStatusHint(prefix);
 }
 
 async function onArtworkThumbClick(prefix, url, btnEl) {
@@ -4004,29 +4321,67 @@ async function loadArtworkStrip(prefix, listId, shuffle = false) {
   const statusEl = elByPrefix(prefix, "ArtworkStatus");
   const shuffleBtn = document.getElementById(`btn${capPrefix(prefix)}ShuffleArtwork`);
   if (!strip) return;
-  strip.innerHTML = "";
-  if (statusEl) statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("posterArtworkLoading"))}`;
+
+  const token = ++stripLoadTokens[prefix];
+  const hasExisting = strip.children.length > 0;
+  if (!hasExisting && statusEl) {
+    statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("posterArtworkLoading"))}`;
+  }
+  if (shuffleBtn) shuffleBtn.disabled = true;
+
   try {
     const res = await apiFetch(`api/poster/artwork?list_id=${Number(listId)}&shuffle=${shuffle ? "1" : "0"}`);
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
-    const urls = Array.isArray(data && data.urls) ? data.urls.slice(0, 10) : [];
+    const urls = Array.isArray(data && data.urls) ? data.urls.slice(0, 18) : [];
     const total = Number(data && data.total) || urls.length;
+    if (token !== stripLoadTokens[prefix]) return;
     if (prefix === "studio" && activePosterListId !== listId) return;
-    if (shuffleBtn) shuffleBtn.disabled = total <= 1;
+
     if (urls.length === 0) {
-      if (statusEl) statusEl.textContent = t("posterArtworkEmpty");
+      requestAnimationFrame(() => {
+        if (token !== stripLoadTokens[prefix]) return;
+        strip.innerHTML = "";
+        if (statusEl) statusEl.textContent = t("posterArtworkEmpty");
+        if (shuffleBtn) shuffleBtn.disabled = true;
+      });
       return;
     }
-    if (statusEl) statusEl.textContent = t("posterArtworkHint");
+
+    // Preload all 18 thumbnails in memory before swapping DOM in one animation frame (zero flicker).
+    await Promise.all(urls.map(u => preloadImageURL(u, 4500)));
+    if (token !== stripLoadTokens[prefix]) return;
+    if (prefix === "studio" && activePosterListId !== listId) return;
+
     const activeUrl = studioCtx[prefix].artworkURL;
-    strip.innerHTML = urls.map(u => {
-      const safeU = escapeHtml(u);
-      const isSel = activeUrl && activeUrl === u ? " selected" : "";
-      return `<button type="button" class="artwork-thumb-btn${isSel}" data-artwork-url="${safeU}" onclick="onArtworkThumbClick('${prefix}', this.dataset.artworkUrl, this)"><img src="${safeU}" alt="" loading="lazy" /></button>`;
-    }).join("");
+    requestAnimationFrame(() => {
+      if (token !== stripLoadTokens[prefix]) return;
+      if (strip.children.length === urls.length) {
+        const btns = strip.querySelectorAll(".artwork-thumb-btn");
+        urls.forEach((u, idx) => {
+          const btn = btns[idx];
+          if (!btn) return;
+          btn.dataset.artworkUrl = u;
+          btn.classList.toggle("selected", Boolean(activeUrl) && activeUrl === u);
+          const img = btn.querySelector("img");
+          if (img && img.src !== u) {
+            img.src = u;
+          }
+        });
+      } else {
+        strip.innerHTML = urls.map(u => {
+          const safeU = escapeHtml(u);
+          const isSel = activeUrl && activeUrl === u ? " selected" : "";
+          return `<button type="button" class="artwork-thumb-btn${isSel}" data-artwork-url="${safeU}" onclick="onArtworkThumbClick('${prefix}', this.dataset.artworkUrl, this)"><img src="${safeU}" alt="" loading="eager" decoding="async" /></button>`;
+        }).join("");
+      }
+      if (statusEl) statusEl.textContent = getArtworkHintText(prefix);
+      if (shuffleBtn) shuffleBtn.disabled = total <= 1;
+    });
   } catch (_) {
-    if (statusEl) statusEl.textContent = t("posterArtworkEmpty");
+    if (token !== stripLoadTokens[prefix]) return;
+    if (!hasExisting && statusEl) statusEl.textContent = t("posterArtworkEmpty");
+    if (shuffleBtn) shuffleBtn.disabled = false;
   }
 }
 
@@ -4101,18 +4456,143 @@ function refreshStudioPreview(prefix, immediate = false) {
   }
 }
 
+function updateMasterFooterButtons() {
+  const saveBtn = document.getElementById("btnMasterSettingsSave");
+  const cancelBtn = document.getElementById("btnMasterSettingsCancel");
+  const showSave = activeMasterTab === "poster" || activeMasterTab === "tmdb";
+  if (saveBtn) saveBtn.classList.toggle("hidden", !showSave);
+  if (cancelBtn) cancelBtn.textContent = showSave ? t("cancelBtn") : t("logClose");
+}
+
+function switchMasterTab(tab) {
+  const valid = ["general", "poster", "tmdb", "about"].includes(tab) ? tab : "poster";
+  activeMasterTab = valid;
+  closeEmojiPickerPopover();
+
+  const tabMap = {
+    general: ["masterTabGeneral", "masterPanelGeneral"],
+    poster: ["masterTabPoster", "masterPanelPoster"],
+    tmdb: ["masterTabTmdb", "masterPanelTmdb"],
+    about: ["masterTabAbout", "masterPanelAbout"]
+  };
+  for (const [key, [btnId, panelId]] of Object.entries(tabMap)) {
+    const isAct = key === valid;
+    document.getElementById(btnId)?.classList.toggle("active", isAct);
+    document.getElementById(panelId)?.classList.toggle("hidden", !isAct);
+  }
+  if (valid === "tmdb") populateTMDBSettingsUI();
+  if (valid === "about") populateAboutPanel();
+  updateMasterFooterButtons();
+}
+
+function populateAboutPanel() {
+  const rawVer = String(state.plugin_version || "1.3.0-beta.5").trim();
+  const badge = document.getElementById("aboutVersionBadge");
+  if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
+}
+
+function populateTMDBSettingsUI() {
+  const cfg = getEffectiveTMDBSettings();
+  const intEl = document.getElementById("tmdbSlideIntervalInput");
+  const fadeEl = document.getElementById("tmdbFadeDurationInput");
+  if (intEl) intEl.value = String(cfg.slide_interval_sec);
+  if (fadeEl) fadeEl.value = String(cfg.fade_duration_sec);
+  setTextById("tmdbSlideIntervalVal", `${cfg.slide_interval_sec}s`);
+  setTextById("tmdbFadeDurationVal", `${cfg.fade_duration_sec}s`);
+
+  document.getElementById("tmdbKbZoomOut")?.classList.toggle("active", cfg.ken_burns_mode === "zoom_out");
+  document.getElementById("tmdbKbZoomIn")?.classList.toggle("active", cfg.ken_burns_mode === "zoom_in");
+  document.getElementById("tmdbKbOff")?.classList.toggle("active", cfg.ken_burns_mode === "off");
+
+  const keyBadge = document.getElementById("tmdbKeyStatusBadge");
+  const fetchBtn = document.getElementById("btnTmdbFetchBackdrops");
+  const poolEl = document.getElementById("tmdbBackdropPoolStatus");
+  const hasKey = Boolean(state.has_tmdb_key);
+  if (keyBadge) {
+    keyBadge.textContent = hasKey ? t("tmdbKeyConfigured") : t("tmdbKeyNotConfigured");
+    keyBadge.classList.toggle("ok", hasKey);
+  }
+  if (fetchBtn) fetchBtn.disabled = !hasKey;
+  const count = Array.isArray(state.hero_backdrops) ? state.hero_backdrops.length : 0;
+  if (poolEl) {
+    poolEl.textContent = count > 0
+      ? t("tmdbPoolCount", { count })
+      : t("tmdbPoolEmpty");
+  }
+}
+
+function onTMDBSettingsInput() {
+  const cur = getEffectiveTMDBSettings();
+  const intVal = Number(document.getElementById("tmdbSlideIntervalInput")?.value ?? cur.slide_interval_sec);
+  const fadeVal = Number(document.getElementById("tmdbFadeDurationInput")?.value ?? cur.fade_duration_sec);
+  tmdbDraft = {
+    slide_interval_sec: Math.max(5, Math.min(30, Math.round(intVal))),
+    fade_duration_sec: Math.max(1, Math.min(10, Math.round(fadeVal))),
+    ken_burns_mode: cur.ken_burns_mode
+  };
+  tmdbDirty = true;
+  setTextById("tmdbSlideIntervalVal", `${tmdbDraft.slide_interval_sec}s`);
+  setTextById("tmdbFadeDurationVal", `${tmdbDraft.fade_duration_sec}s`);
+  applyLiveHeroMotionConfig();
+}
+
+function setTMDBKenBurnsMode(mode) {
+  const cur = getEffectiveTMDBSettings();
+  const nextKb = ["zoom_out", "zoom_in", "off"].includes(mode) ? mode : "zoom_out";
+  tmdbDraft = {
+    slide_interval_sec: cur.slide_interval_sec,
+    fade_duration_sec: cur.fade_duration_sec,
+    ken_burns_mode: nextKb
+  };
+  tmdbDirty = true;
+  populateTMDBSettingsUI();
+  applyLiveHeroMotionConfig();
+}
+
+function resetTMDBDefaults() {
+  tmdbDraft = { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" };
+  tmdbDirty = true;
+  populateTMDBSettingsUI();
+  applyLiveHeroMotionConfig();
+}
+
+async function fetchNewTMDBBackdrops() {
+  const btn = document.getElementById("btnTmdbFetchBackdrops");
+  const poolEl = document.getElementById("tmdbBackdropPoolStatus");
+  if (btn) btn.disabled = true;
+  if (poolEl) poolEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("tmdbFetchingBackdrops"))}`;
+  try {
+    const res = await apiFetch("api/tmdb/backdrops/refresh", { method: "POST" });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const data = await res.json();
+    if (Array.isArray(data && data.hero_backdrops)) {
+      state.hero_backdrops = data.hero_backdrops;
+    }
+    populateTMDBSettingsUI();
+    renderHeroBackdrop(true);
+    setActionStatus(`✓ ${t("tmdbBackdropsRefreshed", { count: (state.hero_backdrops || []).length })}`, "ok", false);
+  } catch (e) {
+    if (poolEl) poolEl.textContent = e.message || t("requestFailed");
+  } finally {
+    if (btn) btn.disabled = !state.has_tmdb_key;
+  }
+}
+
 function openMasterSettingsModal() {
   const ms = getMasterPosterSettings();
   studioCtx.master.listId = 0;
   studioCtx.master.artworkMode = "bg";
   studioCtx.master.selectedEmojiId = null;
+  tmdbDraft = { ...getEffectiveTMDBSettings() };
+  tmdbDirty = false;
+  closeEmojiPickerPopover();
   applyPosterStudioTranslations();
+  applyMasterSettingsTranslations();
 
   const elEn = document.getElementById("masterPosterEnabledDefault");
   if (elEn) elEn.checked = ms.enabled_by_default !== false;
-
-  const picker = document.getElementById("masterEmojiPicker");
-  if (picker) picker.classList.add("hidden");
 
   const storedDraft = loadUnsavedDraft("master");
   const baseTpl = getAllPosterTemplates().find(x => x.id === ms.default_template_id);
@@ -4133,17 +4613,26 @@ function openMasterSettingsModal() {
   if (tplIn) tplIn.value = "";
   updateTemplateToolbarUI("master");
 
+  switchMasterTab("poster");
   document.getElementById("masterSettingsModal").classList.add("open");
   refreshStudioPreview("master", true);
   loadArtworkStrip("master", 0, false);
 }
 
 function closeMasterSettingsModal() {
+  closeEmojiPickerPopover();
   const modal = document.getElementById("masterSettingsModal");
   if (modal) modal.classList.remove("open");
   if (studioCtx.master.timer) {
     clearTimeout(studioCtx.master.timer);
     studioCtx.master.timer = null;
+  }
+  if (tmdbDirty) {
+    tmdbDraft = null;
+    tmdbDirty = false;
+    applyLiveHeroMotionConfig();
+  } else {
+    tmdbDraft = null;
   }
 }
 
@@ -4151,36 +4640,66 @@ async function saveMasterSettings() {
   const btn = document.getElementById("btnMasterSettingsSave");
   if (btn) btn.disabled = true;
   try {
+    let savedPoster = false;
+    if (tmdbDirty || activeMasterTab === "tmdb") {
+      const tmdbPayload = getEffectiveTMDBSettings();
+      const tRes = await apiFetch("api/tmdb/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(tmdbPayload)
+      });
+      if (!tRes.ok) {
+        setActionStatus(await tRes.text(), "err", false);
+        return;
+      }
+      const tData = await tRes.json();
+      if (tData && tData.tmdb_settings) state.tmdb_settings = tData.tmdb_settings;
+      tmdbDraft = null;
+      tmdbDirty = false;
+      applyLiveHeroMotionConfig();
+    }
+
     const ms = getMasterPosterSettings();
     const cfg = readStudioConfigFromControls("master");
-    const selTplId = document.getElementById("masterTemplateSelect")?.value || ms.default_template_id || "nexus-standard";
-    const matchedTpl = selTplId !== UNSAVED_TEMPLATE_ID ? getAllPosterTemplates().find(x => x.id === selTplId) : null;
-    const nextDefaultId = matchedTpl && posterConfigsEqual(matchedTpl.config, cfg)
-      ? matchedTpl.id
-      : (ms.default_template_id || "nexus-standard");
-    const payload = {
-      schema_version: 2,
-      enabled_by_default: Boolean(document.getElementById("masterPosterEnabledDefault")?.checked),
-      default_template_id: nextDefaultId,
-      default_config: cfg,
-      templates: (ms.templates || []).filter(x => !x.built_in)
-    };
-    const res = await apiFetch("api/poster/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) {
-      setActionStatus(await res.text(), "err", false);
-      return;
+    const enabledChk = Boolean(document.getElementById("masterPosterEnabledDefault")?.checked);
+    const posterChanged = activeMasterTab === "poster" ||
+      enabledChk !== (ms.enabled_by_default !== false) ||
+      !posterConfigsEqual(ms.default_config, cfg);
+
+    if (posterChanged) {
+      const selTplId = document.getElementById("masterTemplateSelect")?.value || ms.default_template_id || "nexus-standard";
+      const matchedTpl = selTplId !== UNSAVED_TEMPLATE_ID ? getAllPosterTemplates().find(x => x.id === selTplId) : null;
+      const nextDefaultId = matchedTpl && posterConfigsEqual(matchedTpl.config, cfg)
+        ? matchedTpl.id
+        : (ms.default_template_id || "nexus-standard");
+      const payload = {
+        schema_version: 2,
+        enabled_by_default: enabledChk,
+        default_template_id: nextDefaultId,
+        default_config: cfg,
+        templates: (ms.templates || []).filter(x => !x.built_in)
+      };
+      const res = await apiFetch("api/poster/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        setActionStatus(await res.text(), "err", false);
+        return;
+      }
+      const data = await res.json();
+      if (data && data.poster_settings) state.poster_settings = data.poster_settings;
+      globalPosterEpoch++;
+      savedPoster = true;
     }
-    const data = await res.json();
-    if (data && data.poster_settings) state.poster_settings = data.poster_settings;
-    globalPosterEpoch++;
+
     closeMasterSettingsModal();
-    patchAllActiveCardPosters();
+    if (savedPoster) {
+      patchAllActiveCardPosters();
+      startJobPolling();
+    }
     setActionStatus(`✓ ${t("masterSettingsSaved")}`, "ok", false);
-    startJobPolling();
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -4236,6 +4755,7 @@ function openPosterModal(listId) {
   studioCtx.studio.listId = listId;
   studioCtx.studio.artworkMode = "bg";
   studioCtx.studio.selectedEmojiId = null;
+  closeEmojiPickerPopover();
 
   const rule = getRule(listId);
   const master = getMasterPosterSettings();
@@ -4243,9 +4763,6 @@ function openPosterModal(listId) {
   applyPosterStudioTranslations();
 
   setTextById("posterModalSub", colTitle);
-
-  const picker = document.getElementById("studioEmojiPicker");
-  if (picker) picker.classList.add("hidden");
 
   const autoTitle = isPosterAutoTitle(rule);
   document.getElementById("posterAutoTitleChk").checked = autoTitle;
@@ -4285,6 +4802,7 @@ function openPosterModal(listId) {
 }
 
 function closePosterModal() {
+  closeEmojiPickerPopover();
   const modal = document.getElementById("posterModal");
   if (modal) modal.classList.remove("open");
   activePosterListId = null;

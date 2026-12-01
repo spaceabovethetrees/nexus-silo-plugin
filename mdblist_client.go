@@ -2743,7 +2743,7 @@ func (a *App) sampleListHeroCandidates(ctx context.Context, meta MDBListMeta, li
 	return out
 }
 
-// GetOrWarmHeroBackdrops returns cached 24h taste-matched backdrops and warms them asynchronously if stale/empty.
+// GetOrWarmHeroBackdrops returns cached 24h backdrops and warms them asynchronously if stale/empty.
 func (a *App) GetOrWarmHeroBackdrops() []HeroBackdrop {
 	a.discoverMu.RLock()
 	cached := cloneHeroBackdrops(a.heroBackdrops)
@@ -2754,9 +2754,10 @@ func (a *App) GetOrWarmHeroBackdrops() []HeroBackdrop {
 	}
 
 	a.mu.RLock()
-	hasKey := a.state.MDBListAPIKey != ""
+	hasTMDBKey := strings.TrimSpace(a.state.TMDBAPIKey) != ""
+	hasMDBListKey := strings.TrimSpace(a.state.MDBListAPIKey) != ""
 	a.mu.RUnlock()
-	if !hasKey || a.isRateLimited() {
+	if (!hasTMDBKey && !hasMDBListKey) || (!hasTMDBKey && a.isRateLimited()) {
 		return cached
 	}
 
@@ -2786,7 +2787,57 @@ func (a *App) warmHeroBackdrops() {
 	_ = a.refreshHeroBackdrops(ctx)
 }
 
+func (a *App) persistHeroBackdrops(out []HeroBackdrop) {
+	now := time.Now()
+	a.discoverMu.Lock()
+	a.heroBackdrops = cloneHeroBackdrops(out)
+	a.heroBackdropsAt = now
+	a.discoverMu.Unlock()
+
+	a.mu.Lock()
+	a.state.HeroBackdropCache = cloneHeroBackdrops(out)
+	a.state.HeroBackdropCachedAt = now.UTC().Format(time.RFC3339)
+	_ = a.saveStateLocked()
+	a.mu.Unlock()
+}
+
+// ForceRefreshHeroBackdrops immediately fetches a fresh backdrop batch (up to 50 from TMDB when configured)
+// and updates the 24-hour disk-cached buffer.
+func (a *App) ForceRefreshHeroBackdrops(ctx context.Context) ([]HeroBackdrop, error) {
+	if a.tmdbAPIKey() != "" {
+		backdrops, err := a.fetchTMDBTopAndPopularBackdrops(ctx, true)
+		if err != nil {
+			a.writeLog("WARN", "API", "Failed refreshing TMDB top-rated/popular backdrops", err.Error())
+			return nil, err
+		}
+		a.persistHeroBackdrops(backdrops)
+		a.mu.Lock()
+		a.cacheEpoch++
+		a.mu.Unlock()
+		a.writeLog("INFO", "API", fmt.Sprintf("Refreshed %d TMDB HD widescreen backdrops", len(backdrops)), "")
+		return backdrops, nil
+	}
+
+	backdrops := a.refreshHeroBackdrops(ctx)
+	if len(backdrops) == 0 {
+		return nil, fmt.Errorf("no backdrops available")
+	}
+	return backdrops, nil
+}
+
 func (a *App) refreshHeroBackdrops(ctx context.Context) []HeroBackdrop {
+	if a.tmdbAPIKey() != "" {
+		backdrops, err := a.fetchTMDBTopAndPopularBackdrops(ctx, false)
+		if err == nil && len(backdrops) > 0 {
+			a.persistHeroBackdrops(backdrops)
+			a.writeLog("INFO", "API", fmt.Sprintf("Loaded %d TMDB HD widescreen backdrops (24h buffer)", len(backdrops)), "")
+			return backdrops
+		}
+		if err != nil {
+			a.writeLog("WARN", "API", "TMDB backdrop fetch failed; checking fallback pool", err.Error())
+		}
+	}
+
 	a.mu.RLock()
 	hasKey := a.state.MDBListAPIKey != ""
 	cachedLists := make([]MDBListMeta, len(a.state.CachedLists))

@@ -28,10 +28,14 @@ type App struct {
 	discoverPosterMu      sync.RWMutex
 	artworkImgMu          sync.Mutex
 	artworkImgCache       map[string][]byte
+	tmdbTextlessMu        sync.RWMutex
+	tmdbTextlessCache     map[string]tmdbTextlessEntry
 	startupPosterOnce     sync.Once
 	statePath             string
 	logPath               string
 	mdblistBaseURL        string
+	tmdbBaseURL           string
+	tmdbImgBase           string
 	state                 PluginState
 	httpCli               *http.Client
 	siloCli               *http.Client
@@ -73,6 +77,7 @@ func NewApp(logger hclog.Logger) *App {
 		discoverPosterCache:   make(map[int][]string),
 		discoverPosterEmptyAt: make(map[int]time.Time),
 		artworkImgCache:       make(map[string][]byte),
+		tmdbTextlessCache:     make(map[string]tmdbTextlessEntry),
 		probedEmptyCount:      make(map[string]int),
 		cacheEpoch:            1,
 		state: PluginState{

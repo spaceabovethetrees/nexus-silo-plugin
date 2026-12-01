@@ -1736,8 +1736,8 @@ func cryptoRandIntn(n int) int {
 	return 0
 }
 
-// collectListArtworkURLs collects up to maxItems poster URLs for a list (prioritizing matched Silo items).
-func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBListMeta, hasMeta bool, colID string) []string {
+// collectListArtworkURLs collects poster URLs for a list (prioritizing matched Silo items and TMDB textless posters when configured).
+func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBListMeta, hasMeta bool, colID string, shuffle bool) []string {
 	if !hasMeta {
 		meta = MDBListMeta{ID: listID}
 	}
@@ -1760,10 +1760,19 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 			}
 		}
 		a.mu.RUnlock()
+		if shuffle && len(urls) > 1 {
+			for i := len(urls) - 1; i > 0; i-- {
+				j := cryptoRandIntn(i + 1)
+				urls[i], urls[j] = urls[j], urls[i]
+			}
+		}
 		return urls
 	}
 
 	entries, cachedPosters, _ := a.fetchMDBListItemsForMeta(ctx, meta, 200)
+	var orderedEntries []mdblistEntry
+	matchedIdx := make(map[int]bool)
+
 	if colID != "" && len(entries) > 0 {
 		membersRaw, _, mErr := a.siloRequest(ctx, http.MethodGet, "/api/v2/admin/collections/"+colID+"/items?limit=100", nil, nil)
 		if mErr == nil {
@@ -1795,8 +1804,11 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 							imdbMatched[ci.IMDBID] = true
 						}
 					}
-					for _, entry := range entries {
+					for i, entry := range entries {
 						tmdbVal := entry.IDs.TMDB
+						if tmdbVal == 0 {
+							tmdbVal = entry.TMDBID
+						}
 						if tmdbVal == 0 {
 							tmdbVal = entry.ID
 						}
@@ -1811,7 +1823,8 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 						if (tmdbVal > 0 && tmdbMatched[strconv.Itoa(tmdbVal)]) ||
 							(tvdbVal > 0 && tvdbMatched[strconv.Itoa(tvdbVal)]) ||
 							(imdbVal != "" && imdbMatched[imdbVal]) {
-							addURL(entry.Poster)
+							matchedIdx[i] = true
+							orderedEntries = append(orderedEntries, entry)
 						}
 					}
 				}
@@ -1819,7 +1832,34 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 		}
 	}
 
-	for _, entry := range entries {
+	for i, entry := range entries {
+		if !matchedIdx[i] {
+			orderedEntries = append(orderedEntries, entry)
+		}
+	}
+
+	if shuffle && len(orderedEntries) > 1 {
+		for i := len(orderedEntries) - 1; i > 0; i-- {
+			j := cryptoRandIntn(i + 1)
+			orderedEntries[i], orderedEntries[j] = orderedEntries[j], orderedEntries[i]
+		}
+	}
+
+	var textlessMap map[string]string
+	if a.tmdbAPIKey() != "" && len(orderedEntries) > 0 {
+		textlessMap = a.resolveBatchTMDBTextlessPosters(ctx, orderedEntries, 24)
+	}
+
+	for _, entry := range orderedEntries {
+		if len(textlessMap) > 0 {
+			mt, tid := entryTMDBKey(entry)
+			if tid > 0 {
+				if tu := textlessMap[mt+":"+strconv.Itoa(tid)]; tu != "" {
+					addURL(tu)
+					continue
+				}
+			}
+		}
 		addURL(entry.Poster)
 	}
 	for _, p := range cachedPosters {
@@ -1828,7 +1868,60 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 	for _, p := range meta.PreviewPosters {
 		addURL(p)
 	}
+	if shuffle && len(orderedEntries) == 0 && len(urls) > 1 {
+		for i := len(urls) - 1; i > 0; i-- {
+			j := cryptoRandIntn(i + 1)
+			urls[i], urls[j] = urls[j], urls[i]
+		}
+	}
 	return urls
+}
+
+func (a *App) pickRandomListArtworkURL(ctx context.Context, listID int, meta MDBListMeta, hasMeta bool, colID string) string {
+	if !hasMeta {
+		meta = MDBListMeta{ID: listID}
+	}
+	entries, cachedPosters, _ := a.fetchMDBListItemsForMeta(ctx, meta, 200)
+	if len(entries) > 0 {
+		cands := make([]mdblistEntry, len(entries))
+		copy(cands, entries)
+		for i := len(cands) - 1; i > 0; i-- {
+			j := cryptoRandIntn(i + 1)
+			cands[i], cands[j] = cands[j], cands[i]
+		}
+		hasTMDB := a.tmdbAPIKey() != ""
+		limit := len(cands)
+		if limit > 3 {
+			limit = 3
+		}
+		for i := 0; i < limit; i++ {
+			if hasTMDB {
+				mt, tid := entryTMDBKey(cands[i])
+				if tu := a.resolveTMDBTextlessPosterURL(ctx, mt, tid); tu != "" {
+					return tu
+				}
+			}
+			if nu := normalizePosterURL(cands[i].Poster); nu != "" {
+				return nu
+			}
+		}
+		for _, c := range cands {
+			if nu := normalizePosterURL(c.Poster); nu != "" {
+				return nu
+			}
+		}
+	}
+	for _, p := range cachedPosters {
+		if nu := normalizePosterURL(p); nu != "" {
+			return nu
+		}
+	}
+	for _, p := range meta.PreviewPosters {
+		if nu := normalizePosterURL(p); nu != "" {
+			return nu
+		}
+	}
+	return ""
 }
 
 // preparePosterSpec resolves dynamic artwork URLs (auto-picking one if needed) and loads cached image bytes.
@@ -1867,17 +1960,14 @@ func (a *App) preparePosterSpec(ctx context.Context, listID int, rule *ListSyncR
 			if rule != nil {
 				colID = rule.SiloCollectionID
 			}
-			cands := a.collectListArtworkURLs(ctx, listID, meta, hasMeta, colID)
-			if len(cands) > 0 {
-				artURL = cands[cryptoRandIntn(len(cands))]
-				if persistPickedArt {
-					a.mu.Lock()
-					if r := a.state.Rules[listID]; r != nil && r.PosterAutoArtworkURL == "" {
-						r.PosterAutoArtworkURL = artURL
-						_ = a.saveStateLocked()
-					}
-					a.mu.Unlock()
+			artURL = a.pickRandomListArtworkURL(ctx, listID, meta, hasMeta, colID)
+			if artURL != "" && persistPickedArt {
+				a.mu.Lock()
+				if r := a.state.Rules[listID]; r != nil && r.PosterAutoArtworkURL == "" {
+					r.PosterAutoArtworkURL = artURL
+					_ = a.saveStateLocked()
 				}
+				a.mu.Unlock()
 			}
 		}
 	}

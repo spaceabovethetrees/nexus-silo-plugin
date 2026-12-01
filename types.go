@@ -338,6 +338,14 @@ type PosterEmojiInfo struct {
 	Emoji    string `json:"emoji"`
 	Label    string `json:"label"`
 	Category string `json:"category"`
+	DataURL  string `json:"data_url,omitempty"`
+}
+
+// TMDBBackdropSettings configures Nexus GUI background slides, dissolve timing, and Ken Burns motion.
+type TMDBBackdropSettings struct {
+	SlideIntervalSec int    `json:"slide_interval_sec"` // 5..30, default 15
+	FadeDurationSec  int    `json:"fade_duration_sec"`  // 1..10, default 5
+	KenBurnsMode     string `json:"ken_burns_mode"`     // "zoom_out" (default), "zoom_in", "off"
 }
 
 // PosterConfig describes typography, background, gradient overlay, vignette, emojis, emblem, and status-dot styling.
@@ -438,20 +446,24 @@ type ListSyncRule struct {
 
 // PluginState is persisted to state.json across plugin restarts.
 type PluginState struct {
-	MDBListAPIKey   string                      `json:"mdblist_api_key"`
-	SiloAPIKey      string                      `json:"silo_api_key"`
-	SiloBaseURL     string                      `json:"silo_base_url"`
-	AutoSyncOnEvent *bool                       `json:"auto_sync_on_event"`
-	PosterSettings  PosterMasterSettings        `json:"poster_settings"`
-	RateLimit       RateLimitInfo               `json:"rate_limit"`
-	Profile         *MDBListProfile             `json:"profile,omitempty"`
-	Stats           *MDBListStats               `json:"stats,omitempty"`
-	Achievements    *MDBListAchievementsSummary `json:"achievements,omitempty"`
-	CachedLists     []MDBListMeta               `json:"cached_lists"`
-	Rules           map[int]*ListSyncRule       `json:"rules"`
-	LastFullSync    string                      `json:"last_full_sync"`
-	LastSyncTrigger string                      `json:"last_sync_trigger"` // "manual", "scheduled", or "event"
-	LastRefreshAt   string                      `json:"last_refresh_at"`
+	MDBListAPIKey        string                      `json:"mdblist_api_key"`
+	SiloAPIKey           string                      `json:"silo_api_key"`
+	TMDBAPIKey           string                      `json:"tmdb_api_key,omitempty"`
+	SiloBaseURL          string                      `json:"silo_base_url"`
+	AutoSyncOnEvent      *bool                       `json:"auto_sync_on_event"`
+	PosterSettings       PosterMasterSettings        `json:"poster_settings"`
+	TMDBSettings         TMDBBackdropSettings        `json:"tmdb_settings"`
+	HeroBackdropCache    []HeroBackdrop              `json:"hero_backdrop_cache,omitempty"`
+	HeroBackdropCachedAt string                      `json:"hero_backdrop_cached_at,omitempty"`
+	RateLimit            RateLimitInfo               `json:"rate_limit"`
+	Profile              *MDBListProfile             `json:"profile,omitempty"`
+	Stats                *MDBListStats               `json:"stats,omitempty"`
+	Achievements         *MDBListAchievementsSummary `json:"achievements,omitempty"`
+	CachedLists          []MDBListMeta               `json:"cached_lists"`
+	Rules                map[int]*ListSyncRule       `json:"rules"`
+	LastFullSync         string                      `json:"last_full_sync"`
+	LastSyncTrigger      string                      `json:"last_sync_trigger"` // "manual", "scheduled", or "event"
+	LastRefreshAt        string                      `json:"last_refresh_at"`
 }
 
 // SiloLibrary represents a configured media library in Silo Server.
@@ -496,10 +508,12 @@ type StateResponse struct {
 	PluginVersion          string                      `json:"plugin_version"`
 	HasMDBListKey          bool                        `json:"has_mdblist_key"`
 	HasSiloKey             bool                        `json:"has_silo_key"`
+	HasTMDBKey             bool                        `json:"has_tmdb_key"`
 	IsSupporter            bool                        `json:"is_supporter"`
 	CacheEpoch             uint64                      `json:"cache_epoch"`
 	AutoSyncOnEvent        bool                        `json:"auto_sync_on_event"`
 	PosterSettings         PosterMasterSettings        `json:"poster_settings"`
+	TMDBSettings           TMDBBackdropSettings        `json:"tmdb_settings"`
 	BuiltinPosterTemplates []PosterTemplate            `json:"builtin_poster_templates"`
 	PosterFonts            []PosterFontInfo            `json:"poster_fonts"`
 	PosterEmojis           []PosterEmojiInfo           `json:"poster_emojis"`
@@ -532,6 +546,7 @@ type JobStatus struct {
 
 type mdblistEntry struct {
 	ID        int    `json:"id"`
+	TMDBID    int    `json:"tmdb_id,omitempty"`
 	MediaType string `json:"mediatype"`
 	IMDBID    string `json:"imdb_id"`
 	TVDBID    int    `json:"tvdb_id"`
