@@ -31,6 +31,7 @@ func resolveStateDir() string {
 }
 
 func boolPtr(v bool) *bool { return &v }
+func intPtr(v int) *int    { return &v }
 
 func sameStringSet(a, b []string) bool {
 	if len(a) != len(b) {
@@ -90,14 +91,70 @@ func (a *App) loadState() {
 			}
 		}
 	}
-	if migrated && err == nil {
-		_ = a.saveStateLocked()
-	}
 	if a.state.SiloBaseURL == "" {
 		a.state.SiloBaseURL = "http://127.0.0.1:8091"
 	}
 	if a.state.AutoSyncOnEvent == nil {
 		a.state.AutoSyncOnEvent = boolPtr(true)
+	}
+	if a.state.ScheduleIntervalMinutes == nil {
+		a.state.ScheduleIntervalMinutes = intPtr(DefaultScheduleIntervalMinutes)
+		migrated = true
+	} else {
+		normInt := normalizeScheduleInterval(*a.state.ScheduleIntervalMinutes)
+		if normInt != *a.state.ScheduleIntervalMinutes {
+			a.state.ScheduleIntervalMinutes = intPtr(normInt)
+			migrated = true
+		}
+	}
+	if *a.state.ScheduleIntervalMinutes == 0 {
+		if a.state.NextScheduledSyncAt != "" {
+			a.state.NextScheduledSyncAt = ""
+			migrated = true
+		}
+	} else if _, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(a.state.NextScheduledSyncAt)); parseErr != nil {
+		a.state.NextScheduledSyncAt = time.Now().UTC().Add(time.Duration(*a.state.ScheduleIntervalMinutes) * time.Minute).Format(time.RFC3339)
+		migrated = true
+	}
+
+	if a.state.NextAutomateID < 1 {
+		a.state.NextAutomateID = 1
+		migrated = true
+	}
+	maxAutoID := 0
+	for _, r := range a.state.Rules {
+		if r != nil && r.AutomateID > maxAutoID {
+			maxAutoID = r.AutomateID
+		}
+	}
+	if a.state.NextAutomateID <= maxAutoID {
+		a.state.NextAutomateID = maxAutoID + 1
+		migrated = true
+	}
+	for _, r := range a.state.Rules {
+		if r == nil {
+			continue
+		}
+		if r.AutomateEnabled && r.AutomateID == 0 {
+			r.AutomateID = a.state.NextAutomateID
+			a.state.NextAutomateID++
+			migrated = true
+		}
+		if (r.AutomateEnabled || r.AutomateConfigured) && r.AutomateDailyLimit <= 0 {
+			r.AutomateDailyLimit = DefaultAutomateDailyLimit
+			migrated = true
+		}
+	}
+	if u := NormalizeArrURL(a.state.Radarr.URL); u != a.state.Radarr.URL {
+		a.state.Radarr.URL = u
+		migrated = true
+	}
+	if u := NormalizeArrURL(a.state.Sonarr.URL); u != a.state.Sonarr.URL {
+		a.state.Sonarr.URL = u
+		migrated = true
+	}
+	if migrated && err == nil {
+		_ = a.saveStateLocked()
 	}
 	a.state.PosterSettings = normalizePosterMasterSettings(a.state.PosterSettings)
 	a.state.TMDBSettings = normalizeTMDBBackdropSettings(a.state.TMDBSettings)
@@ -233,7 +290,6 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 	}
 	if siloKeyChanged {
 		a.cachedLibs = nil
-		a.cachedSched = SchedulerInfo{}
 		a.cachedLang = ""
 		a.cacheEpoch++
 	}

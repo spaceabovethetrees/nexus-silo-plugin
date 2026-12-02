@@ -101,10 +101,6 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 						a.cachedLibs = libs
 						a.mu.Unlock()
 					}
-					sched := a.FetchSiloSchedulerInfo(bgCtx)
-					a.mu.Lock()
-					a.cachedSched = sched
-					a.mu.Unlock()
 					_ = a.FetchSiloPrimaryLanguage(bgCtx)
 				}()
 			}
@@ -113,12 +109,15 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 		pubURL := a.resolveSiloPublicURL(r)
 		heroBackdrops := a.GetOrWarmHeroBackdrops()
+		radarrProbe := a.getArrProbeResult("radarr")
+		sonarrProbe := a.getArrProbeResult("sonarr")
 
 		a.mu.RLock()
 		epoch := a.cacheEpoch
 		if epoch == 0 {
 			epoch = 1
 		}
+		schedInfo := a.schedulerInfoLocked()
 		resp := StateResponse{
 			PluginVersion:          pluginVersion,
 			HasMDBListKey:          a.state.MDBListAPIKey != "",
@@ -146,7 +145,13 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			Lists:                  a.state.CachedLists,
 			Rules:                  a.state.Rules,
 			Libraries:              a.cachedLibs,
-			Scheduler:              a.cachedSched,
+			Scheduler:              schedInfo,
+			NextScheduledSyncAt:    schedInfo.NextRunAt,
+			Radarr:                 toPublicArrConfig(a.state.Radarr, radarrProbe),
+			Sonarr:                 toPublicArrConfig(a.state.Sonarr, sonarrProbe),
+			AutomateActiveCount:    a.countAutomateEnabledLocked(0),
+			AutomateMaxLists:       MaxAutomateLists,
+			NextAutomateID:         a.state.NextAutomateID,
 			Job:                    a.getJobStatus(),
 			LastFullSync:           a.state.LastFullSync,
 			LastSyncTrigger:        a.state.LastSyncTrigger,
@@ -222,6 +227,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("POST /api/schedule", func(w http.ResponseWriter, r *http.Request) {
+		if a.isAutomateTakeoverActive() {
+			http.Error(w, "Nexus Automate has taken over scheduling", http.StatusConflict)
+			return
+		}
 		var body struct {
 			IntervalMinutes int `json:"interval_minutes"`
 		}
@@ -229,11 +238,16 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if err := a.UpdateSiloTaskSchedule(r.Context(), body.IntervalMinutes); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+		sched, err := a.UpdateInternalSchedule(body.IntervalMinutes)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":        true,
+			"scheduler": sched,
+		})
 	})
 
 	mux.HandleFunc("POST /api/refresh", func(w http.ResponseWriter, r *http.Request) {
@@ -268,7 +282,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			}
 		}
 
-		if existing, ok := a.state.Rules[incoming.ListID]; ok {
+		var existing *ListSyncRule
+		if ex, ok := a.state.Rules[incoming.ListID]; ok {
+			existing = ex
 			incoming.SiloCollectionID = existing.SiloCollectionID
 			incoming.LastSyncAt = existing.LastSyncAt
 			incoming.LastMatchedCount = existing.LastMatchedCount
@@ -277,6 +293,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			incoming.LastSyncedDescription = existing.LastSyncedDescription
 			incoming.LastPosterHash = existing.LastPosterHash
 			incoming.SiloPosterIsCollage = existing.SiloPosterIsCollage
+			incoming.AutomateConfigured = existing.AutomateConfigured
+			incoming.AutomateQualityProfileID = existing.AutomateQualityProfileID
+			incoming.AutomateRootFolder = existing.AutomateRootFolder
+			incoming.AutomateDailyLimit = existing.AutomateDailyLimit
+			incoming.AutomateDeleteWatched = existing.AutomateDeleteWatched
 			if incoming.PosterAutoArtworkURL == "" {
 				incoming.PosterAutoArtworkURL = existing.PosterAutoArtworkURL
 			}
@@ -301,18 +322,233 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			}
 		} else {
 			incoming.Description = incomingDesc
+			incoming.AutomateConfigured = false
 			incoming.PendingPosterPush = isPosterEnabledForRule(&incoming, master)
 		}
+
+		prevTakeover := a.hasActiveAutomateTakeoverLocked()
+		if err := a.applyAutomateRuleFieldsLocked(existing, &incoming); err != nil {
+			a.mu.Unlock()
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		a.state.Rules[incoming.ListID] = &incoming
+		newTakeover := a.hasActiveAutomateTakeoverLocked()
+		if prevTakeover != newTakeover {
+			a.refreshNextScheduledSyncLocked(time.Now().UTC())
+		}
 		err := a.saveStateLocked()
 		a.mu.Unlock()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if prevTakeover != newTakeover {
+			a.wakeScheduler()
+		}
 
-		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated rule for list #%d (enabled=%v, sort_order=%s, libs=%v)", incoming.ListID, incoming.Enabled, incoming.SortOrder, incoming.LibraryIDs), "")
+		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated rule for list #%d (enabled=%v, automate=%v, automate_id=%d, sort_order=%s, libs=%v)", incoming.ListID, incoming.Enabled, incoming.AutomateEnabled, incoming.AutomateID, incoming.SortOrder, incoming.LibraryIDs), "")
 		w.WriteHeader(http.StatusNoContent)
+	})
+
+	type arrConfigPatch struct {
+		Enabled                 *bool   `json:"enabled"`
+		URL                     *string `json:"url"`
+		AllowInsecureSSL        *bool   `json:"allow_insecure_ssl"`
+		APIKey                  *string `json:"api_key"`
+		ClearAPIKey             bool    `json:"clear_api_key"`
+		DefaultQualityProfileID *int    `json:"default_quality_profile_id"`
+		DefaultRootFolder       *string `json:"default_root_folder"`
+	}
+	applyArrPatch := func(dst *ArrServerConfig, patch *arrConfigPatch) {
+		if patch == nil {
+			return
+		}
+		if patch.Enabled != nil {
+			dst.Enabled = *patch.Enabled
+		}
+		if patch.URL != nil {
+			dst.URL = NormalizeArrURL(*patch.URL)
+		}
+		if patch.AllowInsecureSSL != nil {
+			dst.AllowInsecureSSL = *patch.AllowInsecureSSL
+		}
+		if patch.ClearAPIKey {
+			dst.APIKey = ""
+		} else if patch.APIKey != nil && strings.TrimSpace(*patch.APIKey) != "" {
+			dst.APIKey = strings.TrimSpace(*patch.APIKey)
+		}
+		if patch.DefaultQualityProfileID != nil {
+			dst.DefaultQualityProfileID = *patch.DefaultQualityProfileID
+		}
+		if patch.DefaultRootFolder != nil {
+			dst.DefaultRootFolder = strings.TrimSpace(*patch.DefaultRootFolder)
+		}
+	}
+
+	mux.HandleFunc("PUT /api/automate/config", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Radarr *arrConfigPatch `json:"radarr"`
+			Sonarr *arrConfigPatch `json:"sonarr"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		a.mu.Lock()
+		applyArrPatch(&a.state.Radarr, body.Radarr)
+		applyArrPatch(&a.state.Sonarr, body.Sonarr)
+		a.cacheEpoch++
+		err := a.saveStateLocked()
+		radCfg := a.state.Radarr
+		sonCfg := a.state.Sonarr
+		a.mu.Unlock()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v)", radCfg.Enabled, sonCfg.Enabled), "")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":     true,
+			"radarr": toPublicArrConfig(radCfg, a.getArrProbeResult("radarr")),
+			"sonarr": toPublicArrConfig(sonCfg, a.getArrProbeResult("sonarr")),
+		})
+	})
+
+	handleArrTest := func(kind string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				URL              *string `json:"url"`
+				APIKey           *string `json:"api_key"`
+				ClearAPIKey      bool    `json:"clear_api_key"`
+				AllowInsecureSSL *bool   `json:"allow_insecure_ssl"`
+			}
+			if r.Body != nil {
+				_ = json.NewDecoder(r.Body).Decode(&body)
+			}
+			a.mu.RLock()
+			var cfg ArrServerConfig
+			if kind == "sonarr" {
+				cfg = a.state.Sonarr
+			} else {
+				cfg = a.state.Radarr
+			}
+			a.mu.RUnlock()
+
+			if body.URL != nil {
+				cfg.URL = NormalizeArrURL(*body.URL)
+			} else {
+				cfg.URL = NormalizeArrURL(cfg.URL)
+			}
+			if body.AllowInsecureSSL != nil {
+				cfg.AllowInsecureSSL = *body.AllowInsecureSSL
+			}
+			if body.ClearAPIKey {
+				cfg.APIKey = ""
+			} else if body.APIKey != nil && strings.TrimSpace(*body.APIKey) != "" {
+				cfg.APIKey = strings.TrimSpace(*body.APIKey)
+			}
+
+			if strings.TrimSpace(cfg.URL) == "" || strings.TrimSpace(cfg.APIKey) == "" {
+				http.Error(w, "Server URL and API key are required", http.StatusBadRequest)
+				return
+			}
+
+			probe, err := a.ProbeArrServer(r.Context(), kind, cfg)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			if err != nil {
+				w.WriteHeader(http.StatusBadGateway)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":             err == nil && probe != nil && probe.Connected,
+				"normalized_url": cfg.URL,
+				"probe":          probe,
+			})
+		}
+	}
+	mux.HandleFunc("POST /api/automate/radarr/test", handleArrTest("radarr"))
+	mux.HandleFunc("POST /api/automate/sonarr/test", handleArrTest("sonarr"))
+
+	mux.HandleFunc("PUT /api/automate/rule", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ListID                   int    `json:"list_id"`
+			AutomateEnabled          *bool  `json:"automate_enabled"`
+			AutomateQualityProfileID int    `json:"automate_quality_profile_id"`
+			AutomateRootFolder       string `json:"automate_root_folder"`
+			AutomateDailyLimit       int    `json:"automate_daily_limit"`
+			AutomateDeleteWatched    bool   `json:"automate_delete_watched"`
+			Configure                *bool  `json:"configure"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ListID == 0 {
+			http.Error(w, "invalid list_id or body", http.StatusBadRequest)
+			return
+		}
+
+		a.mu.Lock()
+		prevTakeover := a.hasActiveAutomateTakeoverLocked()
+		rule, exists := a.state.Rules[body.ListID]
+		if !exists || rule == nil {
+			rule = &ListSyncRule{
+				ListID:    body.ListID,
+				SortOrder: SortOrderMDBListDefault,
+			}
+		} else {
+			cp := *rule
+			rule = &cp
+		}
+
+		if body.AutomateEnabled != nil {
+			rule.AutomateEnabled = *body.AutomateEnabled
+		} else {
+			rule.AutomateEnabled = true
+		}
+		rule.AutomateQualityProfileID = body.AutomateQualityProfileID
+		rule.AutomateRootFolder = strings.TrimSpace(body.AutomateRootFolder)
+		if body.AutomateDailyLimit > 0 {
+			rule.AutomateDailyLimit = body.AutomateDailyLimit
+		} else if rule.AutomateDailyLimit <= 0 {
+			rule.AutomateDailyLimit = DefaultAutomateDailyLimit
+		}
+		rule.AutomateDeleteWatched = body.AutomateDeleteWatched
+		if body.Configure == nil || *body.Configure {
+			rule.AutomateConfigured = true
+		}
+
+		if err := a.applyAutomateRuleFieldsLocked(a.state.Rules[body.ListID], rule); err != nil {
+			a.mu.Unlock()
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		a.state.Rules[body.ListID] = rule
+		newTakeover := a.hasActiveAutomateTakeoverLocked()
+		if prevTakeover != newTakeover {
+			a.refreshNextScheduledSyncLocked(time.Now().UTC())
+		}
+		a.cacheEpoch++
+		err := a.saveStateLocked()
+		schedInfo := a.schedulerInfoLocked()
+		activeCount := a.countAutomateEnabledLocked(0)
+		savedRule := *rule
+		a.mu.Unlock()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if prevTakeover != newTakeover {
+			a.wakeScheduler()
+		}
+
+		a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Saved Automate rule #%d for list #%d (enabled=%v, configured=%v, daily_limit=%d, delete_watched=%v)", savedRule.AutomateID, savedRule.ListID, savedRule.AutomateEnabled, savedRule.AutomateConfigured, savedRule.AutomateDailyLimit, savedRule.AutomateDeleteWatched), "")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                    true,
+			"rule":                  savedRule,
+			"scheduler":             schedInfo,
+			"automate_active_count": activeCount,
+		})
 	})
 
 	mux.HandleFunc("POST /api/lists/preview-posters", func(w http.ResponseWriter, r *http.Request) {

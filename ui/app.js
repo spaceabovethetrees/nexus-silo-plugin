@@ -8,7 +8,11 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.4.0-beta.2", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.4.0-beta.3", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "" }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "" }, automate_active_count: 0, automate_max_lists: 10, next_automate_id: 1, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let activeAutomateSubTab = "lists";
+let highlightedAutomateListId = null;
+const arrLiveProbes = { radarr: null, sonarr: null };
+const arrClearKeyFlags = { radarr: false, sonarr: false };
 let stateLoadedOnce = false;
 let credentialsValidating = false;
 function normalizeHeroMode(raw) {
@@ -190,7 +194,6 @@ function applyStaticTranslations() {
   document.getElementById("lblKpiActive").textContent = t("kpiActive");
   document.getElementById("lblKpiMatched").textContent = t("kpiMatched");
   document.getElementById("lblKpiLastSync").textContent = t("kpiLastSync");
-  document.getElementById("lblKpiScheduler").textContent = t("kpiScheduler");
   document.getElementById("lblPlan").textContent = t("plan");
   document.getElementById("searchInput").placeholder = t("searchPlaceholder");
 
@@ -507,11 +510,19 @@ async function updateSchedule(intervalMinutes) {
     }
     await loadState(false);
     renderKPIs();
+    renderSchedulerPanel();
     setActionStatus(`✓ ${t("schedSaved")}`, "ok", false);
     setTimeout(() => applyJobUI(), 2500);
   } catch (e) {
+    renderSchedulerPanel();
     setActionStatus(e.message || t("requestFailed"), "err", false);
   }
+}
+
+async function triggerManualSyncFromScheduler() {
+  if (state.scheduler && state.scheduler.automate_takeover) return;
+  await syncNow(0);
+  renderSchedulerPanel();
 }
 
 function openIssueModal() {
@@ -779,6 +790,12 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   }
   if (activeMasterTab === "general") {
     renderGeneralPanel();
+  }
+  if (activeMasterTab === "scheduler") {
+    renderSchedulerPanel();
+  }
+  if (activeMasterTab === "automate" && activeAutomateSubTab === "lists") {
+    renderAutomateListsTab();
   }
   if (activeMasterTab === "status") {
     renderStatusPanel();
@@ -1673,39 +1690,6 @@ function renderKPIs() {
     document.getElementById("subKpiLastSync").textContent = t("kpiLastSyncNever");
   }
 
-  const sc = state.scheduler || {};
-  const tasksUrl = getSiloOrigin() ? `${getSiloOrigin()}/admin/tasks` : "/admin/tasks";
-  let currentMins = 0;
-  if (sc.found && sc.enabled) {
-    if (sc.trigger_type === "interval" && sc.interval_ms > 0) {
-      currentMins = Math.round(sc.interval_ms / 60000);
-    } else if (sc.trigger_type === "daily") {
-      currentMins = 1440;
-    }
-  }
-  const schedOptions = [
-    [0, t("kpiSchedManual")],
-    [30, t("schedEvery30m")],
-    [60, t("schedEvery1h")],
-    [120, t("schedEvery2h")],
-    [180, t("schedEvery3h")],
-    [240, t("schedEvery4h")],
-    [300, t("schedEvery5h")],
-    [360, t("schedEvery6h")],
-    [720, t("schedEvery12h")],
-    [1440, t("schedEvery24h")]
-  ];
-  const optsHtml = schedOptions.map(([mins, lbl]) =>
-    `<option value="${mins}" ${currentMins === mins ? "selected" : ""}>${escapeHtml(lbl)}</option>`
-  ).join("");
-  document.getElementById("valKpiScheduler").innerHTML = `<select class="kpi-select" onchange="updateSchedule(Number(this.value))">${optsHtml}</select>`;
-  if (sc.found && sc.enabled && sc.next_run_at) {
-    const nextStr = escapeHtml(t("kpiSchedNext", { time: formatDateTime(sc.next_run_at) }));
-    document.getElementById("subKpiScheduler").innerHTML = `${nextStr} · <a href="${escapeHtml(tasksUrl)}" target="_top">${escapeHtml(t("kpiSchedLink"))}</a>`;
-  } else {
-    document.getElementById("subKpiScheduler").innerHTML = `<a href="${escapeHtml(tasksUrl)}" target="_top">${escapeHtml(t("kpiSchedLink"))}</a>`;
-  }
-
   const q = state.rate_limit || {};
   const quotaRingEl = document.getElementById("kpiQuotaRing");
   if (q.limit > 0) {
@@ -1863,13 +1847,30 @@ function sanitizeRuleDesc(s) {
   return trimmed;
 }
 
+function getAutomateActiveCount() {
+  const rules = Object.values(state.rules || {});
+  return rules.filter(r => r && r.automate_enabled).length;
+}
+
+function getAutomateMaxLists() {
+  return Number(state.automate_max_lists || 10) || 10;
+}
+
 function renderCard(l) {
   const isWatchlist = l.id === WATCHLIST_LIST_ID || l.category === "watchlist";
   const libs = state.libraries || [];
   const rule = (state.rules && state.rules[l.id]) || {
     list_id: l.id, enabled: false, custom_title: "", description: "",
-    library_ids: libs.map(x => x.id), sort_order: "mdblist_default", hide_when_empty: false, max_items: 0
+    library_ids: libs.map(x => x.id), sort_order: "mdblist_default", hide_when_empty: false, max_items: 0,
+    automate_enabled: false, automate_configured: false, automate_id: 0, automate_daily_limit: 3, automate_delete_watched: false
   };
+  const autoEnabled = Boolean(rule.automate_enabled);
+  const autoConfigured = Boolean(rule.automate_configured);
+  const autoId = Number(rule.automate_id || 0);
+  const autoActiveCount = getAutomateActiveCount();
+  const autoMaxLists = getAutomateMaxLists();
+  const autoCapReached = autoActiveCount >= autoMaxLists;
+  const autoDisabledByCap = !autoEnabled && autoCapReached;
   const sortOrder = rule.sort_order || "mdblist_default";
   const mediaLabel = l.mediatype === "movie" ? t("mediaMovie") : (l.mediatype === "show" ? t("mediaShow") : t("mediaMixed"));
   const totalItems = rule.last_total_count || l.items || 0;
@@ -1930,6 +1931,16 @@ function renderCard(l) {
     }
   }
 
+  let automateBadge = "";
+  if (autoEnabled) {
+    const idLabel = autoId > 0 ? `#${autoId}` : "#—";
+    if (autoConfigured) {
+      automateBadge = `<span class="badge automate-active">${escapeHtml(t("automateActiveBadge", { id: idLabel }))}</span>`;
+    } else {
+      automateBadge = `<span class="badge automate-pending">${escapeHtml(t("automatePendingBadge", { id: idLabel }))}</span> <button type="button" class="link-btn automate-config-link" onclick="openAutomateForList(${Number(l.id)})">${escapeHtml(t("automateConfigureLink"))}</button>`;
+    }
+  }
+
   return `
     <div id="listCard-${Number(l.id)}" data-list-id="${Number(l.id)}" class="card list-card ${isWatchlist ? "pinned-watchlist " : ""}${rule.enabled ? "enabled" : ""} ${rule.deleted_in_silo ? "warn-border" : ""}">
       <div class="list-top">
@@ -1946,6 +1957,7 @@ function renderCard(l) {
               <span class="badge">${escapeHtml(mediaLabel)} · ${Number(l.items) || 0} ${escapeHtml(t("items"))}</span>
               ${likesBadge}
               ${statusBadge}
+              ${automateBadge}
               ${rule.deleted_in_silo ? `<span class="badge deleted-warn"><span>${escapeHtml(t("deletedInSiloWarn"))}</span><button type="button" class="badge-dismiss" title="OK" onclick="dismissDeletedWarn(event, ${Number(l.id)})">×</button></span>` : ""}
             </div>
             <div class="meta-line">${safeCreator}${safeDesc}${safeStatus}</div>
@@ -1955,8 +1967,13 @@ function renderCard(l) {
         <div class="list-top-right">
           <div class="list-card-actions">
             ${rule.enabled ? `<button id="syncNowBtn-${Number(l.id)}" class="sm" ${isCardSyncing ? "disabled" : ""} onclick="syncNow(${Number(l.id)})">${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}</button>` : ""}
+            <div class="list-automate-ctl ${autoDisabledByCap ? "capped" : ""}" title="${escapeHtml(autoDisabledByCap ? t("automateSlotsUsed", { used: autoActiveCount, max: autoMaxLists }) : t("automateToggleTitle"))}">
+              <span class="list-ctl-label">${escapeHtml(t("automateToggleLabel"))}</span>
+              <button type="button" role="switch" aria-checked="${autoEnabled}" class="silo-switch sm automate-switch ${autoEnabled ? "on" : ""}" ${autoDisabledByCap ? "disabled" : ""} onclick="toggleAutomate(${Number(l.id)})"></button>
+            </div>
             <button type="button" role="switch" aria-checked="${Boolean(rule.enabled)}" class="silo-switch ${rule.enabled ? "on" : ""}" onclick="toggleEnable(${Number(l.id)})"></button>
           </div>
+          ${autoDisabledByCap ? `<div class="automate-cap-hint">${escapeHtml(t("automateSlotsUsed", { used: autoActiveCount, max: autoMaxLists }))}</div>` : ""}
           ${rule.enabled ? `
           <div class="list-sort-box">
             <label class="list-sort-label" for="sortOrderSelect-${Number(l.id)}">${escapeHtml(t("sortOrderLabel"))}</label>
@@ -2317,6 +2334,35 @@ async function toggleEnable(listId) {
   if (r.enabled) {
     await syncNow(listId);
   }
+}
+
+async function toggleAutomate(listId) {
+  const r = getRule(listId);
+  const next = !r.automate_enabled;
+  if (next && getAutomateActiveCount() >= getAutomateMaxLists()) {
+    setActionStatus(t("automateSlotsUsed", { used: getAutomateActiveCount(), max: getAutomateMaxLists() }), "err", false);
+    return;
+  }
+  r.automate_enabled = next;
+  try {
+    const res = await saveRule(r, { skipRender: true });
+    if (res && !res.ok) {
+      throw new Error(await res.text());
+    }
+    await loadState(false);
+    renderKPIs();
+    render();
+  } catch (e) {
+    r.automate_enabled = !next;
+    render();
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
+function openAutomateForList(listId) {
+  activeAutomateSubTab = "lists";
+  highlightedAutomateListId = Number(listId);
+  openMasterSettingsModal("automate");
 }
 
 let ruleSyncTimers = new Map();
@@ -3981,6 +4027,8 @@ function applyMasterSettingsTranslations() {
   setTextById("masterTabGeneral", t("masterTabGeneral"));
   setTextById("masterTabPoster", t("masterTabPoster"));
   setTextById("masterTabTmdb", t("masterTabTmdb"));
+  setTextById("masterTabAutomate", t("masterTabAutomate"));
+  setTextById("masterTabScheduler", t("masterTabScheduler"));
   setTextById("masterTabStatus", t("masterTabStatus"));
   setTextById("masterTabAbout", t("masterTabAbout"));
   setTextById("generalPanelTitle", t("generalPanelTitle"));
@@ -3989,6 +4037,49 @@ function applyMasterSettingsTranslations() {
   setTextById("generalDebugDesc", t("generalDebugDesc"));
   setTextById("generalDryRunTitle", t("generalDryRunTitle"));
   setTextById("generalDryRunDesc", t("generalDryRunDesc"));
+
+  setTextById("automatePanelTitle", t("automatePanelTitle"));
+  setTextById("automatePanelSub", t("automatePanelSub"));
+  setTextById("automateSubTabLists", t("automateSubTabLists"));
+  setTextById("automateSubTabConfig", t("automateSubTabConfig"));
+  setTextById("automateListsEmptyText", t("automateListsEmptyText"));
+  const tagNote = document.getElementById("automateListsTagNote");
+  if (tagNote) tagNote.innerHTML = t("automateListsTagNote");
+  const tagBanner = document.getElementById("automateTagNotice");
+  if (tagBanner) tagBanner.innerHTML = t("automateTagNotice");
+  setTextById("radarrCardTitle", t("arrRadarrTitle"));
+  setTextById("radarrCardSub", t("arrRadarrSub"));
+  setTextById("lblRadarrEnabled", t("arrEnabledLbl"));
+  setTextById("lblRadarrUrl", t("arrUrlLbl"));
+  setTextById("lblRadarrInsecureSsl", t("arrInsecureSslLbl"));
+  setTextById("lblRadarrApiKey", t("arrApiKeyLbl"));
+  setTextById("btnRadarrClearKey", t("arrClearKeyBtn"));
+  setTextById("lblRadarrProfile", t("arrDefaultProfileLbl"));
+  setTextById("lblRadarrRoot", t("arrDefaultRootLbl"));
+  setTextById("btnRadarrTest", t("arrTestConnBtn"));
+  setTextById("btnRadarrSave", t("arrSaveBtn"));
+
+  setTextById("sonarrCardTitle", t("arrSonarrTitle"));
+  setTextById("sonarrCardSub", t("arrSonarrSub"));
+  setTextById("lblSonarrEnabled", t("arrEnabledLbl"));
+  setTextById("lblSonarrUrl", t("arrUrlLbl"));
+  setTextById("lblSonarrInsecureSsl", t("arrInsecureSslLbl"));
+  setTextById("lblSonarrApiKey", t("arrApiKeyLbl"));
+  setTextById("btnSonarrClearKey", t("arrClearKeyBtn"));
+  setTextById("lblSonarrProfile", t("arrDefaultProfileLbl"));
+  setTextById("lblSonarrRoot", t("arrDefaultRootLbl"));
+  setTextById("btnSonarrTest", t("arrTestConnBtn"));
+  setTextById("btnSonarrSave", t("arrSaveBtn"));
+
+  setTextById("schedulerPanelTitle", t("schedulerPanelTitle"));
+  setTextById("schedulerPanelSub", t("schedulerPanelSub"));
+  setTextById("schedulerTakeoverText", t("schedulerTakeoverBanner"));
+  setTextById("schedulerCardTitle", t("schedulerCardTitle"));
+  setTextById("schedulerCardDesc", t("schedulerCardDesc"));
+  setTextById("lblSchedulerInterval", t("schedulerIntervalLbl"));
+  setTextById("lblSchedulerNextRun", t("schedulerNextRunLbl"));
+  setTextById("lblSchedulerLastRun", t("schedulerLastRunLbl"));
+  setTextById("btnSchedulerSyncNow", t("schedulerSyncNowBtn"));
 
   setTextById("statusPanelTitle", t("statusPanelTitle"));
   setTextById("statusPanelSub", t("statusPanelSub"));
@@ -5176,7 +5267,7 @@ function updateMasterFooterButtons() {
 }
 
 function switchMasterTab(tab) {
-  const valid = ["general", "poster", "tmdb", "status", "about"].includes(tab) ? tab : "poster";
+  const valid = ["general", "poster", "tmdb", "automate", "scheduler", "status", "about"].includes(tab) ? tab : "poster";
   activeMasterTab = valid;
   closeEmojiPickerPopover();
 
@@ -5184,6 +5275,8 @@ function switchMasterTab(tab) {
     general: ["masterTabGeneral", "masterPanelGeneral"],
     poster: ["masterTabPoster", "masterPanelPoster"],
     tmdb: ["masterTabTmdb", "masterPanelTmdb"],
+    automate: ["masterTabAutomate", "masterPanelAutomate"],
+    scheduler: ["masterTabScheduler", "masterPanelScheduler"],
     status: ["masterTabStatus", "masterPanelStatus"],
     about: ["masterTabAbout", "masterPanelAbout"]
   };
@@ -5194,9 +5287,514 @@ function switchMasterTab(tab) {
   }
   if (valid === "general") renderGeneralPanel();
   if (valid === "tmdb") populateTMDBSettingsUI();
+  if (valid === "automate") renderAutomatePanel();
+  if (valid === "scheduler") renderSchedulerPanel();
   if (valid === "status") renderStatusPanel();
   if (valid === "about") populateAboutPanel();
   updateMasterFooterButtons();
+}
+
+function getScheduleIntervalLabel(mins) {
+  const map = {
+    0: "kpiSchedManual",
+    30: "schedEvery30m",
+    60: "schedEvery1h",
+    120: "schedEvery2h",
+    180: "schedEvery3h",
+    240: "schedEvery4h",
+    300: "schedEvery5h",
+    360: "schedEvery6h",
+    720: "schedEvery12h",
+    1440: "schedEvery24h"
+  };
+  return t(map[mins] || "schedEvery1h");
+}
+
+function renderSchedulerPanel() {
+  const sc = state.scheduler || {};
+  const takeover = Boolean(sc.automate_takeover);
+  const currentMins = typeof sc.interval_minutes === "number" ? sc.interval_minutes : 60;
+
+  const banner = document.getElementById("schedulerTakeoverBanner");
+  if (banner) banner.classList.toggle("hidden", !takeover);
+  const card = document.getElementById("schedulerControlsCard");
+  if (card) card.classList.toggle("disabled-card", takeover);
+
+  const badge = document.getElementById("schedulerStatusBadge");
+  if (badge) {
+    badge.textContent = takeover ? t("schedulerTakeoverBadge") : getScheduleIntervalLabel(currentMins);
+  }
+
+  const sel = document.getElementById("schedulerIntervalSelect");
+  if (sel) {
+    const options = [0, 30, 60, 120, 180, 240, 300, 360, 720, 1440];
+    sel.innerHTML = options.map(mins =>
+      `<option value="${mins}" ${currentMins === mins ? "selected" : ""}>${escapeHtml(getScheduleIntervalLabel(mins))}</option>`
+    ).join("");
+    sel.disabled = takeover;
+  }
+
+  const nextEl = document.getElementById("schedulerNextRunText");
+  if (nextEl) {
+    if (takeover) {
+      nextEl.textContent = sc.next_run_at ? formatDateTime(sc.next_run_at) : t("schedulerManagedByAutomate");
+    } else if (currentMins === 0) {
+      nextEl.textContent = t("kpiSchedManual");
+    } else {
+      nextEl.textContent = sc.next_run_at ? formatDateTime(sc.next_run_at) : "—";
+    }
+  }
+
+  const lastEl = document.getElementById("schedulerLastRunText");
+  if (lastEl) {
+    if (state.last_full_sync) {
+      let trigLabel = t("kpiLastSyncManual");
+      if (state.last_sync_trigger === "scheduled") trigLabel = t("kpiLastSyncScheduled");
+      else if (state.last_sync_trigger === "event") trigLabel = t("kpiLastSyncEvent");
+      lastEl.textContent = `${formatDateTime(state.last_full_sync)} (${trigLabel})`;
+    } else {
+      lastEl.textContent = t("kpiLastSyncNever");
+    }
+  }
+
+  const syncBtn = document.getElementById("btnSchedulerSyncNow");
+  if (syncBtn) {
+    syncBtn.disabled = takeover || Boolean(state.job && state.job.running);
+  }
+}
+
+function switchAutomateSubTab(subTab) {
+  activeAutomateSubTab = subTab === "config" ? "config" : "lists";
+  const isLists = activeAutomateSubTab === "lists";
+  document.getElementById("automateSubTabLists")?.classList.toggle("active", isLists);
+  document.getElementById("automateSubTabLists")?.setAttribute("aria-selected", String(isLists));
+  document.getElementById("automateSubTabConfig")?.classList.toggle("active", !isLists);
+  document.getElementById("automateSubTabConfig")?.setAttribute("aria-selected", String(!isLists));
+  document.getElementById("automateListsPane")?.classList.toggle("hidden", !isLists);
+  document.getElementById("automateConfigPane")?.classList.toggle("hidden", isLists);
+  if (isLists) {
+    renderAutomateListsTab();
+  } else {
+    populateArrConfigUI();
+  }
+}
+
+function renderAutomatePanel() {
+  switchAutomateSubTab(activeAutomateSubTab);
+}
+
+function getEffectiveArrProbe(kind) {
+  const srv = state && state[kind];
+  return arrLiveProbes[kind] || (srv && srv.probe) || null;
+}
+
+function populateArrSelectOptions(kind, selectedProfileId, selectedRootFolder) {
+  const cap = kind === "sonarr" ? "Sonarr" : "Radarr";
+  const profSel = document.getElementById(`${kind}DefaultProfileSelect`);
+  const rootSel = document.getElementById(`${kind}DefaultRootSelect`);
+  const probe = getEffectiveArrProbe(kind);
+  const profiles = (probe && Array.isArray(probe.quality_profiles)) ? probe.quality_profiles : [];
+  const roots = (probe && Array.isArray(probe.root_folders)) ? probe.root_folders : [];
+
+  if (profSel) {
+    const opts = [`<option value="0">${escapeHtml(t("arrSelectPlaceholder"))}</option>`];
+    let foundSel = false;
+    for (const p of profiles) {
+      const sel = Number(selectedProfileId) === Number(p.id);
+      if (sel) foundSel = true;
+      opts.push(`<option value="${Number(p.id)}" ${sel ? "selected" : ""}>${escapeHtml(p.name)}</option>`);
+    }
+    if (!foundSel && Number(selectedProfileId) > 0) {
+      opts.push(`<option value="${Number(selectedProfileId)}" selected>#${Number(selectedProfileId)}</option>`);
+    }
+    profSel.innerHTML = opts.join("");
+  }
+
+  if (rootSel) {
+    const opts = [`<option value="">${escapeHtml(t("arrSelectPlaceholder"))}</option>`];
+    let foundRoot = false;
+    for (const rf of roots) {
+      const sel = selectedRootFolder && selectedRootFolder === rf.path;
+      if (sel) foundRoot = true;
+      opts.push(`<option value="${escapeHtml(rf.path)}" ${sel ? "selected" : ""}>${escapeHtml(rf.path)}</option>`);
+    }
+    if (!foundRoot && selectedRootFolder) {
+      opts.push(`<option value="${escapeHtml(selectedRootFolder)}" selected>${escapeHtml(selectedRootFolder)}</option>`);
+    }
+    rootSel.innerHTML = opts.join("");
+  }
+  void cap;
+}
+
+function updateArrStatusDisplay(kind, probe, errorText = "") {
+  const badge = document.getElementById(`${kind}ConnBadge`);
+  const detail = document.getElementById(`${kind}TestDetail`);
+  const srv = (state && state[kind]) || {};
+  const label = kind === "sonarr" ? "Sonarr" : "Radarr";
+  const itemWord = kind === "sonarr" ? t("arrSeriesWord") : t("arrMoviesWord");
+
+  if (badge) {
+    badge.classList.remove("conn-ok", "conn-err");
+    if (errorText) {
+      badge.textContent = t("arrConnFailed");
+      badge.classList.add("conn-err");
+    } else if (probe && probe.connected) {
+      badge.textContent = t("arrConnConnectedBadge", {
+        server: label,
+        version: probe.version || "v3",
+        count: Number(probe.indexed_count || 0).toLocaleString(currentLang),
+        media: itemWord
+      });
+      badge.classList.add("conn-ok");
+    } else if (srv.has_api_key && srv.url) {
+      badge.textContent = t("arrConnSaved");
+    } else {
+      badge.textContent = t("statusNotConfigured");
+    }
+  }
+  if (detail) {
+    detail.classList.remove("ok", "err");
+    if (errorText) {
+      detail.textContent = errorText;
+      detail.classList.add("err");
+    } else if (probe && probe.connected) {
+      const tagState = probe.has_nexus_tag ? t("arrTagFound") : t("arrTagWillApply");
+      detail.textContent = tagState;
+      detail.classList.add("ok");
+    } else {
+      detail.textContent = "";
+    }
+  }
+}
+
+function populateArrConfigUI() {
+  for (const kind of ["radarr", "sonarr"]) {
+    const srv = (state && state[kind]) || {};
+    arrClearKeyFlags[kind] = false;
+    const enChk = document.getElementById(`${kind}EnabledChk`);
+    const urlIn = document.getElementById(`${kind}UrlInput`);
+    const sslChk = document.getElementById(`${kind}InsecureSslChk`);
+    const keyIn = document.getElementById(`${kind}ApiKeyInput`);
+    const clrBtn = document.getElementById(`btn${kind === "sonarr" ? "Sonarr" : "Radarr"}ClearKey`);
+
+    if (enChk) enChk.checked = Boolean(srv.enabled);
+    if (urlIn) urlIn.value = srv.url || "";
+    if (sslChk) sslChk.checked = Boolean(srv.allow_insecure_ssl);
+    if (keyIn) {
+      keyIn.value = "";
+      keyIn.placeholder = srv.has_api_key ? t("arrApiKeySavedPlaceholder") : t("arrApiKeyPlaceholder");
+    }
+    if (clrBtn) clrBtn.classList.toggle("hidden", !srv.has_api_key);
+
+    const probe = getEffectiveArrProbe(kind);
+    populateArrSelectOptions(kind, srv.default_quality_profile_id || 0, srv.default_root_folder || "");
+    updateArrStatusDisplay(kind, probe, probe && !probe.connected ? (probe.error || "") : "");
+  }
+}
+
+function clearArrApiKey(kind) {
+  arrClearKeyFlags[kind] = true;
+  const keyIn = document.getElementById(`${kind}ApiKeyInput`);
+  if (keyIn) {
+    keyIn.value = "";
+    keyIn.placeholder = t("arrApiKeyPlaceholder");
+  }
+  const clrBtn = document.getElementById(`btn${kind === "sonarr" ? "Sonarr" : "Radarr"}ClearKey`);
+  if (clrBtn) clrBtn.classList.add("hidden");
+}
+
+async function testArrConnection(kind) {
+  const cap = kind === "sonarr" ? "Sonarr" : "Radarr";
+  const btn = document.getElementById(`btn${cap}Test`);
+  const detail = document.getElementById(`${kind}TestDetail`);
+  const urlEl = document.getElementById(`${kind}UrlInput`);
+  const sslEl = document.getElementById(`${kind}InsecureSslChk`);
+  const keyEl = document.getElementById(`${kind}ApiKeyInput`);
+  const profSel = document.getElementById(`${kind}DefaultProfileSelect`);
+  const rootSel = document.getElementById(`${kind}DefaultRootSelect`);
+
+  if (btn) btn.disabled = true;
+  if (detail) {
+    detail.classList.remove("ok", "err");
+    detail.innerHTML = `${spinnerHTML()} ${escapeHtml(t("arrTesting"))}`;
+  }
+
+  try {
+    const payload = {
+      url: (urlEl?.value || "").trim(),
+      allow_insecure_ssl: Boolean(sslEl?.checked),
+      api_key: (keyEl?.value || "").trim(),
+      clear_api_key: Boolean(arrClearKeyFlags[kind])
+    };
+    const res = await apiFetch(`api/automate/${kind}/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const rawText = await res.text();
+    let data = null;
+    try { data = JSON.parse(rawText); } catch (_) {}
+    if (data && data.normalized_url && urlEl) {
+      urlEl.value = data.normalized_url;
+    }
+    if (!res.ok || !data || !data.ok) {
+      const errMsg = (data && data.probe && data.probe.error) || rawText || t("requestFailed");
+      arrLiveProbes[kind] = data && data.probe ? data.probe : null;
+      updateArrStatusDisplay(kind, null, errMsg);
+      return;
+    }
+    arrLiveProbes[kind] = data.probe;
+    const curProf = Number(profSel?.value || state[kind]?.default_quality_profile_id || 0);
+    const curRoot = rootSel?.value || state[kind]?.default_root_folder || "";
+    populateArrSelectOptions(kind, curProf, curRoot);
+    updateArrStatusDisplay(kind, data.probe, "");
+  } catch (e) {
+    updateArrStatusDisplay(kind, null, e.message || t("requestFailed"));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveArrConfig(kind) {
+  const cap = kind === "sonarr" ? "Sonarr" : "Radarr";
+  const btn = document.getElementById(`btn${cap}Save`);
+  if (btn) btn.disabled = true;
+  try {
+    const urlEl = document.getElementById(`${kind}UrlInput`);
+    const sslEl = document.getElementById(`${kind}InsecureSslChk`);
+    const keyEl = document.getElementById(`${kind}ApiKeyInput`);
+    const enEl = document.getElementById(`${kind}EnabledChk`);
+    const profSel = document.getElementById(`${kind}DefaultProfileSelect`);
+    const rootSel = document.getElementById(`${kind}DefaultRootSelect`);
+
+    const patch = {
+      enabled: Boolean(enEl?.checked),
+      url: (urlEl?.value || "").trim(),
+      allow_insecure_ssl: Boolean(sslEl?.checked),
+      default_quality_profile_id: Number(profSel?.value || 0),
+      default_root_folder: (rootSel?.value || "").trim(),
+      clear_api_key: Boolean(arrClearKeyFlags[kind])
+    };
+    const typedKey = (keyEl?.value || "").trim();
+    if (typedKey) {
+      patch.api_key = typedKey;
+      patch.clear_api_key = false;
+    }
+
+    const body = {};
+    body[kind] = patch;
+    const res = await apiFetch("api/automate/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const data = await res.json();
+    if (data && data[kind]) {
+      state[kind] = data[kind];
+    }
+    arrClearKeyFlags[kind] = false;
+    populateArrConfigUI();
+    setActionStatus(`✓ ${t("arrConfigSaved", { server: cap })}`, "ok", false);
+  } catch (e) {
+    updateArrStatusDisplay(kind, null, e.message || t("requestFailed"));
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function buildAutomateProfileOptionsHTML(mediatype, selectedId) {
+  const radProbe = getEffectiveArrProbe("radarr");
+  const sonProbe = getEffectiveArrProbe("sonarr");
+  const opts = [`<option value="0" ${Number(selectedId) === 0 ? "selected" : ""}>${escapeHtml(t("automateUseDefault"))}</option>`];
+  const seen = new Set();
+
+  const addProfiles = (profiles, prefixLabel) => {
+    for (const p of (profiles || [])) {
+      const val = Number(p.id);
+      if (!val || seen.has(val)) continue;
+      seen.add(val);
+      const lbl = prefixLabel ? `${prefixLabel}: ${p.name}` : p.name;
+      opts.push(`<option value="${val}" ${Number(selectedId) === val ? "selected" : ""}>${escapeHtml(lbl)}</option>`);
+    }
+  };
+
+  if (mediatype === "movie") {
+    addProfiles(radProbe?.quality_profiles, "");
+  } else if (mediatype === "show") {
+    addProfiles(sonProbe?.quality_profiles, "");
+  } else {
+    addProfiles(radProbe?.quality_profiles, "Radarr");
+    addProfiles(sonProbe?.quality_profiles, "Sonarr");
+  }
+  if (Number(selectedId) > 0 && !seen.has(Number(selectedId))) {
+    opts.push(`<option value="${Number(selectedId)}" selected>#${Number(selectedId)}</option>`);
+  }
+  return opts.join("");
+}
+
+function buildAutomateRootOptionsHTML(mediatype, selectedPath) {
+  const radProbe = getEffectiveArrProbe("radarr");
+  const sonProbe = getEffectiveArrProbe("sonarr");
+  const opts = [`<option value="" ${!selectedPath ? "selected" : ""}>${escapeHtml(t("automateUseDefault"))}</option>`];
+  const seen = new Set();
+
+  const addRoots = (roots, prefixLabel) => {
+    for (const rf of (roots || [])) {
+      if (!rf.path || seen.has(rf.path)) continue;
+      seen.add(rf.path);
+      const lbl = prefixLabel ? `${prefixLabel}: ${rf.path}` : rf.path;
+      opts.push(`<option value="${escapeHtml(rf.path)}" ${selectedPath === rf.path ? "selected" : ""}>${escapeHtml(lbl)}</option>`);
+    }
+  };
+
+  if (mediatype === "movie") {
+    addRoots(radProbe?.root_folders, "");
+  } else if (mediatype === "show") {
+    addRoots(sonProbe?.root_folders, "");
+  } else {
+    addRoots(radProbe?.root_folders, "Radarr");
+    addRoots(sonProbe?.root_folders, "Sonarr");
+  }
+  if (selectedPath && !seen.has(selectedPath)) {
+    opts.push(`<option value="${escapeHtml(selectedPath)}" selected>${escapeHtml(selectedPath)}</option>`);
+  }
+  return opts.join("");
+}
+
+function renderAutomateListsTab() {
+  const lists = state.lists || [];
+  const rules = state.rules || {};
+  const listMap = new Map(lists.map(l => [l.id, l]));
+  const activeRules = Object.values(rules)
+    .filter(r => r && r.automate_enabled)
+    .sort((a, b) => (Number(a.automate_id || 0) - Number(b.automate_id || 0)) || (a.list_id - b.list_id));
+
+  const maxLists = getAutomateMaxLists();
+  const summaryEl = document.getElementById("automateSlotsSummary");
+  if (summaryEl) {
+    summaryEl.textContent = t("automateSlotsCount", { used: activeRules.length, max: maxLists });
+  }
+
+  const emptyEl = document.getElementById("automateListsEmpty");
+  const gridEl = document.getElementById("automateListsContainer");
+  if (!gridEl) return;
+
+  if (activeRules.length === 0) {
+    if (emptyEl) emptyEl.classList.remove("hidden");
+    gridEl.innerHTML = "";
+    return;
+  }
+  if (emptyEl) emptyEl.classList.add("hidden");
+
+  gridEl.innerHTML = activeRules.map(rule => {
+    const meta = listMap.get(rule.list_id) || {};
+    const isWatchlist = rule.list_id === WATCHLIST_LIST_ID || meta.category === "watchlist";
+    const title = (rule.custom_title || "").trim() || (isWatchlist ? t("badgeWatchlist") : (meta.name || `MDBList #${rule.list_id}`));
+    const mediaType = meta.mediatype || "mixed";
+    const mediaLabel = mediaType === "movie" ? t("mediaMovie") : (mediaType === "show" ? t("mediaShow") : t("mediaMixed"));
+    const configured = Boolean(rule.automate_configured);
+    const dailyLimit = Number(rule.automate_daily_limit || 3) > 0 ? Number(rule.automate_daily_limit) : 3;
+    const isHL = highlightedAutomateListId === rule.list_id;
+
+    return `
+      <div id="automateListCard-${Number(rule.list_id)}" class="studio-section automate-list-card ${isHL ? "highlighted" : ""}">
+        <div class="automate-list-card-head">
+          <div class="automate-list-title-wrap">
+            <span class="automate-id-pill">#${Number(rule.automate_id || 0)}</span>
+            <span class="automate-list-title">${escapeHtml(title)}</span>
+            <span class="badge type">${escapeHtml(mediaLabel)}</span>
+            <span class="badge ${configured ? "automate-active" : "automate-pending"}">${escapeHtml(configured ? t("automateStatusActive") : t("automateStatusPending"))}</span>
+          </div>
+        </div>
+        <div class="automate-rule-fields">
+          <div class="field">
+            <label for="autoProfile-${Number(rule.list_id)}">${escapeHtml(t("automateQualityProfileLbl"))}</label>
+            <select id="autoProfile-${Number(rule.list_id)}" class="full-width">
+              ${buildAutomateProfileOptionsHTML(mediaType, rule.automate_quality_profile_id || 0)}
+            </select>
+          </div>
+          <div class="field">
+            <label for="autoRoot-${Number(rule.list_id)}">${escapeHtml(t("automateRootFolderLbl"))}</label>
+            <select id="autoRoot-${Number(rule.list_id)}" class="full-width">
+              ${buildAutomateRootOptionsHTML(mediaType, rule.automate_root_folder || "")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="autoLimit-${Number(rule.list_id)}">${escapeHtml(t("automateDailyLimitLbl"))}</label>
+            <input type="number" id="autoLimit-${Number(rule.list_id)}" min="1" max="500" value="${dailyLimit}" />
+          </div>
+          <div class="field">
+            <label class="chk-row">
+              <input type="checkbox" id="autoDeleteWatched-${Number(rule.list_id)}" ${rule.automate_delete_watched ? "checked" : ""} />
+              <span>${escapeHtml(t("automateDeleteWatchedLbl"))}</span>
+            </label>
+          </div>
+        </div>
+        <div class="automate-rule-footer">
+          <button type="button" id="btnAutoSave-${Number(rule.list_id)}" class="sm primary" onclick="saveAutomateListRule(${Number(rule.list_id)})">
+            ${escapeHtml(configured ? t("automateSaveRulesBtn") : t("automateEnableBtn"))}
+          </button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  if (highlightedAutomateListId !== null) {
+    const targetCard = document.getElementById(`automateListCard-${highlightedAutomateListId}`);
+    if (targetCard) {
+      setTimeout(() => targetCard.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+    }
+    highlightedAutomateListId = null;
+  }
+}
+
+async function saveAutomateListRule(listId) {
+  const btn = document.getElementById(`btnAutoSave-${listId}`);
+  if (btn) btn.disabled = true;
+  try {
+    const profVal = Number(document.getElementById(`autoProfile-${listId}`)?.value || 0);
+    const rootVal = (document.getElementById(`autoRoot-${listId}`)?.value || "").trim();
+    const limitRaw = Number(document.getElementById(`autoLimit-${listId}`)?.value || 3);
+    const limitVal = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(500, Math.round(limitRaw)) : 3;
+    const delWatched = Boolean(document.getElementById(`autoDeleteWatched-${listId}`)?.checked);
+
+    const res = await apiFetch("api/automate/rule", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        list_id: listId,
+        automate_enabled: true,
+        automate_quality_profile_id: profVal,
+        automate_root_folder: rootVal,
+        automate_daily_limit: limitVal,
+        automate_delete_watched: delWatched,
+        configure: true
+      })
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const data = await res.json();
+    if (data && data.rule) {
+      if (!state.rules) state.rules = {};
+      state.rules[listId] = data.rule;
+    }
+    if (data && data.scheduler) {
+      state.scheduler = data.scheduler;
+    }
+    renderAutomateListsTab();
+    renderSchedulerPanel();
+    render();
+    setActionStatus(`✓ ${t("automateRuleSaved")}`, "ok", false);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function formatStatusTimestampParts(isoStr) {
@@ -5308,7 +5906,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.4.0-beta.2").trim();
+  const rawVer = String(state.plugin_version || "1.4.0-beta.3").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }

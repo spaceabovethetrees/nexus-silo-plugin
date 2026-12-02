@@ -76,7 +76,7 @@
     <!-- Personal MDBList Account Overview (Static Always-Visible Dashboard Blocks) -->
     <section id="personalOverview" class="personal-overview" aria-label="MDBList Account Overview"></section>
 
-    <!-- 5-Column Silo Event & KPI Strip -->
+    <!-- 4-Column Silo Event & KPI Strip -->
     <div class="card kpi-strip">
       <div class="kpi-cell">
         <div class="kpi-label" id="lblKpiActive"></div>
@@ -95,11 +95,6 @@
         <div class="kpi-label" id="lblKpiLastSync"></div>
         <div class="kpi-val" id="valKpiLastSync">—</div>
         <div class="kpi-sub" id="subKpiLastSync"></div>
-      </div>
-      <div class="kpi-cell">
-        <div class="kpi-label" id="lblKpiScheduler"></div>
-        <div class="kpi-val" id="valKpiScheduler">—</div>
-        <div class="kpi-sub" id="subKpiScheduler"></div>
       </div>
       <div class="kpi-cell kpi-cell-ring">
         <div class="kpi-cell-info">
@@ -324,6 +319,8 @@
           <button type="button" id="masterTabGeneral" class="master-nav-item" onclick="switchMasterTab('general')">General</button>
           <button type="button" id="masterTabPoster" class="master-nav-item active" onclick="switchMasterTab('poster')">Poster Designer</button>
           <button type="button" id="masterTabTmdb" class="master-nav-item" onclick="switchMasterTab('tmdb')">TMDb</button>
+          <button type="button" id="masterTabAutomate" class="master-nav-item" onclick="switchMasterTab('automate')">Automate</button>
+          <button type="button" id="masterTabScheduler" class="master-nav-item" onclick="switchMasterTab('scheduler')">Scheduler</button>
           <div class="master-nav-divider" role="separator"></div>
           <button type="button" id="masterTabStatus" class="master-nav-item" onclick="switchMasterTab('status')">Status</button>
           <button type="button" id="masterTabAbout" class="master-nav-item" onclick="switchMasterTab('about')">About</button>
@@ -639,6 +636,183 @@
             </div>
           </div>
 
+          <div id="masterPanelAutomate" class="master-panel master-scroll-panel hidden">
+            <div class="automate-panel-header">
+              <div class="master-panel-head">
+                <h3 id="automatePanelTitle">Nexus Automate</h3>
+                <p id="automatePanelSub" class="master-panel-sub">Configure Radarr &amp; Sonarr connections and per-list automation rules.</p>
+              </div>
+              <div class="automate-subnav" role="tablist">
+                <button type="button" id="automateSubTabLists" class="automate-subtab active" role="tab" aria-selected="true" onclick="switchAutomateSubTab('lists')">Lists</button>
+                <button type="button" id="automateSubTabConfig" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('config')">Config</button>
+              </div>
+            </div>
+
+            <div id="automateListsPane" class="automate-subpane">
+              <div class="automate-lists-toolbar">
+                <span id="automateSlotsSummary" class="badge">0 / 10</span>
+                <span id="automateListsTagNote" class="automate-note-inline">Requests automatically apply the internal <code>nexus-automate</code> tag.</span>
+              </div>
+              <div id="automateListsEmpty" class="studio-section automate-empty-card hidden">
+                <p id="automateListsEmptyText" class="automate-empty-text">No lists have Automate turned on yet. Toggle Automate ON on any list card on the main page to configure it here.</p>
+              </div>
+              <div id="automateListsContainer" class="automate-lists-grid"></div>
+            </div>
+
+            <div id="automateConfigPane" class="automate-subpane hidden">
+              <div id="automateTagNotice" class="automate-info-banner">
+                Nexus Automate automatically applies the internal <code>nexus-automate</code> tag to all automated requests.
+              </div>
+
+              <div class="automate-servers-grid">
+                <div class="studio-section automate-server-card">
+                  <div class="automate-server-head">
+                    <div>
+                      <div class="automate-server-title-row">
+                        <h4 id="radarrCardTitle" class="automate-server-title">Radarr</h4>
+                        <span id="radarrConnBadge" class="badge">Not configured</span>
+                      </div>
+                      <p id="radarrCardSub" class="automate-server-sub">Movies automation server</p>
+                    </div>
+                    <label class="chk-row">
+                      <input type="checkbox" id="radarrEnabledChk" />
+                      <span id="lblRadarrEnabled">Enabled</span>
+                    </label>
+                  </div>
+
+                  <div class="field">
+                    <label id="lblRadarrUrl" for="radarrUrlInput">Server URL</label>
+                    <input type="text" id="radarrUrlInput" class="full-width" placeholder="http://localhost:7878" autocomplete="off" />
+                  </div>
+
+                  <label class="chk-row">
+                    <input type="checkbox" id="radarrInsecureSslChk" />
+                    <span id="lblRadarrInsecureSsl">Allow self-signed SSL certificates</span>
+                  </label>
+
+                  <div class="field">
+                    <label id="lblRadarrApiKey" for="radarrApiKeyInput">API Key</label>
+                    <div class="arr-key-row">
+                      <input type="password" id="radarrApiKeyInput" class="full-width" placeholder="Enter Radarr API key..." autocomplete="off" />
+                      <button type="button" id="btnRadarrClearKey" class="sm hidden" onclick="clearArrApiKey('radarr')">Clear</button>
+                    </div>
+                  </div>
+
+                  <div class="studio-grid-2">
+                    <div class="field">
+                      <label id="lblRadarrProfile" for="radarrDefaultProfileSelect">Default Quality Profile</label>
+                      <select id="radarrDefaultProfileSelect" class="full-width"></select>
+                    </div>
+                    <div class="field">
+                      <label id="lblRadarrRoot" for="radarrDefaultRootSelect">Default Root Folder</label>
+                      <select id="radarrDefaultRootSelect" class="full-width"></select>
+                    </div>
+                  </div>
+
+                  <div class="automate-server-actions">
+                    <button type="button" id="btnRadarrTest" class="sm" onclick="testArrConnection('radarr')">Test Connection</button>
+                    <button type="button" id="btnRadarrSave" class="sm primary" onclick="saveArrConfig('radarr')">Save</button>
+                    <span id="radarrTestDetail" class="automate-test-detail"></span>
+                  </div>
+                </div>
+
+                <div class="studio-section automate-server-card">
+                  <div class="automate-server-head">
+                    <div>
+                      <div class="automate-server-title-row">
+                        <h4 id="sonarrCardTitle" class="automate-server-title">Sonarr</h4>
+                        <span id="sonarrConnBadge" class="badge">Not configured</span>
+                      </div>
+                      <p id="sonarrCardSub" class="automate-server-sub">TV Shows automation server</p>
+                    </div>
+                    <label class="chk-row">
+                      <input type="checkbox" id="sonarrEnabledChk" />
+                      <span id="lblSonarrEnabled">Enabled</span>
+                    </label>
+                  </div>
+
+                  <div class="field">
+                    <label id="lblSonarrUrl" for="sonarrUrlInput">Server URL</label>
+                    <input type="text" id="sonarrUrlInput" class="full-width" placeholder="http://localhost:8989" autocomplete="off" />
+                  </div>
+
+                  <label class="chk-row">
+                    <input type="checkbox" id="sonarrInsecureSslChk" />
+                    <span id="lblSonarrInsecureSsl">Allow self-signed SSL certificates</span>
+                  </label>
+
+                  <div class="field">
+                    <label id="lblSonarrApiKey" for="sonarrApiKeyInput">API Key</label>
+                    <div class="arr-key-row">
+                      <input type="password" id="sonarrApiKeyInput" class="full-width" placeholder="Enter Sonarr API key..." autocomplete="off" />
+                      <button type="button" id="btnSonarrClearKey" class="sm hidden" onclick="clearArrApiKey('sonarr')">Clear</button>
+                    </div>
+                  </div>
+
+                  <div class="studio-grid-2">
+                    <div class="field">
+                      <label id="lblSonarrProfile" for="sonarrDefaultProfileSelect">Default Quality Profile</label>
+                      <select id="sonarrDefaultProfileSelect" class="full-width"></select>
+                    </div>
+                    <div class="field">
+                      <label id="lblSonarrRoot" for="sonarrDefaultRootSelect">Default Root Folder</label>
+                      <select id="sonarrDefaultRootSelect" class="full-width"></select>
+                    </div>
+                  </div>
+
+                  <div class="automate-server-actions">
+                    <button type="button" id="btnSonarrTest" class="sm" onclick="testArrConnection('sonarr')">Test Connection</button>
+                    <button type="button" id="btnSonarrSave" class="sm primary" onclick="saveArrConfig('sonarr')">Save</button>
+                    <span id="sonarrTestDetail" class="automate-test-detail"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="masterPanelScheduler" class="master-panel master-scroll-panel hidden">
+            <div class="master-panel-head">
+              <h3 id="schedulerPanelTitle">Scheduler</h3>
+              <p id="schedulerPanelSub" class="master-panel-sub">Configure Nexus's internal background sync schedule.</p>
+            </div>
+
+            <div id="schedulerTakeoverBanner" class="automate-takeover-banner hidden">
+              <span class="automate-takeover-icon" aria-hidden="true">⚡</span>
+              <div id="schedulerTakeoverText" class="automate-takeover-text">Nexus Automate has taken over scheduling and orchestrates all list syncs internally.</div>
+            </div>
+
+            <div id="schedulerControlsCard" class="studio-section scheduler-card">
+              <div class="scheduler-card-head">
+                <div>
+                  <h4 id="schedulerCardTitle" class="general-card-title">List Sync Scheduler</h4>
+                  <p id="schedulerCardDesc" class="general-card-desc">Controls how often Nexus runs a full MDBList &amp; Silo collection sync automatically.</p>
+                </div>
+                <span id="schedulerStatusBadge" class="badge">Every hour</span>
+              </div>
+
+              <div class="scheduler-controls-grid">
+                <div class="field">
+                  <label id="lblSchedulerInterval" for="schedulerIntervalSelect">Sync interval</label>
+                  <select id="schedulerIntervalSelect" class="full-width" onchange="updateSchedule(Number(this.value))"></select>
+                </div>
+                <div class="scheduler-meta-box">
+                  <div class="scheduler-meta-line">
+                    <span id="lblSchedulerNextRun" class="scheduler-meta-label">Next scheduled run:</span>
+                    <strong id="schedulerNextRunText">—</strong>
+                  </div>
+                  <div class="scheduler-meta-line">
+                    <span id="lblSchedulerLastRun" class="scheduler-meta-label">Last full sync:</span>
+                    <span id="schedulerLastRunText">—</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="scheduler-actions-row">
+                <button type="button" id="btnSchedulerSyncNow" class="sm primary" onclick="triggerManualSyncFromScheduler()">Run full sync now</button>
+              </div>
+            </div>
+          </div>
+
           <div id="masterPanelStatus" class="master-panel master-scroll-panel hidden">
             <div class="master-panel-head">
               <h3 id="statusPanelTitle">Status</h3>
@@ -683,7 +857,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.4.0-beta.2</span>
+                    <span id="aboutVersionBadge" class="badge">v1.4.0-beta.3</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

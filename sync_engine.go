@@ -59,8 +59,13 @@ type App struct {
 	cachedPublic          string
 	cachedLang            string
 	cachedLibs            []SiloLibrary
-	cachedSched           SchedulerInfo
 	metaSyncing           bool
+	schedStartOnce        sync.Once
+	schedWakeCh           chan struct{}
+	schedStopCh           chan struct{}
+	arrProbeMu            sync.RWMutex
+	radarrProbe           *ArrServerProbeResult
+	sonarrProbe           *ArrServerProbeResult
 	posterBackfillRunning bool
 	discoverIndex         *DiscoverIndex
 	discoverPosterCache   map[int][]string
@@ -91,6 +96,8 @@ func NewApp(logger hclog.Logger) *App {
 		logger:                logger,
 		seenEvents:            make(map[string]time.Time),
 		jobQueue:              make(chan JobRequest, 32),
+		schedWakeCh:           make(chan struct{}, 1),
+		schedStopCh:           make(chan struct{}),
 		discoverPosterCache:   make(map[int][]string),
 		discoverPosterEmptyAt: make(map[int]time.Time),
 		artworkImgCache:       make(map[string][]byte),
@@ -101,13 +108,16 @@ func NewApp(logger hclog.Logger) *App {
 		probedEmptyCount:      make(map[string]int),
 		cacheEpoch:            1,
 		state: PluginState{
-			SiloBaseURL:     "http://127.0.0.1:8091",
-			AutoSyncOnEvent: boolPtr(true),
-			Rules:           make(map[int]*ListSyncRule),
+			SiloBaseURL:             "http://127.0.0.1:8091",
+			AutoSyncOnEvent:         boolPtr(true),
+			ScheduleIntervalMinutes: intPtr(DefaultScheduleIntervalMinutes),
+			NextAutomateID:          1,
+			Rules:                   make(map[int]*ListSyncRule),
 		},
 	}
 	app.loadState()
 	go app.runJobWorker()
+	app.StartInternalScheduler()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)

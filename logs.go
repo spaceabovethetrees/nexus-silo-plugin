@@ -20,7 +20,7 @@ import (
 
 var (
 	secretMaskRe    = regexp.MustCompile(`(?i)(api_key=|apikey=|access_token=|token=|secret=|password=|x-api-key\s*[:=]\s*|authorization\s*[:=]\s*bearer\s+|bearer\s+)([^\s&;"'<>\]}]+)`)
-	secretJSONField = regexp.MustCompile(`(?i)("(?:api_?key|mdblist_api_key|silo_api_key|tmdb_api_key|access_token|token|secret|password|auth_token)"\s*:\s*")([^"]*)(")`)
+	secretJSONField = regexp.MustCompile(`(?i)("(?:[a-z0-9_]*api_?key|access_token|token|secret|password|auth_token)"\s*:\s*")([^"]*)(")`)
 	hostMaskRe      = regexp.MustCompile(`https?://[A-Za-z0-9._-]+(?::\d+)?`)
 	ipv4MaskRe      = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`)
 	dailyLogNameRe  = regexp.MustCompile(`^nexus-(\d{4}-\d{2}-\d{2})\.jsonl$`)
@@ -93,6 +93,8 @@ func (a *App) activeSecrets() []string {
 		strings.TrimSpace(a.state.MDBListAPIKey),
 		strings.TrimSpace(a.state.SiloAPIKey),
 		strings.TrimSpace(a.state.TMDBAPIKey),
+		strings.TrimSpace(a.state.Radarr.APIKey),
+		strings.TrimSpace(a.state.Sonarr.APIKey),
 	}
 	a.mu.RUnlock()
 
@@ -749,8 +751,8 @@ func (a *App) BuildDebugDownloadLog() string {
 	if plan == "" {
 		plan = "unknown"
 	}
-	sched := a.cachedSched
 	a.mu.RUnlock()
+	sched := a.SnapshotSchedulerInfo()
 
 	credParts := make([]string, 0, len(creds))
 	for _, c := range creds {
@@ -761,16 +763,10 @@ func (a *App) BuildDebugDownloadLog() string {
 	}
 
 	schedSummary := "manual"
-	if sched.Found {
-		if sched.Enabled {
-			if sched.TriggerType == "interval" && sched.IntervalMs > 0 {
-				schedSummary = fmt.Sprintf("interval_%dm (enabled=true)", sched.IntervalMs/60000)
-			} else {
-				schedSummary = fmt.Sprintf("%s (enabled=true)", sched.TriggerType)
-			}
-		} else {
-			schedSummary = "manual (enabled=false)"
-		}
+	if sched.AutomateTakeover {
+		schedSummary = "automate_takeover"
+	} else if sched.Enabled && sched.IntervalMinutes > 0 {
+		schedSummary = fmt.Sprintf("interval_%dm (enabled=true)", sched.IntervalMinutes)
 	}
 
 	var sb strings.Builder
@@ -898,16 +894,14 @@ func (a *App) BuildAnonymizedReportLog() string {
 		plan = "unknown"
 	}
 	autoEvent := a.isAutoSyncOnEventEnabled()
-	sched := a.cachedSched
 	a.mu.RUnlock()
+	sched := a.SnapshotSchedulerInfo()
 
 	schedSummary := "manual"
-	if sched.Found && sched.Enabled {
-		if sched.TriggerType == "interval" && sched.IntervalMs > 0 {
-			schedSummary = fmt.Sprintf("interval_%dm", sched.IntervalMs/60000)
-		} else {
-			schedSummary = sched.TriggerType
-		}
+	if sched.AutomateTakeover {
+		schedSummary = "automate_takeover"
+	} else if sched.Enabled && sched.IntervalMinutes > 0 {
+		schedSummary = fmt.Sprintf("interval_%dm", sched.IntervalMinutes)
 	}
 
 	var sb strings.Builder

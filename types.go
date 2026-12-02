@@ -89,6 +89,60 @@ func (f *FlexBool) UnmarshalJSON(data []byte) error {
 // WatchlistListID is the reserved sentinel ID used for the user's personal MDBList Watchlist.
 const WatchlistListID = -1
 
+const (
+	MaxAutomateLists               = 10
+	DefaultScheduleIntervalMinutes = 60
+	DefaultAutomateDailyLimit      = 3
+	AutomateTagLabel               = "nexus-automate"
+)
+
+// ArrQualityProfile describes a quality profile discovered from Radarr or Sonarr.
+type ArrQualityProfile struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+// ArrRootFolder describes a root folder discovered from Radarr or Sonarr.
+type ArrRootFolder struct {
+	ID        int    `json:"id"`
+	Path      string `json:"path"`
+	FreeSpace int64  `json:"free_space,omitempty"`
+}
+
+// ArrServerConfig stores Radarr or Sonarr connection and default rule configuration.
+type ArrServerConfig struct {
+	Enabled                 bool   `json:"enabled"`
+	URL                     string `json:"url"`
+	AllowInsecureSSL        bool   `json:"allow_insecure_ssl"`
+	APIKey                  string `json:"api_key,omitempty"`
+	DefaultQualityProfileID int    `json:"default_quality_profile_id"`
+	DefaultRootFolder       string `json:"default_root_folder"`
+}
+
+// ArrServerProbeResult stores read-only discovery metadata from Radarr or Sonarr.
+type ArrServerProbeResult struct {
+	Connected       bool                `json:"connected"`
+	Version         string              `json:"version,omitempty"`
+	AppName         string              `json:"app_name,omitempty"`
+	IndexedCount    int                 `json:"indexed_count"`
+	HasNexusTag     bool                `json:"has_nexus_tag"`
+	RootFolders     []ArrRootFolder     `json:"root_folders,omitempty"`
+	QualityProfiles []ArrQualityProfile `json:"quality_profiles,omitempty"`
+	CheckedAt       string              `json:"checked_at,omitempty"`
+	Error           string              `json:"error,omitempty"`
+}
+
+// ArrServerPublicConfig exposes Radarr/Sonarr config to the UI without leaking the raw API key.
+type ArrServerPublicConfig struct {
+	Enabled                 bool                  `json:"enabled"`
+	URL                     string                `json:"url"`
+	AllowInsecureSSL        bool                  `json:"allow_insecure_ssl"`
+	HasAPIKey               bool                  `json:"has_api_key"`
+	DefaultQualityProfileID int                   `json:"default_quality_profile_id"`
+	DefaultRootFolder       string                `json:"default_root_folder"`
+	Probe                   *ArrServerProbeResult `json:"probe,omitempty"`
+}
+
 // LogEntry represents a single persisted diagnostic log record.
 type LogEntry struct {
 	Timestamp  string         `json:"timestamp"`
@@ -441,37 +495,49 @@ type ListSyncRule struct {
 	PosterTemplateID       string        `json:"poster_template_id,omitempty"`
 	PosterCustom           *PosterConfig `json:"poster_custom,omitempty"`
 	PosterAutoArtworkURL   string        `json:"poster_auto_artwork_url,omitempty"`
-	LastPosterHash         string        `json:"last_poster_hash,omitempty"`
-	SiloPosterIsCollage    bool          `json:"silo_poster_is_collage,omitempty"`
-	PendingPosterPush      bool          `json:"pending_poster_push,omitempty"`
-	LastSyncAt             string        `json:"last_sync_at"`
-	LastMatchedCount       int           `json:"last_matched_count"`
-	LastTotalCount         int           `json:"last_total_count"`
-	LastStatus             string        `json:"last_status"`
+	LastPosterHash           string        `json:"last_poster_hash,omitempty"`
+	SiloPosterIsCollage      bool          `json:"silo_poster_is_collage,omitempty"`
+	PendingPosterPush        bool          `json:"pending_poster_push,omitempty"`
+	AutomateID               int           `json:"automate_id,omitempty"`
+	AutomateEnabled          bool          `json:"automate_enabled"`
+	AutomateConfigured       bool          `json:"automate_configured"`
+	AutomateQualityProfileID int           `json:"automate_quality_profile_id,omitempty"`
+	AutomateRootFolder       string        `json:"automate_root_folder,omitempty"`
+	AutomateDailyLimit       int           `json:"automate_daily_limit,omitempty"`
+	AutomateDeleteWatched    bool          `json:"automate_delete_watched,omitempty"`
+	LastSyncAt               string        `json:"last_sync_at"`
+	LastMatchedCount         int           `json:"last_matched_count"`
+	LastTotalCount           int           `json:"last_total_count"`
+	LastStatus               string        `json:"last_status"`
 }
 
 // PluginState is persisted to state.json across plugin restarts.
 type PluginState struct {
-	MDBListAPIKey        string                      `json:"mdblist_api_key"`
-	SiloAPIKey           string                      `json:"silo_api_key"`
-	TMDBAPIKey           string                      `json:"tmdb_api_key,omitempty"`
-	SiloBaseURL          string                      `json:"silo_base_url"`
-	AutoSyncOnEvent      *bool                       `json:"auto_sync_on_event"`
-	DebugLogging         bool                        `json:"debug_logging"`
-	DryRunMode           bool                        `json:"dry_run_mode"`
-	PosterSettings       PosterMasterSettings        `json:"poster_settings"`
-	TMDBSettings         TMDBBackdropSettings        `json:"tmdb_settings"`
-	HeroBackdropCache    []HeroBackdrop              `json:"hero_backdrop_cache,omitempty"`
-	HeroBackdropCachedAt string                      `json:"hero_backdrop_cached_at,omitempty"`
-	RateLimit            RateLimitInfo               `json:"rate_limit"`
-	Profile              *MDBListProfile             `json:"profile,omitempty"`
-	Stats                *MDBListStats               `json:"stats,omitempty"`
-	Achievements         *MDBListAchievementsSummary `json:"achievements,omitempty"`
-	CachedLists          []MDBListMeta               `json:"cached_lists"`
-	Rules                map[int]*ListSyncRule       `json:"rules"`
-	LastFullSync         string                      `json:"last_full_sync"`
-	LastSyncTrigger      string                      `json:"last_sync_trigger"` // "manual", "scheduled", or "event"
-	LastRefreshAt        string                      `json:"last_refresh_at"`
+	MDBListAPIKey           string                      `json:"mdblist_api_key"`
+	SiloAPIKey              string                      `json:"silo_api_key"`
+	TMDBAPIKey              string                      `json:"tmdb_api_key,omitempty"`
+	SiloBaseURL             string                      `json:"silo_base_url"`
+	AutoSyncOnEvent         *bool                       `json:"auto_sync_on_event"`
+	DebugLogging            bool                        `json:"debug_logging"`
+	DryRunMode              bool                        `json:"dry_run_mode"`
+	ScheduleIntervalMinutes *int                        `json:"schedule_interval_minutes,omitempty"`
+	NextScheduledSyncAt     string                      `json:"next_scheduled_sync_at,omitempty"`
+	NextAutomateID          int                         `json:"next_automate_id"`
+	Radarr                  ArrServerConfig             `json:"radarr"`
+	Sonarr                  ArrServerConfig             `json:"sonarr"`
+	PosterSettings          PosterMasterSettings        `json:"poster_settings"`
+	TMDBSettings            TMDBBackdropSettings        `json:"tmdb_settings"`
+	HeroBackdropCache       []HeroBackdrop              `json:"hero_backdrop_cache,omitempty"`
+	HeroBackdropCachedAt    string                      `json:"hero_backdrop_cached_at,omitempty"`
+	RateLimit               RateLimitInfo               `json:"rate_limit"`
+	Profile                 *MDBListProfile             `json:"profile,omitempty"`
+	Stats                   *MDBListStats               `json:"stats,omitempty"`
+	Achievements            *MDBListAchievementsSummary `json:"achievements,omitempty"`
+	CachedLists             []MDBListMeta               `json:"cached_lists"`
+	Rules                   map[int]*ListSyncRule       `json:"rules"`
+	LastFullSync            string                      `json:"last_full_sync"`
+	LastSyncTrigger         string                      `json:"last_sync_trigger"` // "manual", "scheduled", or "event"
+	LastRefreshAt           string                      `json:"last_refresh_at"`
 }
 
 // SiloLibrary represents a configured media library in Silo Server.
@@ -482,18 +548,14 @@ type SiloLibrary struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// SchedulerInfo summarizes the Silo Server scheduled task configuration for this plugin.
+// SchedulerInfo summarizes the internal Go scheduler state for Nexus.
 type SchedulerInfo struct {
-	Found       bool   `json:"found"`
-	TaskKey     string `json:"task_key"`
-	Enabled     bool   `json:"enabled"`
-	State       string `json:"state"`
-	TriggerType string `json:"trigger_type"` // "daily", "interval", "manual"
-	TimeOfDay   string `json:"time_of_day"`
-	IntervalMs  int64  `json:"interval_ms"`
-	NextRunAt   string `json:"next_run_at"`
-	LastRunAt   string `json:"last_run_at"`
-	LastStatus  string `json:"last_status"`
+	Enabled          bool   `json:"enabled"`
+	IntervalMinutes  int    `json:"interval_minutes"`
+	NextRunAt        string `json:"next_run_at,omitempty"`
+	LastRunAt        string `json:"last_run_at,omitempty"`
+	LastTrigger      string `json:"last_trigger,omitempty"`
+	AutomateTakeover bool   `json:"automate_takeover"`
 }
 
 // JobRequest represents an asynchronous background task queued for runJobWorker.
@@ -561,6 +623,12 @@ type StateResponse struct {
 	Rules                  map[int]*ListSyncRule       `json:"rules"`
 	Libraries              []SiloLibrary               `json:"libraries"`
 	Scheduler              SchedulerInfo               `json:"scheduler"`
+	NextScheduledSyncAt    string                      `json:"next_scheduled_sync_at,omitempty"`
+	Radarr                 ArrServerPublicConfig       `json:"radarr"`
+	Sonarr                 ArrServerPublicConfig       `json:"sonarr"`
+	AutomateActiveCount    int                         `json:"automate_active_count"`
+	AutomateMaxLists       int                         `json:"automate_max_lists"`
+	NextAutomateID         int                         `json:"next_automate_id"`
 	Job                    JobStatus                   `json:"job"`
 	LastFullSync           string                      `json:"last_full_sync"`
 	LastSyncTrigger        string                      `json:"last_sync_trigger"`

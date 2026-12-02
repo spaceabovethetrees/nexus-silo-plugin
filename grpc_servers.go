@@ -28,18 +28,6 @@ func (s *runtimeServer) Configure(_ context.Context, req *pluginv1.ConfigureRequ
 	return &pluginv1.ConfigureResponse{}, nil
 }
 
-type scheduledTaskServer struct {
-	pluginv1.UnimplementedScheduledTaskServer
-	app *App
-}
-
-func (s *scheduledTaskServer) Run(ctx context.Context, _ *pluginv1.RunScheduledTaskRequest) (*pluginv1.RunScheduledTaskResponse, error) {
-	if err := s.app.SyncAllEnabled(ctx, 0, "scheduled"); err != nil {
-		return nil, err
-	}
-	return &pluginv1.RunScheduledTaskResponse{}, nil
-}
-
 type eventConsumerServer struct {
 	pluginv1.UnimplementedEventConsumerServer
 	app *App
