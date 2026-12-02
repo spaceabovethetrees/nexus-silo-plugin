@@ -109,6 +109,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 		pubURL := a.resolveSiloPublicURL(r)
 		heroBackdrops := a.GetOrWarmHeroBackdrops()
+		a.autoProbeConfiguredArrServers(r.Context())
 		radarrProbe := a.getArrProbeResult("radarr")
 		sonarrProbe := a.getArrProbeResult("sonarr")
 
@@ -120,6 +121,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		schedInfo := a.schedulerInfoLocked()
 		isPrerelease := a.isPrereleaseBuild()
 		autoDryRun := a.isAutomateDryRunLocked()
+		disableGlobalQuota := a.isDisableGlobalQuotaLocked()
 		nowUTC := time.Now().UTC()
 		quotaUsed := make(map[int]int)
 		for _, r := range a.state.Rules {
@@ -127,51 +129,67 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 				quotaUsed[r.ListID] = a.countRecentAutomateOrdersLocked(r.ListID, nowUTC)
 			}
 		}
+		ordersCopy := append([]AutomateOrderRecord(nil), a.state.AutomateOrders...)
+		hasActiveOrders := a.hasActiveAutomateOrdersLocked()
+		listRuntime := a.buildAutomateListRuntimeLocked(nowUTC)
+		globalMovieUsed := a.countGlobalRecentAutomateOrdersLocked("movie", nowUTC)
+		globalShowUsed := a.countGlobalRecentAutomateOrdersLocked("series", nowUTC)
+		globalMovieCap := normalizeGlobalDailyLimit(a.state.Radarr.GlobalDailyMovieLimit)
+		globalShowCap := normalizeGlobalDailyLimit(a.state.Sonarr.GlobalDailyShowLimit)
+
 		resp := StateResponse{
-			PluginVersion:          a.effectivePluginVersion(),
-			HasMDBListKey:          a.state.MDBListAPIKey != "",
-			HasSiloKey:             a.state.SiloAPIKey != "",
-			HasTMDBKey:             strings.TrimSpace(a.state.TMDBAPIKey) != "",
-			IsSupporter:            a.isSupporterTierLocked(),
-			CacheEpoch:             epoch,
-			Credentials:            creds,
-			CredentialsCheckedAt:   checkedAt,
-			AutoSyncOnEvent:        a.isAutoSyncOnEventEnabled(),
-			DebugLogging:           a.state.DebugLogging,
-			DryRunMode:             a.state.DryRunMode,
-			IsPrerelease:           isPrerelease,
-			AutomateDryRun:         autoDryRun,
-			SonarrPaused:           !automateSonarrExecutionEnabled,
-			LastAutomateRun:        cloneAutomateRunSummary(a.state.LastAutomateRun),
-			PosterSettings:         normalizePosterMasterSettings(a.state.PosterSettings),
-			TMDBSettings:           normalizeTMDBBackdropSettings(a.state.TMDBSettings),
-			BuiltinPosterTemplates: BuiltinPosterTemplates(),
-			PosterFonts:            GetPosterFontCatalog(),
-			PosterEmojis:           GetPosterEmojiCatalog(),
-			RateLimit:              a.state.RateLimit,
-			Profile:                a.state.Profile,
-			Stats:                  a.state.Stats,
-			Achievements:           a.state.Achievements,
-			HeroBackdrops:          heroBackdrops,
-			WatchlistID:            WatchlistListID,
-			PosterBackfillRunning:  a.isPosterBackfillRunning(),
-			Lists:                  a.state.CachedLists,
-			Rules:                  a.state.Rules,
-			Libraries:              a.cachedLibs,
-			Scheduler:              schedInfo,
-			NextScheduledSyncAt:    schedInfo.NextRunAt,
-			Radarr:                 toPublicArrConfig(a.state.Radarr, radarrProbe),
-			Sonarr:                 toPublicArrConfig(a.state.Sonarr, sonarrProbe),
-			AutomateActiveCount:    a.countAutomateEnabledLocked(0),
-			AutomateMaxLists:       MaxAutomateLists,
-			NextAutomateID:         a.state.NextAutomateID,
-			AutomateQuotaUsed:      quotaUsed,
-			Job:                    a.getJobStatus(),
-			LastFullSync:           a.state.LastFullSync,
-			LastSyncTrigger:        a.state.LastSyncTrigger,
-			LastRefreshAt:          a.state.LastRefreshAt,
-			SiloPublicURL:          pubURL,
-			HostLanguage:           a.cachedLang,
+			PluginVersion:                a.effectivePluginVersion(),
+			HasMDBListKey:                a.state.MDBListAPIKey != "",
+			HasSiloKey:                   a.state.SiloAPIKey != "",
+			HasTMDBKey:                   strings.TrimSpace(a.state.TMDBAPIKey) != "",
+			IsSupporter:                  a.isSupporterTierLocked(),
+			CacheEpoch:                   epoch,
+			Credentials:                  creds,
+			CredentialsCheckedAt:         checkedAt,
+			AutoSyncOnEvent:              a.isAutoSyncOnEventEnabled(),
+			DebugLogging:                 a.state.DebugLogging,
+			DryRunMode:                   a.state.DryRunMode,
+			IsPrerelease:                 isPrerelease,
+			AutomateDryRun:               autoDryRun,
+			DisableGlobalQuota:           disableGlobalQuota,
+			SonarrPaused:                 !automateSonarrExecutionEnabled,
+			LastAutomateRun:              cloneAutomateRunSummary(a.state.LastAutomateRun),
+			PosterSettings:               normalizePosterMasterSettings(a.state.PosterSettings),
+			TMDBSettings:                 normalizeTMDBBackdropSettings(a.state.TMDBSettings),
+			BuiltinPosterTemplates:       BuiltinPosterTemplates(),
+			PosterFonts:                  GetPosterFontCatalog(),
+			PosterEmojis:                 GetPosterEmojiCatalog(),
+			RateLimit:                    a.state.RateLimit,
+			Profile:                      a.state.Profile,
+			Stats:                        a.state.Stats,
+			Achievements:                 a.state.Achievements,
+			HeroBackdrops:                heroBackdrops,
+			WatchlistID:                  WatchlistListID,
+			PosterBackfillRunning:        a.isPosterBackfillRunning(),
+			Lists:                        a.state.CachedLists,
+			Rules:                        a.state.Rules,
+			Libraries:                    a.cachedLibs,
+			Scheduler:                    schedInfo,
+			NextScheduledSyncAt:          schedInfo.NextRunAt,
+			Radarr:                       toPublicArrConfigForKind("radarr", a.state.Radarr, radarrProbe),
+			Sonarr:                       toPublicArrConfigForKind("sonarr", a.state.Sonarr, sonarrProbe),
+			AutomateActiveCount:          a.countAutomateEnabledLocked(0),
+			AutomateMaxLists:             MaxAutomateLists,
+			NextAutomateID:               a.state.NextAutomateID,
+			AutomateQuotaUsed:            quotaUsed,
+			AutomateGlobalMovieQuotaUsed: globalMovieUsed,
+			AutomateGlobalMovieQuotaCap:  globalMovieCap,
+			AutomateGlobalShowQuotaUsed:  globalShowUsed,
+			AutomateGlobalShowQuotaCap:   globalShowCap,
+			AutomateOrders:               ordersCopy,
+			AutomateHasActiveOrders:      hasActiveOrders,
+			AutomateListRuntime:          listRuntime,
+			Job:                          a.getJobStatus(),
+			LastFullSync:                 a.state.LastFullSync,
+			LastSyncTrigger:              a.state.LastSyncTrigger,
+			LastRefreshAt:                a.state.LastRefreshAt,
+			SiloPublicURL:                pubURL,
+			HostLanguage:                 a.cachedLang,
 		}
 		a.mu.RUnlock()
 
@@ -182,10 +200,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			AutoSyncOnEvent *bool `json:"auto_sync_on_event"`
-			DebugLogging    *bool `json:"debug_logging"`
-			DryRunMode      *bool `json:"dry_run_mode"`
-			AutomateDryRun  *bool `json:"automate_dry_run"`
+			AutoSyncOnEvent    *bool `json:"auto_sync_on_event"`
+			DebugLogging       *bool `json:"debug_logging"`
+			DryRunMode         *bool `json:"dry_run_mode"`
+			AutomateDryRun     *bool `json:"automate_dry_run"`
+			DisableGlobalQuota *bool `json:"disable_global_quota"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -197,6 +216,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		prevDebug := a.state.DebugLogging
 		prevDryRun := a.state.DryRunMode
 		prevAutoDryRun := a.isAutomateDryRunLocked()
+		prevDisableGlobal := a.isDisableGlobalQuotaLocked()
 
 		if body.AutoSyncOnEvent != nil {
 			a.state.AutoSyncOnEvent = body.AutoSyncOnEvent
@@ -214,17 +234,28 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 				a.state.AutomateDryRun = boolPtr(false)
 			}
 		}
+		if body.DisableGlobalQuota != nil {
+			if isPrerelease {
+				a.state.DisableGlobalQuota = *body.DisableGlobalQuota
+			} else {
+				a.state.DisableGlobalQuota = false
+			}
+		} else if !isPrerelease {
+			a.state.DisableGlobalQuota = false
+		}
 
 		autoVal := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 		debugVal := a.state.DebugLogging
 		dryRunVal := a.state.DryRunMode
 		autoDryRunVal := a.isAutomateDryRunLocked()
+		disableGlobalVal := a.isDisableGlobalQuotaLocked()
 
 		autoChanged := prevAuto != autoVal
 		debugChanged := prevDebug != debugVal
 		dryRunChanged := prevDryRun != dryRunVal
 		autoDryRunChanged := prevAutoDryRun != autoDryRunVal
-		if autoChanged || dryRunChanged || autoDryRunChanged {
+		disableGlobalChanged := prevDisableGlobal != disableGlobalVal
+		if autoChanged || dryRunChanged || autoDryRunChanged || disableGlobalChanged {
 			a.cacheEpoch++
 		}
 		err := a.saveStateLocked()
@@ -246,14 +277,18 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if autoDryRunChanged {
 			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Dry Run set to %v", autoDryRunVal), "")
 		}
+		if disableGlobalChanged {
+			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Disable Global Quota set to %v", disableGlobalVal), "")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":                 true,
-			"auto_sync_on_event": autoVal,
-			"debug_logging":      debugVal,
-			"dry_run_mode":       dryRunVal,
-			"is_prerelease":      isPrerelease,
-			"automate_dry_run":   autoDryRunVal,
+			"ok":                   true,
+			"auto_sync_on_event":   autoVal,
+			"debug_logging":        debugVal,
+			"dry_run_mode":         dryRunVal,
+			"is_prerelease":        isPrerelease,
+			"automate_dry_run":     autoDryRunVal,
+			"disable_global_quota": disableGlobalVal,
 		})
 	})
 
@@ -329,6 +364,16 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			incoming.AutomateRootFolder = existing.AutomateRootFolder
 			incoming.AutomateDailyLimit = existing.AutomateDailyLimit
 			incoming.AutomateDeleteWatched = existing.AutomateDeleteWatched
+			if strings.TrimSpace(incoming.AutomateMedia) == "" {
+				incoming.AutomateMedia = NormalizeAutomateMedia(existing.AutomateMedia, DefaultAutomateMediaForMeta(meta, hasMeta))
+			} else {
+				incoming.AutomateMedia = NormalizeAutomateMedia(incoming.AutomateMedia, DefaultAutomateMediaForMeta(meta, hasMeta))
+			}
+			if strings.TrimSpace(incoming.AutomateGetMode) == "" {
+				incoming.AutomateGetMode = NormalizeAutomateGetMode(existing.AutomateGetMode)
+			} else {
+				incoming.AutomateGetMode = NormalizeAutomateGetMode(incoming.AutomateGetMode)
+			}
 			if incoming.PosterAutoArtworkURL == "" {
 				incoming.PosterAutoArtworkURL = existing.PosterAutoArtworkURL
 			}
@@ -354,6 +399,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		} else {
 			incoming.Description = incomingDesc
 			incoming.AutomateConfigured = false
+			incoming.AutomateMedia = NormalizeAutomateMedia(incoming.AutomateMedia, DefaultAutomateMediaForMeta(meta, hasMeta))
+			incoming.AutomateGetMode = NormalizeAutomateGetMode(incoming.AutomateGetMode)
 			incoming.PendingPosterPush = isPosterEnabledForRule(&incoming, master)
 		}
 
@@ -390,24 +437,41 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		ClearAPIKey             bool    `json:"clear_api_key"`
 		DefaultQualityProfileID *int    `json:"default_quality_profile_id"`
 		DefaultRootFolder       *string `json:"default_root_folder"`
+		GlobalDailyMovieLimit   *int    `json:"global_daily_movie_limit"`
+		GlobalDailyShowLimit    *int    `json:"global_daily_show_limit"`
 	}
-	applyArrPatch := func(dst *ArrServerConfig, patch *arrConfigPatch) {
+	applyArrPatch := func(kind string, dst *ArrServerConfig, patch *arrConfigPatch) bool {
 		if patch == nil {
-			return
+			return false
 		}
+		connChanged := false
 		if patch.Enabled != nil {
 			dst.Enabled = *patch.Enabled
 		}
 		if patch.URL != nil {
-			dst.URL = NormalizeArrURL(*patch.URL)
+			norm := NormalizeArrURL(*patch.URL)
+			if norm != dst.URL {
+				connChanged = true
+			}
+			dst.URL = norm
 		}
 		if patch.AllowInsecureSSL != nil {
+			if *patch.AllowInsecureSSL != dst.AllowInsecureSSL {
+				connChanged = true
+			}
 			dst.AllowInsecureSSL = *patch.AllowInsecureSSL
 		}
 		if patch.ClearAPIKey {
+			if dst.APIKey != "" {
+				connChanged = true
+			}
 			dst.APIKey = ""
 		} else if patch.APIKey != nil && strings.TrimSpace(*patch.APIKey) != "" {
-			dst.APIKey = strings.TrimSpace(*patch.APIKey)
+			nextKey := strings.TrimSpace(*patch.APIKey)
+			if nextKey != dst.APIKey {
+				connChanged = true
+			}
+			dst.APIKey = nextKey
 		}
 		if patch.DefaultQualityProfileID != nil {
 			dst.DefaultQualityProfileID = *patch.DefaultQualityProfileID
@@ -415,13 +479,21 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if patch.DefaultRootFolder != nil {
 			dst.DefaultRootFolder = strings.TrimSpace(*patch.DefaultRootFolder)
 		}
+		if kind == "radarr" && patch.GlobalDailyMovieLimit != nil {
+			dst.GlobalDailyMovieLimit = normalizeGlobalDailyLimit(*patch.GlobalDailyMovieLimit)
+		}
+		if kind == "sonarr" && patch.GlobalDailyShowLimit != nil {
+			dst.GlobalDailyShowLimit = normalizeGlobalDailyLimit(*patch.GlobalDailyShowLimit)
+		}
+		return connChanged
 	}
 
 	mux.HandleFunc("PUT /api/automate/config", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Radarr         *arrConfigPatch `json:"radarr"`
-			Sonarr         *arrConfigPatch `json:"sonarr"`
-			AutomateDryRun *bool           `json:"automate_dry_run"`
+			Radarr             *arrConfigPatch `json:"radarr"`
+			Sonarr             *arrConfigPatch `json:"sonarr"`
+			AutomateDryRun     *bool           `json:"automate_dry_run"`
+			DisableGlobalQuota *bool           `json:"disable_global_quota"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -430,8 +502,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		isPrerelease := a.isPrereleaseBuild()
 		a.mu.Lock()
 		prevAutoDryRun := a.isAutomateDryRunLocked()
-		applyArrPatch(&a.state.Radarr, body.Radarr)
-		applyArrPatch(&a.state.Sonarr, body.Sonarr)
+		prevDisableGlobal := a.isDisableGlobalQuotaLocked()
+		radConnChanged := applyArrPatch("radarr", &a.state.Radarr, body.Radarr)
+		sonConnChanged := applyArrPatch("sonarr", &a.state.Sonarr, body.Sonarr)
 		if body.AutomateDryRun != nil {
 			if isPrerelease {
 				a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
@@ -439,7 +512,17 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 				a.state.AutomateDryRun = boolPtr(false)
 			}
 		}
+		if body.DisableGlobalQuota != nil {
+			if isPrerelease {
+				a.state.DisableGlobalQuota = *body.DisableGlobalQuota
+			} else {
+				a.state.DisableGlobalQuota = false
+			}
+		} else if !isPrerelease {
+			a.state.DisableGlobalQuota = false
+		}
 		autoDryRunVal := a.isAutomateDryRunLocked()
+		disableGlobalVal := a.isDisableGlobalQuotaLocked()
 		a.cacheEpoch++
 		err := a.saveStateLocked()
 		radCfg := a.state.Radarr
@@ -449,19 +532,29 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if radConnChanged {
+			a.resetArrProbeState("radarr")
+		}
+		if sonConnChanged {
+			a.resetArrProbeState("sonarr")
+		}
 		if prevAutoDryRun != autoDryRunVal {
 			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Dry Run set to %v", autoDryRunVal), "")
 		}
+		if prevDisableGlobal != disableGlobalVal {
+			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Disable Global Quota set to %v", disableGlobalVal), "")
+		}
 		if body.Radarr != nil || body.Sonarr != nil {
-			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, automate_dry_run=%v)", radCfg.Enabled, sonCfg.Enabled, autoDryRunVal), "")
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, automate_dry_run=%v, disable_global_quota=%v)", radCfg.Enabled, sonCfg.Enabled, autoDryRunVal, disableGlobalVal), "")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":               true,
-			"radarr":           toPublicArrConfig(radCfg, a.getArrProbeResult("radarr")),
-			"sonarr":           toPublicArrConfig(sonCfg, a.getArrProbeResult("sonarr")),
-			"is_prerelease":    isPrerelease,
-			"automate_dry_run": autoDryRunVal,
+			"ok":                   true,
+			"radarr":               toPublicArrConfigForKind("radarr", radCfg, a.getArrProbeResult("radarr")),
+			"sonarr":               toPublicArrConfigForKind("sonarr", sonCfg, a.getArrProbeResult("sonarr")),
+			"is_prerelease":        isPrerelease,
+			"automate_dry_run":     autoDryRunVal,
+			"disable_global_quota": disableGlobalVal,
 		})
 	})
 
@@ -560,13 +653,15 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 	mux.HandleFunc("PUT /api/automate/rule", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			ListID                   int    `json:"list_id"`
-			AutomateEnabled          *bool  `json:"automate_enabled"`
-			AutomateQualityProfileID int    `json:"automate_quality_profile_id"`
-			AutomateRootFolder       string `json:"automate_root_folder"`
-			AutomateDailyLimit       int    `json:"automate_daily_limit"`
-			AutomateDeleteWatched    bool   `json:"automate_delete_watched"`
-			Configure                *bool  `json:"configure"`
+			ListID                   int     `json:"list_id"`
+			AutomateEnabled          *bool   `json:"automate_enabled"`
+			AutomateQualityProfileID int     `json:"automate_quality_profile_id"`
+			AutomateRootFolder       string  `json:"automate_root_folder"`
+			AutomateDailyLimit       int     `json:"automate_daily_limit"`
+			AutomateDeleteWatched    bool    `json:"automate_delete_watched"`
+			AutomateMedia            *string `json:"automate_media"`
+			AutomateGetMode          *string `json:"automate_get_mode"`
+			Configure                *bool   `json:"configure"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ListID == 0 {
 			http.Error(w, "invalid list_id or body", http.StatusBadRequest)
@@ -575,11 +670,24 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 		a.mu.Lock()
 		prevTakeover := a.hasActiveAutomateTakeoverLocked()
+		var meta MDBListMeta
+		var hasMeta bool
+		for _, cl := range a.state.CachedLists {
+			if cl.ID == body.ListID {
+				meta = cl
+				hasMeta = true
+				break
+			}
+		}
+		defMedia := DefaultAutomateMediaForMeta(meta, hasMeta)
+
 		rule, exists := a.state.Rules[body.ListID]
 		if !exists || rule == nil {
 			rule = &ListSyncRule{
-				ListID:    body.ListID,
-				SortOrder: SortOrderMDBListDefault,
+				ListID:          body.ListID,
+				SortOrder:       SortOrderMDBListDefault,
+				AutomateMedia:   defMedia,
+				AutomateGetMode: AutomateGetListOrder,
 			}
 		} else {
 			cp := *rule
@@ -599,6 +707,16 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			rule.AutomateDailyLimit = DefaultAutomateDailyLimit
 		}
 		rule.AutomateDeleteWatched = body.AutomateDeleteWatched
+		if body.AutomateMedia != nil {
+			rule.AutomateMedia = NormalizeAutomateMedia(*body.AutomateMedia, defMedia)
+		} else {
+			rule.AutomateMedia = NormalizeAutomateMedia(rule.AutomateMedia, defMedia)
+		}
+		if body.AutomateGetMode != nil {
+			rule.AutomateGetMode = NormalizeAutomateGetMode(*body.AutomateGetMode)
+		} else {
+			rule.AutomateGetMode = NormalizeAutomateGetMode(rule.AutomateGetMode)
+		}
 		if body.Configure == nil || *body.Configure {
 			rule.AutomateConfigured = true
 		}
@@ -628,13 +746,70 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			a.wakeScheduler()
 		}
 
-		a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Saved Automate rule #%d for list #%d (enabled=%v, configured=%v, daily_limit=%d, delete_watched=%v)", savedRule.AutomateID, savedRule.ListID, savedRule.AutomateEnabled, savedRule.AutomateConfigured, savedRule.AutomateDailyLimit, savedRule.AutomateDeleteWatched), "")
+		a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Saved Automate rule #%d for list #%d (enabled=%v, configured=%v, media=%s, get=%s, daily_limit=%d, delete_watched=%v)", savedRule.AutomateID, savedRule.ListID, savedRule.AutomateEnabled, savedRule.AutomateConfigured, savedRule.AutomateMedia, savedRule.AutomateGetMode, savedRule.AutomateDailyLimit, savedRule.AutomateDeleteWatched), "")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":                    true,
 			"rule":                  savedRule,
 			"scheduler":             schedInfo,
 			"automate_active_count": activeCount,
+		})
+	})
+
+	mux.HandleFunc("GET /api/automate/lists/{list_id}/tagged-movies", func(w http.ResponseWriter, r *http.Request) {
+		if !a.isPrereleaseBuild() {
+			http.Error(w, "Beta/Dev debug endpoint unavailable on production builds", http.StatusForbidden)
+			return
+		}
+		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
+		if err != nil || listID == 0 {
+			http.Error(w, "invalid list_id", http.StatusBadRequest)
+			return
+		}
+		movies, err := a.GetListTaggedMovies(r.Context(), listID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if movies == nil {
+			movies = []AutomateTaggedMovie{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":      true,
+			"list_id": listID,
+			"movies":  movies,
+		})
+	})
+
+	mux.HandleFunc("POST /api/automate/lists/{list_id}/delete-tagged", func(w http.ResponseWriter, r *http.Request) {
+		if !a.isPrereleaseBuild() {
+			http.Error(w, "Beta/Dev debug endpoint unavailable on production builds", http.StatusForbidden)
+			return
+		}
+		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
+		if err != nil || listID == 0 {
+			http.Error(w, "invalid list_id", http.StatusBadRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		deleted, err := a.DeleteListTaggedMovies(ctx, listID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if deleted == nil {
+			deleted = []AutomateTaggedMovie{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":            true,
+			"list_id":       listID,
+			"deleted_count": len(deleted),
+			"deleted":       deleted,
 		})
 	})
 

@@ -101,10 +101,24 @@ func (a *App) loadState() {
 		a.state.AutomateDryRun = boolPtr(true)
 		migrated = true
 	}
+	if !a.isPrereleaseBuild() && a.state.DisableGlobalQuota {
+		a.state.DisableGlobalQuota = false
+		migrated = true
+	}
 	if a.state.AutomateOrderHistory == nil {
 		a.state.AutomateOrderHistory = make(map[int][]AutomateOrderEntry)
 	}
-	if a.pruneAutomateOrderHistoryLocked(time.Now().UTC()) {
+	if a.state.AutomateUnavailableCooldowns == nil {
+		a.state.AutomateUnavailableCooldowns = make(map[int]string)
+	}
+	if a.state.AutomateListExhausted == nil {
+		a.state.AutomateListExhausted = make(map[int]bool)
+	}
+	nowUTC := time.Now().UTC()
+	if a.pruneAutomateOrderHistoryLocked(nowUTC) {
+		migrated = true
+	}
+	if a.pruneAutomateLifecycleLocked(nowUTC) {
 		migrated = true
 	}
 	if a.state.ScheduleIntervalMinutes == nil {
@@ -141,6 +155,10 @@ func (a *App) loadState() {
 		a.state.NextAutomateID = maxAutoID + 1
 		migrated = true
 	}
+	listMetaByID := make(map[int]MDBListMeta, len(a.state.CachedLists))
+	for _, cl := range a.state.CachedLists {
+		listMetaByID[cl.ID] = cl
+	}
 	for _, r := range a.state.Rules {
 		if r == nil {
 			continue
@@ -154,6 +172,32 @@ func (a *App) loadState() {
 			r.AutomateDailyLimit = DefaultAutomateDailyLimit
 			migrated = true
 		}
+		meta, hasMeta := listMetaByID[r.ListID]
+		defMedia := DefaultAutomateMediaForMeta(meta, hasMeta)
+		normMedia := NormalizeAutomateMedia(r.AutomateMedia, defMedia)
+		if r.AutomateMedia == "" && (r.AutomateEnabled || r.AutomateConfigured) {
+			r.AutomateMedia = normMedia
+			migrated = true
+		} else if r.AutomateMedia != "" && r.AutomateMedia != normMedia {
+			r.AutomateMedia = normMedia
+			migrated = true
+		}
+		normGet := NormalizeAutomateGetMode(r.AutomateGetMode)
+		if r.AutomateGetMode == "" && (r.AutomateEnabled || r.AutomateConfigured) {
+			r.AutomateGetMode = normGet
+			migrated = true
+		} else if r.AutomateGetMode != "" && r.AutomateGetMode != normGet {
+			r.AutomateGetMode = normGet
+			migrated = true
+		}
+	}
+	if normMovieLim := normalizeGlobalDailyLimit(a.state.Radarr.GlobalDailyMovieLimit); normMovieLim != a.state.Radarr.GlobalDailyMovieLimit {
+		a.state.Radarr.GlobalDailyMovieLimit = normMovieLim
+		migrated = true
+	}
+	if normShowLim := normalizeGlobalDailyLimit(a.state.Sonarr.GlobalDailyShowLimit); normShowLim != a.state.Sonarr.GlobalDailyShowLimit {
+		a.state.Sonarr.GlobalDailyShowLimit = normShowLim
+		migrated = true
 	}
 	if u := NormalizeArrURL(a.state.Radarr.URL); u != a.state.Radarr.URL {
 		a.state.Radarr.URL = u

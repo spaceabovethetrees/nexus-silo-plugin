@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.nexus",
-  "version": "1.4.0-beta.4",
+  "version": "1.4.0-beta.5",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -313,6 +313,22 @@
             "id": "automate-run-post",
             "method": "POST",
             "path": "/api/automate/run",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "automate-lists-get",
+            "method": "GET",
+            "path": "/api/automate/lists/*",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "automate-lists-post",
+            "method": "POST",
+            "path": "/api/automate/lists/*",
             "access": "admin",
             "navigable": false,
             "static_asset": false
@@ -680,6 +696,22 @@
       "id": "automate-run-post",
       "method": "POST",
       "path": "/api/automate/run",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-lists-get",
+      "method": "GET",
+      "path": "/api/automate/lists/*",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-lists-post",
+      "method": "POST",
+      "path": "/api/automate/lists/*",
       "access": "admin",
       "navigable": false,
       "static_asset": false

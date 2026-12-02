@@ -499,3 +499,55 @@ func (a *App) buildSiloCatalogIndexWithTrace(ctx context.Context, trace *RunTrac
 	}
 	return all, nil
 }
+
+// triggerSiloLibraryScan asks Silo Server to scan movie libraries (or runs the scan_libraries task as fallback).
+func (a *App) triggerSiloLibraryScan(ctx context.Context, trace *RunTrace) error {
+	if a.isDryRunMode() {
+		if trace != nil {
+			trace.DryRunAction("SILO_SCAN", "/api/v2/scan", "blocked library scan in Dry-Run mode")
+		}
+		return nil
+	}
+	libs, err := a.FetchSiloLibraries(ctx)
+	var targetLibIDs []string
+	if err == nil && len(libs) > 0 {
+		for _, lib := range libs {
+			if lib.Enabled && strings.EqualFold(strings.TrimSpace(lib.Type), "movies") && strings.TrimSpace(lib.ID) != "" {
+				targetLibIDs = append(targetLibIDs, lib.ID)
+			}
+		}
+		if len(targetLibIDs) == 0 {
+			for _, lib := range libs {
+				if lib.Enabled && strings.TrimSpace(lib.ID) != "" {
+					targetLibIDs = append(targetLibIDs, lib.ID)
+				}
+			}
+		}
+	}
+	scannedAny := false
+	var lastErr error
+	for _, libID := range targetLibIDs {
+		_, code, scanErr := a.siloRequestWithTrace(ctx, trace, http.MethodPost, "/api/v2/scan", map[string]string{
+			"library_id": libID,
+		}, nil)
+		if scanErr == nil && code >= 200 && code < 300 {
+			scannedAny = true
+		} else if scanErr != nil {
+			lastErr = scanErr
+		}
+	}
+	if scannedAny {
+		return nil
+	}
+	_, code, taskErr := a.siloRequestWithTrace(ctx, trace, http.MethodPost, "/api/v2/admin/tasks/scan_libraries/run", nil, nil)
+	if taskErr == nil && code >= 200 && code < 300 {
+		return nil
+	}
+	if taskErr != nil {
+		return taskErr
+	}
+	if lastErr != nil {
+		return lastErr
+	}
+	return fmt.Errorf("failed to trigger Silo library scan")
+}

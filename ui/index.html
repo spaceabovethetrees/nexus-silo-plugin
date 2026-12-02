@@ -192,6 +192,28 @@
     </div>
   </div>
 
+  <!-- Beta/Debug Delete Nexus Automate Titles Confirmation Modal -->
+  <div id="betaDeleteModal" class="modal-backdrop" onclick="if(event.target===this) closeBetaDeleteModal()">
+    <div class="confirm-box beta-delete-box" role="dialog" aria-modal="true" aria-labelledby="betaDeleteTitle">
+      <div class="beta-delete-head">
+        <span class="badge beta-debug-pill">BETA / DEBUG</span>
+        <h3 id="betaDeleteTitle">Delete Nexus Automate Titles</h3>
+      </div>
+      <p id="betaDeleteSubtitle" class="beta-delete-sub"></p>
+      <div id="betaDeleteListWrap" class="beta-delete-list"></div>
+      <div id="betaDeleteStep2" class="beta-delete-step2 hidden">
+        <strong id="betaDeleteAreYouSure">Are you sure?</strong>
+        <p id="betaDeleteStep2Desc"></p>
+      </div>
+      <div id="betaDeleteStatus" class="beta-delete-status hidden"></div>
+      <div class="confirm-actions">
+        <button type="button" id="btnBetaDeleteCancel" onclick="closeBetaDeleteModal()">Cancel</button>
+        <button type="button" id="btnBetaDeleteAll" class="danger hidden" onclick="advanceBetaDeleteConfirm()">DELETE ALL 0 FROM DISK</button>
+        <button type="button" id="btnBetaDeleteConfirm" class="danger hidden" onclick="executeBetaDeleteTagged()">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Fullscreen 14-Day Debug Log Modal -->
   <div id="logsModal" class="modal-backdrop" onclick="if(event.target===this) closeLogsModal()">
     <div class="modal-box" role="dialog" aria-modal="true">
@@ -665,6 +687,7 @@
               <div class="automate-lists-toolbar">
                 <div class="automate-toolbar-left">
                   <span id="automateSlotsSummary" class="badge">0 / 10 Automate slots active</span>
+                  <span id="automateGlobalQuotaBadge" class="badge automate-global-quota-badge">Global 24h movie quota: 0 / 10</span>
                   <span id="automateSonarrPausedNote" class="badge automate-sonarr-note">Movies only (Sonarr paused)</span>
                 </div>
                 <div class="automate-toolbar-right">
@@ -729,6 +752,11 @@
                     </div>
                   </div>
 
+                  <div class="field">
+                    <label id="lblRadarrGlobalLimit" for="radarrGlobalDailyLimitSelect">Global Daily Movie Limit (24h)</label>
+                    <select id="radarrGlobalDailyLimitSelect" class="full-width"></select>
+                  </div>
+
                   <div class="automate-server-actions">
                     <button type="button" id="btnRadarrTest" class="sm" onclick="testArrConnection('radarr')">Test Connection</button>
                     <button type="button" id="btnRadarrSave" class="sm primary" onclick="saveArrConfig('radarr')">Save</button>
@@ -780,12 +808,26 @@
                     </div>
                   </div>
 
+                  <div class="field">
+                    <label id="lblSonarrGlobalLimit" for="sonarrGlobalDailyLimitSelect">Global Daily Show Limit (24h)</label>
+                    <select id="sonarrGlobalDailyLimitSelect" class="full-width"></select>
+                  </div>
+
                   <div class="automate-server-actions">
                     <button type="button" id="btnSonarrTest" class="sm" onclick="testArrConnection('sonarr')">Test Connection</button>
                     <button type="button" id="btnSonarrSave" class="sm primary" onclick="saveArrConfig('sonarr')">Save</button>
                     <span id="sonarrTestDetail" class="automate-test-detail"></span>
                   </div>
                 </div>
+              </div>
+
+              <div id="automateDisableGlobalCard" class="automate-beta-debug-box hidden">
+                <label class="chk-row automate-beta-chk">
+                  <input type="checkbox" id="chkDisableGlobalQuota" onchange="toggleDisableGlobalQuota(this.checked)" />
+                  <span id="lblDisableGlobalQuota" class="automate-beta-label">Disable Global Quota</span>
+                  <span class="badge beta-debug-pill">BETA</span>
+                </label>
+                <p id="descDisableGlobalQuota" class="automate-beta-desc">Beta/Debug override: bypasses the Global Master Quota ceiling across lists so only per-list daily limits apply.</p>
               </div>
             </div>
           </div>
@@ -877,7 +919,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.4.0-beta.4</span>
+                    <span id="aboutVersionBadge" class="badge">v1.4.0-beta.5</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

@@ -93,7 +93,28 @@ const (
 	MaxAutomateLists               = 10
 	DefaultScheduleIntervalMinutes = 60
 	DefaultAutomateDailyLimit      = 3
+	DefaultGlobalDailyLimit        = 10
+	MinGlobalDailyLimit            = 1
+	MaxGlobalDailyLimit            = 25
 	AutomateTagLabel               = "nexus-automate"
+
+	AutomateMediaMovies = "movies"
+	AutomateMediaShows  = "shows"
+	AutomateMediaBoth   = "both"
+
+	AutomateGetListOrder   = "list_order"
+	AutomateGetRandom      = "random"
+	AutomateGetIMDBDesc    = "imdb_desc"
+	AutomateGetTMDBDesc    = "tmdb_desc"
+	AutomateGetReleaseDesc = "release_desc"
+	AutomateGetReleaseAsc  = "release_asc"
+
+	AutomateOrderStatusSearching   = "searching"
+	AutomateOrderStatusDownloading = "downloading"
+	AutomateOrderStatusImporting   = "importing"
+	AutomateOrderStatusIndexing    = "indexing"
+	AutomateOrderStatusComplete    = "complete"
+	AutomateOrderStatusUnavailable = "unavailable"
 )
 
 // ArrQualityProfile describes a quality profile discovered from Radarr or Sonarr.
@@ -117,6 +138,8 @@ type ArrServerConfig struct {
 	APIKey                  string `json:"api_key,omitempty"`
 	DefaultQualityProfileID int    `json:"default_quality_profile_id"`
 	DefaultRootFolder       string `json:"default_root_folder"`
+	GlobalDailyMovieLimit   int    `json:"global_daily_movie_limit,omitempty"`
+	GlobalDailyShowLimit    int    `json:"global_daily_show_limit,omitempty"`
 }
 
 // ArrServerProbeResult stores read-only discovery metadata from Radarr or Sonarr.
@@ -140,6 +163,8 @@ type ArrServerPublicConfig struct {
 	HasAPIKey               bool                  `json:"has_api_key"`
 	DefaultQualityProfileID int                   `json:"default_quality_profile_id"`
 	DefaultRootFolder       string                `json:"default_root_folder"`
+	GlobalDailyMovieLimit   int                   `json:"global_daily_movie_limit,omitempty"`
+	GlobalDailyShowLimit    int                   `json:"global_daily_show_limit,omitempty"`
 	Probe                   *ArrServerProbeResult `json:"probe,omitempty"`
 }
 
@@ -152,21 +177,60 @@ type AutomateOrderEntry struct {
 	OrderedAt string `json:"ordered_at"`
 }
 
+// AutomateOrderRecord persists full lifecycle tracking for an individual Nexus Automate order.
+type AutomateOrderRecord struct {
+	ID            string  `json:"id"`
+	ListID        int     `json:"list_id"`
+	AutomateID    int     `json:"automate_id"`
+	Title         string  `json:"title"`
+	Year          int     `json:"year,omitempty"`
+	TMDBID        int     `json:"tmdb_id"`
+	RadarrMovieID int     `json:"radarr_movie_id,omitempty"`
+	Status        string  `json:"status"`
+	StatusDetail  string  `json:"status_detail,omitempty"`
+	ProgressPct   float64 `json:"progress_pct,omitempty"`
+	OrderedAt     string  `json:"ordered_at"`
+	UpdatedAt     string  `json:"updated_at"`
+	CompletedAt   string  `json:"completed_at,omitempty"`
+	IndexingSince string  `json:"indexing_since,omitempty"`
+	SiloScanSent  bool    `json:"silo_scan_sent,omitempty"`
+}
+
+// AutomateListRuntimeInfo exposes live quota, completion, and status details per Automate list.
+type AutomateListRuntimeInfo struct {
+	QuotaUsed24h        int    `json:"quota_used_24h"`
+	DailyLimit          int    `json:"daily_limit"`
+	CompleteTodayCount  int    `json:"complete_today_count"`
+	ActiveCount         int    `json:"active_count"`
+	NextQuotaResetAt    string `json:"next_quota_reset_at,omitempty"`
+	ExhaustedCandidates bool   `json:"exhausted_candidates,omitempty"`
+	LatestStatusMessage string `json:"latest_status_message,omitempty"`
+}
+
+// AutomateTaggedMovie represents a verified nexus-automate movie in Radarr belonging to an Automate list.
+type AutomateTaggedMovie struct {
+	RadarrMovieID int    `json:"radarr_movie_id"`
+	TMDBID        int    `json:"tmdb_id"`
+	Title         string `json:"title"`
+	Year          int    `json:"year,omitempty"`
+}
+
 // AutomateListRunResult summarizes a single list's outcome during an Automate execution cycle.
 type AutomateListRunResult struct {
-	ListID         int      `json:"list_id"`
-	AutomateID     int      `json:"automate_id"`
-	ListName       string   `json:"list_name"`
-	OrderedCount   int      `json:"ordered_count"`
-	OrderedTitles  []string `json:"ordered_titles,omitempty"`
-	SkippedInSilo  int      `json:"skipped_in_silo,omitempty"`
-	SkippedInArr   int      `json:"skipped_in_arr,omitempty"`
-	SkippedQuota   int      `json:"skipped_quota,omitempty"`
-	SkippedSonarr  int      `json:"skipped_sonarr,omitempty"`
-	SkippedInvalid int      `json:"skipped_invalid,omitempty"`
-	QuotaUsed24h   int      `json:"quota_used_24h"`
-	DailyLimit     int      `json:"daily_limit"`
-	Error          string   `json:"error,omitempty"`
+	ListID            int      `json:"list_id"`
+	AutomateID        int      `json:"automate_id"`
+	ListName          string   `json:"list_name"`
+	OrderedCount      int      `json:"ordered_count"`
+	OrderedTitles     []string `json:"ordered_titles,omitempty"`
+	SkippedInSilo     int      `json:"skipped_in_silo,omitempty"`
+	SkippedInArr      int      `json:"skipped_in_arr,omitempty"`
+	SkippedQuota      int      `json:"skipped_quota,omitempty"`
+	SkippedSonarr     int      `json:"skipped_sonarr,omitempty"`
+	SkippedInvalid    int      `json:"skipped_invalid,omitempty"`
+	SkippedUnreleased int      `json:"skipped_unreleased,omitempty"`
+	QuotaUsed24h      int      `json:"quota_used_24h"`
+	DailyLimit        int      `json:"daily_limit"`
+	Error             string   `json:"error,omitempty"`
 }
 
 // AutomateRunSummary captures the latest Automate execution summary for UI display and persistence.
@@ -545,6 +609,8 @@ type ListSyncRule struct {
 	AutomateRootFolder       string        `json:"automate_root_folder,omitempty"`
 	AutomateDailyLimit       int           `json:"automate_daily_limit,omitempty"`
 	AutomateDeleteWatched    bool          `json:"automate_delete_watched,omitempty"`
+	AutomateMedia            string        `json:"automate_media,omitempty"`
+	AutomateGetMode          string        `json:"automate_get_mode,omitempty"`
 	LastSyncAt               string        `json:"last_sync_at"`
 	LastMatchedCount         int           `json:"last_matched_count"`
 	LastTotalCount           int           `json:"last_total_count"`
@@ -553,21 +619,25 @@ type ListSyncRule struct {
 
 // PluginState is persisted to state.json across plugin restarts.
 type PluginState struct {
-	MDBListAPIKey           string                      `json:"mdblist_api_key"`
-	SiloAPIKey              string                      `json:"silo_api_key"`
-	TMDBAPIKey              string                      `json:"tmdb_api_key,omitempty"`
-	SiloBaseURL             string                      `json:"silo_base_url"`
-	AutoSyncOnEvent         *bool                       `json:"auto_sync_on_event"`
-	DebugLogging            bool                        `json:"debug_logging"`
-	DryRunMode              bool                        `json:"dry_run_mode"`
-	AutomateDryRun          *bool                       `json:"automate_dry_run,omitempty"`
-	ScheduleIntervalMinutes *int                        `json:"schedule_interval_minutes,omitempty"`
-	NextScheduledSyncAt     string                      `json:"next_scheduled_sync_at,omitempty"`
-	NextAutomateID          int                         `json:"next_automate_id"`
-	Radarr                  ArrServerConfig             `json:"radarr"`
-	Sonarr                  ArrServerConfig             `json:"sonarr"`
-	AutomateOrderHistory    map[int][]AutomateOrderEntry `json:"automate_order_history,omitempty"`
-	LastAutomateRun         *AutomateRunSummary         `json:"last_automate_run,omitempty"`
+	MDBListAPIKey                string                       `json:"mdblist_api_key"`
+	SiloAPIKey                   string                       `json:"silo_api_key"`
+	TMDBAPIKey                   string                       `json:"tmdb_api_key,omitempty"`
+	SiloBaseURL                  string                       `json:"silo_base_url"`
+	AutoSyncOnEvent              *bool                        `json:"auto_sync_on_event"`
+	DebugLogging                 bool                         `json:"debug_logging"`
+	DryRunMode                   bool                         `json:"dry_run_mode"`
+	AutomateDryRun               *bool                        `json:"automate_dry_run,omitempty"`
+	DisableGlobalQuota           bool                         `json:"disable_global_quota"`
+	ScheduleIntervalMinutes      *int                         `json:"schedule_interval_minutes,omitempty"`
+	NextScheduledSyncAt          string                       `json:"next_scheduled_sync_at,omitempty"`
+	NextAutomateID               int                          `json:"next_automate_id"`
+	Radarr                       ArrServerConfig              `json:"radarr"`
+	Sonarr                       ArrServerConfig              `json:"sonarr"`
+	AutomateOrderHistory         map[int][]AutomateOrderEntry `json:"automate_order_history,omitempty"`
+	AutomateOrders               []AutomateOrderRecord        `json:"automate_orders,omitempty"`
+	AutomateUnavailableCooldowns map[int]string               `json:"automate_unavailable_cooldowns,omitempty"`
+	AutomateListExhausted        map[int]bool                 `json:"automate_list_exhausted,omitempty"`
+	LastAutomateRun              *AutomateRunSummary          `json:"last_automate_run,omitempty"`
 	PosterSettings          PosterMasterSettings        `json:"poster_settings"`
 	TMDBSettings            TMDBBackdropSettings        `json:"tmdb_settings"`
 	HeroBackdropCache       []HeroBackdrop              `json:"hero_backdrop_cache,omitempty"`
@@ -650,33 +720,41 @@ type StateResponse struct {
 	AutoSyncOnEvent        bool                        `json:"auto_sync_on_event"`
 	DebugLogging           bool                        `json:"debug_logging"`
 	DryRunMode             bool                        `json:"dry_run_mode"`
-	IsPrerelease           bool                        `json:"is_prerelease"`
-	AutomateDryRun         bool                        `json:"automate_dry_run"`
-	SonarrPaused           bool                        `json:"sonarr_paused"`
-	LastAutomateRun        *AutomateRunSummary         `json:"last_automate_run,omitempty"`
-	PosterSettings         PosterMasterSettings        `json:"poster_settings"`
-	TMDBSettings           TMDBBackdropSettings        `json:"tmdb_settings"`
-	BuiltinPosterTemplates []PosterTemplate            `json:"builtin_poster_templates"`
-	PosterFonts            []PosterFontInfo            `json:"poster_fonts"`
-	PosterEmojis           []PosterEmojiInfo           `json:"poster_emojis"`
-	RateLimit              RateLimitInfo               `json:"rate_limit"`
-	Profile                *MDBListProfile             `json:"profile"`
-	Stats                  *MDBListStats               `json:"stats"`
-	Achievements           *MDBListAchievementsSummary `json:"achievements"`
-	HeroBackdrops          []HeroBackdrop              `json:"hero_backdrops,omitempty"`
-	WatchlistID            int                         `json:"watchlist_id"`
-	PosterBackfillRunning  bool                        `json:"poster_backfill_running"`
-	Lists                  []MDBListMeta               `json:"lists"`
-	Rules                  map[int]*ListSyncRule       `json:"rules"`
-	Libraries              []SiloLibrary               `json:"libraries"`
-	Scheduler              SchedulerInfo               `json:"scheduler"`
-	NextScheduledSyncAt    string                      `json:"next_scheduled_sync_at,omitempty"`
-	Radarr                 ArrServerPublicConfig       `json:"radarr"`
-	Sonarr                 ArrServerPublicConfig       `json:"sonarr"`
-	AutomateActiveCount    int                         `json:"automate_active_count"`
-	AutomateMaxLists       int                         `json:"automate_max_lists"`
-	NextAutomateID         int                         `json:"next_automate_id"`
-	AutomateQuotaUsed      map[int]int                 `json:"automate_quota_used,omitempty"`
+	IsPrerelease                 bool                            `json:"is_prerelease"`
+	AutomateDryRun               bool                            `json:"automate_dry_run"`
+	DisableGlobalQuota           bool                            `json:"disable_global_quota"`
+	SonarrPaused                 bool                            `json:"sonarr_paused"`
+	LastAutomateRun              *AutomateRunSummary             `json:"last_automate_run,omitempty"`
+	PosterSettings               PosterMasterSettings            `json:"poster_settings"`
+	TMDBSettings                 TMDBBackdropSettings            `json:"tmdb_settings"`
+	BuiltinPosterTemplates       []PosterTemplate                `json:"builtin_poster_templates"`
+	PosterFonts                  []PosterFontInfo                `json:"poster_fonts"`
+	PosterEmojis                 []PosterEmojiInfo               `json:"poster_emojis"`
+	RateLimit                    RateLimitInfo                   `json:"rate_limit"`
+	Profile                      *MDBListProfile                 `json:"profile"`
+	Stats                        *MDBListStats                   `json:"stats"`
+	Achievements                 *MDBListAchievementsSummary     `json:"achievements"`
+	HeroBackdrops                []HeroBackdrop                  `json:"hero_backdrops,omitempty"`
+	WatchlistID                  int                             `json:"watchlist_id"`
+	PosterBackfillRunning        bool                            `json:"poster_backfill_running"`
+	Lists                        []MDBListMeta                   `json:"lists"`
+	Rules                        map[int]*ListSyncRule           `json:"rules"`
+	Libraries                    []SiloLibrary                   `json:"libraries"`
+	Scheduler                    SchedulerInfo                   `json:"scheduler"`
+	NextScheduledSyncAt          string                          `json:"next_scheduled_sync_at,omitempty"`
+	Radarr                       ArrServerPublicConfig           `json:"radarr"`
+	Sonarr                       ArrServerPublicConfig           `json:"sonarr"`
+	AutomateActiveCount          int                             `json:"automate_active_count"`
+	AutomateMaxLists             int                             `json:"automate_max_lists"`
+	NextAutomateID               int                             `json:"next_automate_id"`
+	AutomateQuotaUsed            map[int]int                     `json:"automate_quota_used,omitempty"`
+	AutomateGlobalMovieQuotaUsed int                             `json:"automate_global_movie_quota_used"`
+	AutomateGlobalMovieQuotaCap  int                             `json:"automate_global_movie_quota_limit"`
+	AutomateGlobalShowQuotaUsed  int                             `json:"automate_global_show_quota_used"`
+	AutomateGlobalShowQuotaCap   int                             `json:"automate_global_show_quota_limit"`
+	AutomateOrders               []AutomateOrderRecord           `json:"automate_orders,omitempty"`
+	AutomateHasActiveOrders      bool                            `json:"automate_has_active_orders"`
+	AutomateListRuntime          map[int]AutomateListRuntimeInfo `json:"automate_list_runtime,omitempty"`
 	Job                    JobStatus                   `json:"job"`
 	LastFullSync           string                      `json:"last_full_sync"`
 	LastSyncTrigger        string                      `json:"last_sync_trigger"`

@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -43,11 +45,14 @@ func newTestAppForAutomate(t *testing.T) *App {
 		probedEmptyCount:      make(map[string]int),
 		cacheEpoch:            1,
 		state: PluginState{
-			SiloBaseURL:             "https://mock.silo.local",
-			AutoSyncOnEvent:         boolPtr(true),
-			ScheduleIntervalMinutes: intPtr(DefaultScheduleIntervalMinutes),
-			NextAutomateID:          1,
-			Rules:                   make(map[int]*ListSyncRule),
+			SiloBaseURL:                  "https://mock.silo.local",
+			AutoSyncOnEvent:              boolPtr(true),
+			ScheduleIntervalMinutes:      intPtr(DefaultScheduleIntervalMinutes),
+			NextAutomateID:               1,
+			AutomateOrderHistory:         make(map[int][]AutomateOrderEntry),
+			AutomateUnavailableCooldowns: make(map[int]string),
+			AutomateListExhausted:        make(map[int]bool),
+			Rules:                        make(map[int]*ListSyncRule),
 		},
 	}
 	return app
@@ -241,7 +246,7 @@ func TestAutomatePendingSetupSkippedAndDryRunCycle(t *testing.T) {
 		case r.URL.Path == "/api/v3/movie":
 			_, _ = w.Write([]byte(`[{"id":1,"tmdbId":999,"monitored":true}]`))
 		case r.URL.Path == "/api/v3/movie/lookup/tmdb":
-			_, _ = w.Write([]byte(`{"title":"Lookup Movie","year":2024,"tmdbId":550,"titleSlug":"lookup-movie-550","images":[]}`))
+			_, _ = w.Write([]byte(`{"title":"Lookup Movie","year":2024,"tmdbId":550,"status":"released","titleSlug":"lookup-movie-550","images":[]}`))
 		case strings.HasPrefix(r.URL.Path, "/lists/201/items"):
 			_, _ = w.Write([]byte(`{"movies":[{"id":550,"title":"Fight Club","release_year":1999,"ids":{"tmdb":550}}],"shows":[],"pagination":{"has_more":false}}`))
 		case r.URL.Path == "/api/v2/admin/catalog/items":
@@ -669,11 +674,11 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 		case "/api/v3/movie/lookup/tmdb":
 			switch r.URL.Query().Get("tmdbId") {
 			case "104":
-				_, _ = w.Write([]byte(`{"title":"Candidate Alpha","year":2022,"tmdbId":104,"titleSlug":"candidate-alpha-104","images":[]}`))
+				_, _ = w.Write([]byte(`{"title":"Candidate Alpha","year":2022,"tmdbId":104,"status":"released","titleSlug":"candidate-alpha-104","images":[]}`))
 			case "105":
-				_, _ = w.Write([]byte(`{"title":"Candidate Beta","year":2025,"tmdbId":105,"titleSlug":"candidate-beta-105","images":[]}`))
+				_, _ = w.Write([]byte(`{"title":"Candidate Beta","year":2025,"tmdbId":105,"status":"released","titleSlug":"candidate-beta-105","images":[]}`))
 			case "106":
-				_, _ = w.Write([]byte(`{"title":"Candidate Gamma","year":2021,"tmdbId":106,"titleSlug":"candidate-gamma-106","images":[]}`))
+				_, _ = w.Write([]byte(`{"title":"Candidate Gamma","year":2021,"tmdbId":106,"status":"released","titleSlug":"candidate-gamma-106","images":[]}`))
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
@@ -724,7 +729,7 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 				{"id":103,"title":"In Radarr Unmonitored","release_year":2026,"release_date":"2026-01-15","rank":6,"ids":{"tmdb":103}}
 			],
 			"shows": [
-				{"id":901,"title":"Paused TV Show","release_year":2025,"tvdb_id":9901,"ids":{"tmdb":901,"tvdb":9901}}
+				{"id":901,"title":"Paused TV Show","release_year":2025,"release_date":"2025-12-01","tvdb_id":9901,"ids":{"tmdb":901,"tvdb":9901}}
 			],
 			"pagination": {"has_more": false}
 		}`))
@@ -816,8 +821,8 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 	if lr.OrderedCount != 1 || len(lr.OrderedTitles) != 1 || lr.OrderedTitles[0] != "Candidate Beta (2025)" {
 		t.Fatalf("expected Candidate Beta (2025) selected first by release_desc, got %+v", lr)
 	}
-	if lr.SkippedInSilo != 1 || lr.SkippedInArr != 2 || lr.SkippedQuota != 2 || lr.SkippedSonarr != 1 {
-		t.Fatalf("unexpected skip counts: %+v", lr)
+	if lr.SkippedInSilo != 1 || lr.SkippedInArr != 2 || lr.SkippedQuota != 0 || lr.SkippedSonarr != 1 {
+		t.Fatalf("unexpected skip counts (expected immediate quota break with SkippedQuota=0): %+v", lr)
 	}
 
 	// Verify Dry Run made zero POSTs to Radarr, zero calls to Sonarr, and did NOT add to AutomateOrderHistory.
@@ -885,7 +890,7 @@ func TestAutomateLiveExecutionAndSchedulerIntegration(t *testing.T) {
 			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie/lookup/tmdb":
 			id := r.URL.Query().Get("tmdbId")
-			_, _ = w.Write([]byte(`{"title":"Movie ` + id + `","year":2024,"tmdbId":` + id + `,"titleSlug":"movie-` + id + `","images":[]}`))
+			_, _ = w.Write([]byte(`{"title":"Movie ` + id + `","year":2024,"tmdbId":` + id + `,"status":"released","titleSlug":"movie-` + id + `","images":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
 			_, _ = w.Write([]byte(`[{"id":1,"label":"other"}]`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/tag":
@@ -1131,6 +1136,808 @@ func TestLiveAutomateReadOnlyFromEnvOptional(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestAutomateAutoProbeOnGetStateWithoutTestConnection(t *testing.T) {
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/system/status":
+			_, _ = w.Write([]byte(`{"appName":"Radarr","version":"5.15.0"}`))
+		case "/api/v3/rootfolder":
+			_, _ = w.Write([]byte(`[{"id":1,"path":"/media/movies","freeSpace":500000}]`))
+		case "/api/v3/qualityprofile":
+			_, _ = w.Write([]byte(`[{"id":7,"name":"[DOWNLOAD] +"},{"id":4,"name":"HD-1080p"}]`))
+		case "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":1,"label":"nexus-automate"}]`))
+		case "/api/v3/movie":
+			_, _ = w.Write([]byte(`[{"id":1}]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	sonarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/system/status":
+			_, _ = w.Write([]byte(`{"appName":"Sonarr","version":"4.0.12"}`))
+		case "/api/v3/rootfolder":
+			_, _ = w.Write([]byte(`[{"id":2,"path":"/media/tv","freeSpace":400000}]`))
+		case "/api/v3/qualityprofile":
+			_, _ = w.Write([]byte(`[{"id":9,"name":"TV-1080p"}]`))
+		case "/api/v3/tag":
+			_, _ = w.Write([]byte(`[]`))
+		case "/api/v3/series":
+			_, _ = w.Write([]byte(`[{"id":1}]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	app := newTestAppForAutomate(t)
+	app.httpCli = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			if r.URL.Host == "radarr.mock.local" {
+				radarrHandler.ServeHTTP(rec, r)
+			} else {
+				sonarrHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.mu.Lock()
+	app.state.Radarr = ArrServerConfig{
+		Enabled:                 true,
+		URL:                     "http://radarr.mock.local",
+		APIKey:                  "rad-auto-key",
+		DefaultQualityProfileID: 7,
+		DefaultRootFolder:       "/media/movies",
+	}
+	app.state.Sonarr = ArrServerConfig{
+		Enabled:                 true,
+		URL:                     "http://sonarr.mock.local",
+		APIKey:                  "son-auto-key",
+		DefaultQualityProfileID: 9,
+		DefaultRootFolder:       "/media/tv",
+	}
+	app.mu.Unlock()
+	app.loadState()
+
+	mux := app.buildHTTPMux()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state failed: %d", rec.Code)
+	}
+	var st StateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("decode /api/state: %v", err)
+	}
+	if st.Radarr.Probe == nil || !st.Radarr.Probe.Connected || len(st.Radarr.Probe.QualityProfiles) != 2 || st.Radarr.Probe.QualityProfiles[0].Name != "[DOWNLOAD] +" {
+		t.Fatalf("expected Radarr probe auto-resolved on /api/state without clicking Test Connection, got %+v", st.Radarr.Probe)
+	}
+	if len(st.Radarr.Probe.RootFolders) != 1 || st.Radarr.Probe.RootFolders[0].Path != "/media/movies" {
+		t.Fatalf("expected Radarr root folder /media/movies, got %+v", st.Radarr.Probe.RootFolders)
+	}
+	if st.Sonarr.Probe == nil || !st.Sonarr.Probe.Connected || len(st.Sonarr.Probe.QualityProfiles) != 1 || st.Sonarr.Probe.QualityProfiles[0].Name != "TV-1080p" {
+		t.Fatalf("expected Sonarr probe auto-resolved on /api/state without clicking Test Connection, got %+v", st.Sonarr.Probe)
+	}
+	if st.Radarr.GlobalDailyMovieLimit != 10 || st.Sonarr.GlobalDailyShowLimit != 10 {
+		t.Fatalf("expected default global daily limits=10, got radarr=%d sonarr=%d", st.Radarr.GlobalDailyMovieLimit, st.Sonarr.GlobalDailyShowLimit)
+	}
+}
+
+func TestAutomateEarlyLoopBreakOnQuotaCap(t *testing.T) {
+	var mu sync.Mutex
+	lookupCalls := 0
+	var moviesJSON []string
+	for i := 1; i <= 50; i++ {
+		moviesJSON = append(moviesJSON, fmt.Sprintf(`{"id":%d,"title":"Movie %d","release_year":2024,"rank":%d,"ids":{"tmdb":%d}}`, 1000+i, i, i, 1000+i))
+	}
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/movie":
+			_, _ = w.Write([]byte(`[]`))
+		case "/api/v3/movie/lookup/tmdb":
+			mu.Lock()
+			lookupCalls++
+			mu.Unlock()
+			id := r.URL.Query().Get("tmdbId")
+			_, _ = w.Write([]byte(`{"title":"Movie ` + id + `","year":2024,"tmdbId":` + id + `,"status":"released","titleSlug":"m-` + id + `","images":[]}`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	})
+	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"movies":[` + strings.Join(moviesJSON, ",") + `],"shows":[],"pagination":{"has_more":false}}`))
+	})
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+	})
+
+	app := newTestAppForAutomate(t)
+	app.pluginVersionOverride = "1.4.0-beta.5"
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "radarr.mock.local":
+				radarrHandler.ServeHTTP(rec, r)
+			case "mock.silo.local":
+				siloHandler.ServeHTTP(rec, r)
+			default:
+				mdbHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	app.mu.Lock()
+	app.state.MDBListAPIKey = "mdb"
+	app.state.SiloAPIKey = "silo"
+	app.state.AutomateDryRun = boolPtr(true)
+	app.state.CachedLists = []MDBListMeta{{ID: 501, Name: "Big List", Category: "own"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
+	app.state.Rules[501] = &ListSyncRule{ListID: 501, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 2}
+	app.mu.Unlock()
+
+	sum, err := app.RunAutomateCycle(context.Background(), "manual")
+	if err != nil {
+		t.Fatalf("RunAutomateCycle failed: %v", err)
+	}
+	if sum.TotalOrdered != 2 || len(sum.ListResults) != 1 || sum.ListResults[0].SkippedQuota != 0 {
+		t.Fatalf("expected immediate break with TotalOrdered=2 and SkippedQuota=0, got %+v", sum)
+	}
+	mu.Lock()
+	gotLookups := lookupCalls
+	mu.Unlock()
+	if gotLookups != 2 {
+		t.Fatalf("expected exactly 2 Radarr lookups before immediate loop break, got %d", gotLookups)
+	}
+}
+
+func TestAutomateGlobalMasterQuotaAndBetaToggle(t *testing.T) {
+	var radMu sync.Mutex
+	var radMovies []radarrMovieRecord
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
+			radMu.Lock()
+			cp := append([]radarrMovieRecord(nil), radMovies...)
+			radMu.Unlock()
+			_ = json.NewEncoder(w).Encode(cp)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie/lookup/tmdb":
+			id := r.URL.Query().Get("tmdbId")
+			_, _ = w.Write([]byte(`{"title":"Movie ` + id + `","year":2024,"tmdbId":` + id + `,"status":"released","titleSlug":"m-` + id + `","images":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":1,"label":"nexus-automate"}]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/movie":
+			var p radarrAddMoviePayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			rec := radarrMovieRecord{ID: 100 + p.TMDBID, TMDBID: p.TMDBID, Title: p.Title, Monitored: true, Tags: []int{1}}
+			radMu.Lock()
+			radMovies = append(radMovies, rec)
+			radMu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(rec)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/lists/601/") {
+			_, _ = w.Write([]byte(`{"movies":[{"id":2001,"title":"A1","release_year":2024,"rank":1,"ids":{"tmdb":2001}},{"id":2002,"title":"A2","release_year":2024,"rank":2,"ids":{"tmdb":2002}},{"id":2003,"title":"A3","release_year":2024,"rank":3,"ids":{"tmdb":2003}},{"id":2004,"title":"A4","release_year":2024,"rank":4,"ids":{"tmdb":2004}}],"shows":[],"pagination":{"has_more":false}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"movies":[{"id":3001,"title":"B1","release_year":2024,"rank":1,"ids":{"tmdb":3001}},{"id":3002,"title":"B2","release_year":2024,"rank":2,"ids":{"tmdb":3002}},{"id":3003,"title":"B3","release_year":2024,"rank":3,"ids":{"tmdb":3003}}],"shows":[],"pagination":{"has_more":false}}`))
+	})
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+	})
+
+	app := newTestAppForAutomate(t)
+	app.pluginVersionOverride = "1.4.0-beta.5"
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "radarr.mock.local":
+				radarrHandler.ServeHTTP(rec, r)
+			case "mock.silo.local":
+				siloHandler.ServeHTTP(rec, r)
+			default:
+				mdbHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	app.mu.Lock()
+	app.state.MDBListAPIKey = "mdb"
+	app.state.SiloAPIKey = "silo"
+	app.state.AutomateDryRun = boolPtr(false)
+	app.state.CachedLists = []MDBListMeta{{ID: 601, Name: "List One"}, {ID: 602, Name: "List Two"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 3}
+	app.state.Rules[601] = &ListSyncRule{ListID: 601, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
+	app.state.Rules[602] = &ListSyncRule{ListID: 602, AutomateID: 2, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
+	app.mu.Unlock()
+
+	sum1, err := app.RunAutomateCycle(context.Background(), "manual")
+	if err != nil {
+		t.Fatalf("cycle 1 failed: %v", err)
+	}
+	if sum1.TotalOrdered != 3 || sum1.ListResults[0].OrderedCount != 3 || sum1.ListResults[1].OrderedCount != 0 {
+		t.Fatalf("expected global quota=3 to cap List1=3 and List2=0, got %+v", sum1)
+	}
+
+	// Enable Beta DisableGlobalQuota -> List2 can now order its 3 items despite global quota=3 already used!
+	mux := app.buildHTTPMux()
+	togRec := httptest.NewRecorder()
+	mux.ServeHTTP(togRec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"disable_global_quota":true}`)))
+	if togRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/automate/config failed: %d %s", togRec.Code, togRec.Body.String())
+	}
+	sum2, err := app.RunAutomateCycle(context.Background(), "manual")
+	if err != nil {
+		t.Fatalf("cycle 2 failed: %v", err)
+	}
+	if sum2.TotalOrdered != 4 || sum2.ListResults[0].OrderedCount != 1 || sum2.ListResults[1].OrderedCount != 3 {
+		t.Fatalf("expected List1=1 (remaining 4th item) and List2=3 when DisableGlobalQuota=true on beta, got %+v", sum2)
+	}
+
+	// Main build forces DisableGlobalQuota=false even if previously set or attempted via API!
+	app.pluginVersionOverride = "1.4.0"
+	app.loadState()
+	if app.isDisableGlobalQuota() {
+		t.Fatal("expected main build to force DisableGlobalQuota=false")
+	}
+	mainRec := httptest.NewRecorder()
+	mux.ServeHTTP(mainRec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"disable_global_quota":true}`)))
+	if mainRec.Code != http.StatusOK || app.isDisableGlobalQuota() {
+		t.Fatalf("expected main build to reject/force false on DisableGlobalQuota, got %v", app.isDisableGlobalQuota())
+	}
+}
+
+func TestAutomateGetModesMediaFilterAndSkipUnreleased(t *testing.T) {
+	// Verify DefaultAutomateMediaForMeta defaults.
+	mv := "movie"
+	sh := "show"
+	mx := "mixed"
+	if got := DefaultAutomateMediaForMeta(MDBListMeta{MediaType: &mv}, true); got != AutomateMediaMovies {
+		t.Fatalf("expected movies, got %s", got)
+	}
+	if got := DefaultAutomateMediaForMeta(MDBListMeta{MediaType: &sh}, true); got != AutomateMediaShows {
+		t.Fatalf("expected shows, got %s", got)
+	}
+	if got := DefaultAutomateMediaForMeta(MDBListMeta{MediaType: &mx}, true); got != AutomateMediaBoth {
+		t.Fatalf("expected both, got %s", got)
+	}
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/movie":
+			_, _ = w.Write([]byte(`[]`))
+		case "/api/v3/movie/lookup/tmdb":
+			id := r.URL.Query().Get("tmdbId")
+			// 7001 is announced (unreleased) -> must be skipped without consuming quota!
+			if id == "7001" {
+				_, _ = w.Write([]byte(`{"title":"Future Film","year":2027,"tmdbId":7001,"status":"announced","images":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"title":"Movie ` + id + `","year":2024,"tmdbId":` + id + `,"status":"released","images":[]}`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	})
+	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"movies": [
+				{"id":7001,"title":"Future Film","release_year":2027,"release_date":"2027-06-01","rank":1,"ratings":[{"source":"imdb","value":9.9},{"source":"tmdb","value":9.9}],"ids":{"tmdb":7001}},
+				{"id":7002,"title":"High IMDb","release_year":2020,"release_date":"2020-01-01","rank":2,"ratings":[{"source":"imdb","value":9.1},{"source":"tmdb","value":6.5}],"ids":{"tmdb":7002}},
+				{"id":7003,"title":"High TMDb","release_year":2022,"release_date":"2022-05-01","rank":3,"ratings":[{"source":"imdb","value":6.2},{"source":"tmdb","value":8.9}],"ids":{"tmdb":7003}},
+				{"id":7004,"title":"Old Classic","release_year":1965,"release_date":"1965-03-01","rank":4,"ratings":[{"source":"imdb","value":7.0},{"source":"tmdb","value":7.0}],"ids":{"tmdb":7004}},
+				{"id":7005,"title":"Newest Released","release_year":2025,"release_date":"2025-11-01","rank":5,"ratings":[{"source":"imdb","value":7.1},{"source":"tmdb","value":7.1}],"ids":{"tmdb":7005}}
+			],
+			"shows": [],
+			"pagination": {"has_more": false}
+		}`))
+	})
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+	})
+
+	app := newTestAppForAutomate(t)
+	app.pluginVersionOverride = "1.4.0-beta.5"
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "radarr.mock.local":
+				radarrHandler.ServeHTTP(rec, r)
+			case "mock.silo.local":
+				siloHandler.ServeHTTP(rec, r)
+			default:
+				mdbHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	app.mu.Lock()
+	app.state.MDBListAPIKey = "mdb"
+	app.state.SiloAPIKey = "silo"
+	app.state.AutomateDryRun = boolPtr(true)
+	app.state.CachedLists = []MDBListMeta{{ID: 701, Name: "Modes List"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
+	app.state.Rules[701] = &ListSyncRule{ListID: 701, SortOrder: SortOrderMDBListDefault, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 1, AutomateMedia: AutomateMediaMovies}
+	app.mu.Unlock()
+
+	expected := map[string]string{
+		AutomateGetListOrder:   "Movie 7002 (2024)", // 7001 skipped as unreleased!
+		AutomateGetIMDBDesc:    "Movie 7002 (2024)",
+		AutomateGetTMDBDesc:    "Movie 7003 (2024)",
+		AutomateGetReleaseDesc: "Movie 7005 (2024)",
+		AutomateGetReleaseAsc:  "Movie 7004 (2024)",
+	}
+	for mode, wantTitle := range expected {
+		app.mu.Lock()
+		app.state.Rules[701].AutomateGetMode = mode
+		app.mu.Unlock()
+		sum, err := app.RunAutomateCycle(context.Background(), "manual")
+		if err != nil {
+			t.Fatalf("mode %s failed: %v", mode, err)
+		}
+		if len(sum.ListResults) != 1 || len(sum.ListResults[0].OrderedTitles) != 1 || sum.ListResults[0].OrderedTitles[0] != wantTitle {
+			t.Fatalf("mode %s expected %q, got %+v", mode, wantTitle, sum.ListResults)
+		}
+	}
+
+	// Random mode should pick one of the released movies (never unreleased 7001).
+	app.mu.Lock()
+	app.state.Rules[701].AutomateGetMode = AutomateGetRandom
+	app.mu.Unlock()
+	sumRand, err := app.RunAutomateCycle(context.Background(), "manual")
+	if err != nil || sumRand.TotalOrdered != 1 || sumRand.ListResults[0].OrderedTitles[0] == "Future Film (2027)" {
+		t.Fatalf("random mode unexpected result: %+v err=%v", sumRand, err)
+	}
+
+	// AutomateMedia="shows" skips all movies.
+	app.mu.Lock()
+	app.state.Rules[701].AutomateMedia = AutomateMediaShows
+	app.mu.Unlock()
+	sumShows, err := app.RunAutomateCycle(context.Background(), "manual")
+	if err != nil || sumShows.TotalOrdered != 0 {
+		t.Fatalf("expected 0 movies ordered when AutomateMedia=shows, got %+v err=%v", sumShows, err)
+	}
+}
+
+func TestAutomateOrderLifecycleMonitorAndUnavailableRemoval(t *testing.T) {
+	var mu sync.Mutex
+	var stage int // 1=downloading, 2=importing, 3=indexing, 4=complete
+	var siloHas501 bool
+	var scanTriggered bool
+	var syncUpdated bool
+	var deletedIDs []string
+	var radarrMovies = []radarrMovieRecord{
+		{ID: 11, Title: "Vertigo", Year: 1958, TMDBID: 501, Monitored: true, HasFile: false, Tags: []int{42}},
+		{ID: 12, Title: "Unavailable Tagged", Year: 1952, TMDBID: 502, Monitored: true, HasFile: false, Tags: []int{42}},
+		{ID: 13, Title: "Untagged Movie", Year: 1950, TMDBID: 503, Monitored: true, HasFile: false, Tags: []int{99}},
+	}
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		st := stage
+		movs := append([]radarrMovieRecord(nil), radarrMovies...)
+		mu.Unlock()
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"},{"id":99,"label":"other"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
+			if st >= 3 {
+				for i := range movs {
+					if movs[i].ID == 11 {
+						movs[i].HasFile = true
+					}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(movs)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/queue":
+			if st == 1 {
+				_, _ = w.Write([]byte(`{"records":[{"id":1,"movieId":11,"size":1000,"sizeleft":530,"status":"downloading","trackedDownloadState":"downloading"}]}`))
+			} else if st == 2 {
+				_, _ = w.Write([]byte(`{"records":[{"id":1,"movieId":11,"size":1000,"sizeleft":0,"status":"completed","trackedDownloadState":"importing"}]}`))
+			} else {
+				_, _ = w.Write([]byte(`{"records":[]}`))
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/command":
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/history/movie":
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/movie/"):
+			idStr := strings.TrimPrefix(r.URL.Path, "/api/v3/movie/")
+			mu.Lock()
+			deletedIDs = append(deletedIDs, idStr+"?"+r.URL.RawQuery)
+			var kept []radarrMovieRecord
+			idInt, _ := strconv.Atoi(idStr)
+			for _, m := range radarrMovies {
+				if m.ID != idInt {
+					kept = append(kept, m)
+				}
+			}
+			radarrMovies = kept
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		has501 := siloHas501
+		mu.Unlock()
+		switch {
+		case r.URL.Path == "/api/v2/admin/catalog/items":
+			if r.URL.Query().Get("type") == "movie" && has501 {
+				_, _ = w.Write([]byte(`{"items":[{"content_id":"movie-tmdb-501","type":"movie","tmdb_id":"501"}],"page":{"has_more":false}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+			}
+		case r.URL.Path == "/api/v2/libraries":
+			_, _ = w.Write([]byte(`{"items":[{"id":"lib-mov","name":"Movies","type":"movies","enabled":true}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v2/scan":
+			mu.Lock()
+			scanTriggered = true
+			mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{}`))
+		case r.URL.Path == "/api/v2/admin/collections":
+			_, _ = w.Write([]byte(`{"items":[{"id":"col-801","title":"Hitchcock","management_key":"mdblist:801"}]}`))
+		case r.URL.Path == "/api/v2/admin/collections/col-801" && r.Method == http.MethodPatch:
+			_, _ = w.Write([]byte(`{"id":"col-801"}`))
+		case r.URL.Path == "/api/v2/admin/collections/col-801/items" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+		case strings.HasPrefix(r.URL.Path, "/api/v2/admin/collections/col-801/items/") && r.Method == http.MethodPut:
+			mu.Lock()
+			syncUpdated = true
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.URL.Path == "/api/v2/admin/tasks":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			_, _ = w.Write([]byte(`{"user_id":1,"username":"tester","patron_status":"active_patron","plan":"Standard"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"movies":[{"id":501,"title":"Vertigo","release_year":1958,"ids":{"tmdb":501}}],"shows":[],"pagination":{"has_more":false}}`))
+	})
+
+	app := newTestAppForAutomate(t)
+	app.pluginVersionOverride = "1.4.0-beta.5"
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "radarr.mock.local":
+				radarrHandler.ServeHTTP(rec, r)
+			case "mock.silo.local":
+				siloHandler.ServeHTTP(rec, r)
+			default:
+				mdbHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	now := time.Now().UTC()
+	app.mu.Lock()
+	app.state.SiloBaseURL = "https://mock.silo.local"
+	app.state.SiloAPIKey = "silo-key"
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.CachedLists = []MDBListMeta{{ID: 801, Name: "Hitchcock"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies"}
+	app.state.Rules[801] = &ListSyncRule{ListID: 801, Enabled: true, SiloCollectionID: "col-801", AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{ID: "ord-1", ListID: 801, AutomateID: 1, Title: "Vertigo", Year: 1958, TMDBID: 501, RadarrMovieID: 11, Status: AutomateOrderStatusSearching, OrderedAt: now.Add(-20 * time.Second).Format(time.RFC3339)},
+		{ID: "ord-2", ListID: 801, AutomateID: 1, Title: "Unavailable Tagged", Year: 1952, TMDBID: 502, RadarrMovieID: 12, Status: AutomateOrderStatusSearching, OrderedAt: now.Add(-90 * time.Second).Format(time.RFC3339)},
+		{ID: "ord-3", ListID: 801, AutomateID: 1, Title: "Untagged Movie", Year: 1950, TMDBID: 503, RadarrMovieID: 13, Status: AutomateOrderStatusSearching, OrderedAt: now.Add(-90 * time.Second).Format(time.RFC3339)},
+	}
+	app.mu.Unlock()
+	_, _ = app.ValidateAllCredentials(context.Background())
+
+	// Poll 1: downloading (47%), ord-2 removed from Radarr, ord-3 NEVER deleted (no nexus-automate tag!).
+	mu.Lock()
+	stage = 1
+	mu.Unlock()
+	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
+		t.Fatalf("poll 1 failed: %v", err)
+	}
+	app.mu.RLock()
+	o1 := app.state.AutomateOrders[0]
+	o2 := app.state.AutomateOrders[1]
+	o3 := app.state.AutomateOrders[2]
+	cd502 := app.state.AutomateUnavailableCooldowns[502]
+	app.mu.RUnlock()
+	if o1.Status != AutomateOrderStatusDownloading || int(o1.ProgressPct) != 47 || !strings.Contains(o1.StatusDetail, "(47%)") {
+		t.Fatalf("expected downloading 47%%, got %+v", o1)
+	}
+	if o2.Status != AutomateOrderStatusUnavailable || !strings.Contains(o2.StatusDetail, "was not available — removed from Radarr") || cd502 == "" {
+		t.Fatalf("expected ord-2 unavailable with 7d cooldown, got ord=%+v cd=%q", o2, cd502)
+	}
+	if o3.Status != AutomateOrderStatusUnavailable || !strings.Contains(o3.StatusDetail, "missing nexus-automate tag") {
+		t.Fatalf("expected ord-3 kept in Radarr due to tag boundary, got %+v", o3)
+	}
+	mu.Lock()
+	if len(deletedIDs) != 1 || deletedIDs[0] != "12?deleteFiles=true" {
+		t.Fatalf("expected ONLY movie 12 deleted from Radarr, got %v", deletedIDs)
+	}
+	mu.Unlock()
+
+	// Poll 2: importing.
+	mu.Lock()
+	stage = 2
+	mu.Unlock()
+	_ = app.pollActiveAutomateOrders(context.Background(), now.Add(10*time.Second))
+	app.mu.RLock()
+	if app.state.AutomateOrders[0].Status != AutomateOrderStatusImporting {
+		t.Fatalf("expected importing, got %+v", app.state.AutomateOrders[0])
+	}
+	app.mu.RUnlock()
+
+	// Poll 3: downloaded in Radarr, not in Silo -> indexing; after >30s triggers Silo scan!
+	mu.Lock()
+	stage = 3
+	mu.Unlock()
+	_ = app.pollActiveAutomateOrders(context.Background(), now.Add(20*time.Second))
+	_ = app.pollActiveAutomateOrders(context.Background(), now.Add(55*time.Second))
+	app.mu.RLock()
+	if app.state.AutomateOrders[0].Status != AutomateOrderStatusIndexing {
+		t.Fatalf("expected indexing, got %+v", app.state.AutomateOrders[0])
+	}
+	app.mu.RUnlock()
+	mu.Lock()
+	if !scanTriggered {
+		t.Fatal("expected Silo library scan triggered after >30s in indexing state")
+	}
+	mu.Unlock()
+
+	// Poll 4: indexed in Silo -> complete + single-list sync triggered!
+	mu.Lock()
+	siloHas501 = true
+	mu.Unlock()
+	_ = app.pollActiveAutomateOrders(context.Background(), now.Add(65*time.Second))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		done := syncUpdated
+		mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	app.mu.RLock()
+	if app.state.AutomateOrders[0].Status != AutomateOrderStatusComplete {
+		t.Fatalf("expected complete, got %+v", app.state.AutomateOrders[0])
+	}
+	app.mu.RUnlock()
+	mu.Lock()
+	if !syncUpdated {
+		t.Fatal("expected single-list collection sync triggered on order completion")
+	}
+	mu.Unlock()
+}
+
+func TestBetaDeleteNexusAutomateTitlesFlow(t *testing.T) {
+	var mu sync.Mutex
+	var deletedCalls []string
+	var scanCalls int
+	var syncPutCount int
+	var siloPolls int
+	var radarrMovies = []radarrMovieRecord{
+		{ID: 201, Title: "Vertigo", Year: 1958, TMDBID: 501, Monitored: true, HasFile: true, Tags: []int{42}},
+		{ID: 202, Title: "Untagged Movie", Year: 1955, TMDBID: 502, Monitored: true, HasFile: true, Tags: []int{99}},
+		{ID: 203, Title: "Other List Movie", Year: 1960, TMDBID: 503, Monitored: true, HasFile: true, Tags: []int{42}},
+	}
+	siloStillHas501 := true
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"},{"id":99,"label":"manual"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
+			mu.Lock()
+			movs := append([]radarrMovieRecord(nil), radarrMovies...)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(movs)
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/movie/"):
+			idStr := strings.TrimPrefix(r.URL.Path, "/api/v3/movie/")
+			idInt, _ := strconv.Atoi(idStr)
+			mu.Lock()
+			deletedCalls = append(deletedCalls, idStr+"?"+r.URL.RawQuery)
+			var kept []radarrMovieRecord
+			for _, m := range radarrMovies {
+				if m.ID != idInt {
+					kept = append(kept, m)
+				}
+			}
+			radarrMovies = kept
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v2/admin/catalog/items":
+			mu.Lock()
+			siloPolls++
+			has501 := siloStillHas501
+			mu.Unlock()
+			if r.URL.Query().Get("type") == "movie" && has501 {
+				_, _ = w.Write([]byte(`{"items":[{"content_id":"movie-tmdb-501","type":"movie","tmdb_id":"501"}],"page":{"has_more":false}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+			}
+		case r.URL.Path == "/api/v2/libraries":
+			_, _ = w.Write([]byte(`{"items":[{"id":"lib-mov","name":"Movies","type":"movies","enabled":true}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v2/scan":
+			mu.Lock()
+			scanCalls++
+			siloStillHas501 = false
+			mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{}`))
+		case r.URL.Path == "/api/v2/admin/collections":
+			_, _ = w.Write([]byte(`{"items":[{"id":"col-901","title":"Test Col","management_key":"mdblist:901"}]}`))
+		case r.URL.Path == "/api/v2/admin/collections/col-901" && r.Method == http.MethodPatch:
+			_, _ = w.Write([]byte(`{"id":"col-901"}`))
+		case r.URL.Path == "/api/v2/admin/collections/col-901/items" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"items":[{"media_item_id":"movie-tmdb-501","position":0}],"page":{"has_more":false}}`))
+		case r.URL.Path == "/api/v2/admin/collections/col-901/items/movie-tmdb-501" && r.Method == http.MethodDelete:
+			mu.Lock()
+			syncPutCount++
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.URL.Path == "/api/v2/admin/tasks":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			_, _ = w.Write([]byte(`{"user_id":1,"username":"tester","patron_status":"active_patron","plan":"Standard"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"movies":[{"id":501,"title":"Vertigo","release_year":1958,"ids":{"tmdb":501}}],"shows":[],"pagination":{"has_more":false}}`))
+	})
+
+	app := newTestAppForAutomate(t)
+	app.siloScanWaitTimeout = 120 * time.Millisecond
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "radarr.mock.local":
+				radarrHandler.ServeHTTP(rec, r)
+			case "mock.silo.local":
+				siloHandler.ServeHTTP(rec, r)
+			default:
+				mdbHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	now := time.Now().UTC()
+	app.mu.Lock()
+	app.state.SiloBaseURL = "https://mock.silo.local"
+	app.state.SiloAPIKey = "silo-key"
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.CachedLists = []MDBListMeta{{ID: 901, Name: "Test Col"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies"}
+	app.state.Rules[901] = &ListSyncRule{ListID: 901, Enabled: true, SiloCollectionID: "col-901", AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
+	app.state.AutomateOrderHistory[901] = []AutomateOrderEntry{
+		{TMDBID: 501, Title: "Vertigo", Year: 1958, OrderedAt: now.Add(-1 * time.Hour).Format(time.RFC3339)},
+		{TMDBID: 502, Title: "Untagged Movie", Year: 1955, OrderedAt: now.Add(-1 * time.Hour).Format(time.RFC3339)},
+	}
+	app.state.AutomateOrderHistory[902] = []AutomateOrderEntry{
+		{TMDBID: 503, Title: "Other List Movie", Year: 1960, OrderedAt: now.Add(-1 * time.Hour).Format(time.RFC3339)},
+	}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{ID: "ord-501", ListID: 901, AutomateID: 1, Title: "Vertigo", Year: 1958, TMDBID: 501, RadarrMovieID: 201, Status: AutomateOrderStatusComplete, OrderedAt: now.Add(-1 * time.Hour).Format(time.RFC3339)},
+	}
+	app.state.AutomateUnavailableCooldowns = map[int]string{
+		501: now.Add(24 * time.Hour).Format(time.RFC3339),
+	}
+	app.mu.Unlock()
+	_, _ = app.ValidateAllCredentials(context.Background())
+
+	mux := app.buildHTTPMux()
+
+	// 1. Main build must forbid Beta delete endpoints.
+	app.pluginVersionOverride = "1.4.0"
+	forbRec := httptest.NewRecorder()
+	mux.ServeHTTP(forbRec, httptest.NewRequest(http.MethodGet, "/api/automate/lists/901/tagged-movies", nil))
+	if forbRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on main build for tagged-movies, got %d", forbRec.Code)
+	}
+
+	// 2. Beta build: GET tagged-movies returns ONLY verified nexus-automate movie for list 901 (201).
+	app.pluginVersionOverride = "1.4.0-beta.5"
+	getRec := httptest.NewRecorder()
+	mux.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/automate/lists/901/tagged-movies", nil))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET tagged-movies failed: %d %s", getRec.Code, getRec.Body.String())
+	}
+	var getResp struct {
+		OK     bool                  `json:"ok"`
+		Movies []AutomateTaggedMovie `json:"movies"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &getResp); err != nil || len(getResp.Movies) != 1 || getResp.Movies[0].RadarrMovieID != 201 {
+		t.Fatalf("expected only movie 201 (Vertigo) for list 901, got %+v err=%v", getResp, err)
+	}
+
+	// 3. POST delete-tagged deletes ONLY 201, triggers Silo scan, resets quota & cooldowns for 501, and removes ghost item from collection!
+	delRec := httptest.NewRecorder()
+	mux.ServeHTTP(delRec, httptest.NewRequest(http.MethodPost, "/api/automate/lists/901/delete-tagged", nil))
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("POST delete-tagged failed: %d %s", delRec.Code, delRec.Body.String())
+	}
+	mu.Lock()
+	if len(deletedCalls) != 1 || deletedCalls[0] != "201?deleteFiles=true" {
+		t.Fatalf("expected ONLY Radarr movie 201 deleted, got %v", deletedCalls)
+	}
+	if scanCalls == 0 || syncPutCount == 0 {
+		t.Fatalf("expected Silo scan (%d) and single-list collection cleanup (%d)", scanCalls, syncPutCount)
+	}
+	mu.Unlock()
+
+	app.mu.RLock()
+	for _, ent := range app.state.AutomateOrderHistory[901] {
+		if ent.TMDBID == 501 {
+			t.Fatalf("expected TMDB 501 removed from list 901 rolling 24h quota history, got %+v", app.state.AutomateOrderHistory[901])
+		}
+	}
+	if len(app.state.AutomateOrders) != 0 {
+		t.Fatalf("expected ord-501 removed from AutomateOrders, got %+v", app.state.AutomateOrders)
+	}
+	if _, stillCD := app.state.AutomateUnavailableCooldowns[501]; stillCD {
+		t.Fatal("expected TMDB 501 removed from AutomateUnavailableCooldowns")
+	}
+	app.mu.RUnlock()
 }
 
 func jsonMustMarshal(t *testing.T, v any) string {

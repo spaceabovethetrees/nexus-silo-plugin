@@ -64,9 +64,18 @@ type App struct {
 	schedStartOnce        sync.Once
 	schedWakeCh           chan struct{}
 	schedStopCh           chan struct{}
+	orderMonStartOnce     sync.Once
+	orderMonWakeCh        chan struct{}
+	orderMonStopCh        chan struct{}
+	orderPollMu           sync.Mutex
+	orderPollInterval     time.Duration
+	siloScanWaitTimeout   time.Duration
 	arrProbeMu            sync.RWMutex
+	arrProbeRunMu         sync.Mutex
 	radarrProbe           *ArrServerProbeResult
 	sonarrProbe           *ArrServerProbeResult
+	radarrProbeAttempted  bool
+	sonarrProbeAttempted  bool
 	pluginVersionOverride string
 	posterBackfillRunning bool
 	discoverIndex         *DiscoverIndex
@@ -100,6 +109,10 @@ func NewApp(logger hclog.Logger) *App {
 		jobQueue:              make(chan JobRequest, 32),
 		schedWakeCh:           make(chan struct{}, 1),
 		schedStopCh:           make(chan struct{}),
+		orderMonWakeCh:        make(chan struct{}, 1),
+		orderMonStopCh:        make(chan struct{}),
+		orderPollInterval:     12 * time.Second,
+		siloScanWaitTimeout:   30 * time.Second,
 		discoverPosterCache:   make(map[int][]string),
 		discoverPosterEmptyAt: make(map[int]time.Time),
 		artworkImgCache:       make(map[string][]byte),
@@ -121,10 +134,12 @@ func NewApp(logger hclog.Logger) *App {
 	app.loadState()
 	go app.runJobWorker()
 	app.StartInternalScheduler()
+	app.StartAutomateOrderMonitor()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		app.ValidateAllCredentials(ctx)
+		app.autoProbeConfiguredArrServers(ctx)
 		cancel()
 		if !app.areRequiredCredentialsValid() {
 			app.writeLog("WARN", "CREDENTIALS", "Background sync paused until required MDBList and Silo credentials are valid", "")
