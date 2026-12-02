@@ -273,7 +273,7 @@ func (a *App) runScheduledTickIfDue(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if takeover {
-		a.RunAutomateCycleStub(ctx, "scheduled")
+		_, _ = a.RunAutomateCycle(ctx, "scheduled")
 	}
 	return nil
 }

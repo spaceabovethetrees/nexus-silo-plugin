@@ -648,11 +648,31 @@
               </div>
             </div>
 
+            <div id="automateDryRunCard" class="studio-section general-setting-card automate-dryrun-card hidden">
+              <div class="general-card-row">
+                <div class="general-card-copy">
+                  <div class="general-card-title-row">
+                    <span id="automateDryRunTitle" class="general-card-title">Automate Dry Run</span>
+                    <span id="automateDryRunBadge" class="badge general-status-badge warn">Dry Run ON</span>
+                  </div>
+                  <p id="automateDryRunDesc" class="general-card-desc">When ON, Nexus runs the full candidate filter and performs real read-only Radarr metadata lookups (/api/v3/movie/lookup), then simulates POST /api/v3/movie with full payload logging in Debug Logs without creating actual downloads or consuming daily quotas.</p>
+                </div>
+                <button type="button" id="swAutomateDryRun" role="switch" aria-checked="true" class="silo-switch on" onclick="toggleAutomateDryRun()" aria-labelledby="automateDryRunTitle"></button>
+              </div>
+            </div>
+
             <div id="automateListsPane" class="automate-subpane">
               <div class="automate-lists-toolbar">
-                <span id="automateSlotsSummary" class="badge">0 / 10</span>
-                <span id="automateListsTagNote" class="automate-note-inline">Requests automatically apply the internal <code>nexus-automate</code> tag.</span>
+                <div class="automate-toolbar-left">
+                  <span id="automateSlotsSummary" class="badge">0 / 10 Automate slots active</span>
+                  <span id="automateSonarrPausedNote" class="badge automate-sonarr-note">Movies only (Sonarr paused)</span>
+                </div>
+                <div class="automate-toolbar-right">
+                  <span id="automateNextRunInfo" class="automate-next-run-meta"></span>
+                  <button type="button" id="btnRunAutomateNow" class="sm primary" onclick="runAutomateNow()">Run Automate now</button>
+                </div>
               </div>
+              <div id="automateLastRunSummary" class="studio-section automate-summary-card"></div>
               <div id="automateListsEmpty" class="studio-section automate-empty-card hidden">
                 <p id="automateListsEmptyText" class="automate-empty-text">No lists have Automate turned on yet. Toggle Automate ON on any list card on the main page to configure it here.</p>
               </div>
@@ -857,7 +877,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.4.0-beta.3</span>
+                    <span id="aboutVersionBadge" class="badge">v1.4.0-beta.4</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

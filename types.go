@@ -143,6 +143,46 @@ type ArrServerPublicConfig struct {
 	Probe                   *ArrServerProbeResult `json:"probe,omitempty"`
 }
 
+// AutomateOrderEntry tracks a live movie/series order placed by Nexus Automate for rolling 24h quota enforcement.
+type AutomateOrderEntry struct {
+	TMDBID    int    `json:"tmdb_id"`
+	MediaType string `json:"media_type,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Year      int    `json:"year,omitempty"`
+	OrderedAt string `json:"ordered_at"`
+}
+
+// AutomateListRunResult summarizes a single list's outcome during an Automate execution cycle.
+type AutomateListRunResult struct {
+	ListID         int      `json:"list_id"`
+	AutomateID     int      `json:"automate_id"`
+	ListName       string   `json:"list_name"`
+	OrderedCount   int      `json:"ordered_count"`
+	OrderedTitles  []string `json:"ordered_titles,omitempty"`
+	SkippedInSilo  int      `json:"skipped_in_silo,omitempty"`
+	SkippedInArr   int      `json:"skipped_in_arr,omitempty"`
+	SkippedQuota   int      `json:"skipped_quota,omitempty"`
+	SkippedSonarr  int      `json:"skipped_sonarr,omitempty"`
+	SkippedInvalid int      `json:"skipped_invalid,omitempty"`
+	QuotaUsed24h   int      `json:"quota_used_24h"`
+	DailyLimit     int      `json:"daily_limit"`
+	Error          string   `json:"error,omitempty"`
+}
+
+// AutomateRunSummary captures the latest Automate execution summary for UI display and persistence.
+type AutomateRunSummary struct {
+	RunID        string                  `json:"run_id,omitempty"`
+	Timestamp    string                  `json:"timestamp"`
+	Trigger      string                  `json:"trigger"`
+	Mode         string                  `json:"mode"` // "DRY RUN" or "LIVE"
+	DryRun       bool                    `json:"dry_run"`
+	TotalOrdered int                     `json:"total_ordered"`
+	TotalSkipped int                     `json:"total_skipped"`
+	SonarrPaused bool                    `json:"sonarr_paused"`
+	ListResults  []AutomateListRunResult `json:"list_results,omitempty"`
+	Error        string                  `json:"error,omitempty"`
+}
+
 // LogEntry represents a single persisted diagnostic log record.
 type LogEntry struct {
 	Timestamp  string         `json:"timestamp"`
@@ -520,11 +560,14 @@ type PluginState struct {
 	AutoSyncOnEvent         *bool                       `json:"auto_sync_on_event"`
 	DebugLogging            bool                        `json:"debug_logging"`
 	DryRunMode              bool                        `json:"dry_run_mode"`
+	AutomateDryRun          *bool                       `json:"automate_dry_run,omitempty"`
 	ScheduleIntervalMinutes *int                        `json:"schedule_interval_minutes,omitempty"`
 	NextScheduledSyncAt     string                      `json:"next_scheduled_sync_at,omitempty"`
 	NextAutomateID          int                         `json:"next_automate_id"`
 	Radarr                  ArrServerConfig             `json:"radarr"`
 	Sonarr                  ArrServerConfig             `json:"sonarr"`
+	AutomateOrderHistory    map[int][]AutomateOrderEntry `json:"automate_order_history,omitempty"`
+	LastAutomateRun         *AutomateRunSummary         `json:"last_automate_run,omitempty"`
 	PosterSettings          PosterMasterSettings        `json:"poster_settings"`
 	TMDBSettings            TMDBBackdropSettings        `json:"tmdb_settings"`
 	HeroBackdropCache       []HeroBackdrop              `json:"hero_backdrop_cache,omitempty"`
@@ -607,6 +650,10 @@ type StateResponse struct {
 	AutoSyncOnEvent        bool                        `json:"auto_sync_on_event"`
 	DebugLogging           bool                        `json:"debug_logging"`
 	DryRunMode             bool                        `json:"dry_run_mode"`
+	IsPrerelease           bool                        `json:"is_prerelease"`
+	AutomateDryRun         bool                        `json:"automate_dry_run"`
+	SonarrPaused           bool                        `json:"sonarr_paused"`
+	LastAutomateRun        *AutomateRunSummary         `json:"last_automate_run,omitempty"`
 	PosterSettings         PosterMasterSettings        `json:"poster_settings"`
 	TMDBSettings           TMDBBackdropSettings        `json:"tmdb_settings"`
 	BuiltinPosterTemplates []PosterTemplate            `json:"builtin_poster_templates"`
@@ -629,6 +676,7 @@ type StateResponse struct {
 	AutomateActiveCount    int                         `json:"automate_active_count"`
 	AutomateMaxLists       int                         `json:"automate_max_lists"`
 	NextAutomateID         int                         `json:"next_automate_id"`
+	AutomateQuotaUsed      map[int]int                 `json:"automate_quota_used,omitempty"`
 	Job                    JobStatus                   `json:"job"`
 	LastFullSync           string                      `json:"last_full_sync"`
 	LastSyncTrigger        string                      `json:"last_sync_trigger"`

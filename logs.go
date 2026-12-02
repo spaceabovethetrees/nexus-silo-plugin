@@ -682,6 +682,25 @@ func (t *RunTrace) Warn(message, details string) {
 	})
 }
 
+// Skip emits an INFO-level SKIP step entry in the run trace.
+func (t *RunTrace) Skip(message, details string, meta map[string]any) {
+	if t == nil || t.app == nil {
+		return
+	}
+	t.app.appendLogEntry(LogEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Level:     "INFO",
+		Category:  t.module,
+		Module:    t.module,
+		RunID:     t.runID,
+		Step:      "SKIP",
+		DryRun:    t.dryRun,
+		Message:   message,
+		Details:   details,
+		Meta:      meta,
+	})
+}
+
 // Error emits an ERROR-level entry in the run trace.
 func (t *RunTrace) Error(message, details string) {
 	if t == nil || t.app == nil {
@@ -739,6 +758,7 @@ func (a *App) BuildDebugDownloadLog() string {
 	a.mu.RLock()
 	debugOn := a.state.DebugLogging
 	dryRunOn := a.state.DryRunMode
+	autoDryRunOn := a.isAutomateDryRunLocked()
 	autoEvent := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 	totalLists := len(a.state.CachedLists)
 	activeCount := 0
@@ -772,8 +792,8 @@ func (a *App) BuildDebugDownloadLog() string {
 	var sb strings.Builder
 	sb.WriteString("=== Nexus Raw Debug Log ===\n")
 	sb.WriteString(fmt.Sprintf("Generated: %s\n", time.Now().UTC().Format(time.RFC3339)))
-	sb.WriteString(fmt.Sprintf("Plugin: %s v%s (%s/%s)\n", pluginID, pluginVersion, goruntime.GOOS, goruntime.GOARCH))
-	sb.WriteString(fmt.Sprintf("Flags: debug_logging=%v | dry_run_mode=%v | auto_sync_on_event=%v\n", debugOn, dryRunOn, autoEvent))
+	sb.WriteString(fmt.Sprintf("Plugin: %s v%s (%s/%s)\n", pluginID, a.effectivePluginVersion(), goruntime.GOOS, goruntime.GOARCH))
+	sb.WriteString(fmt.Sprintf("Flags: debug_logging=%v | dry_run_mode=%v | automate_dry_run=%v | auto_sync_on_event=%v\n", debugOn, dryRunOn, autoDryRunOn, autoEvent))
 	sb.WriteString(fmt.Sprintf("Credentials (%s): %s\n", checkedAt, strings.Join(credParts, ", ")))
 	sb.WriteString(fmt.Sprintf("Schedule: %s | Active Rules: %d/%d | MDBList Plan: %s\n", schedSummary, activeCount, totalLists, plan))
 	sb.WriteString(fmt.Sprintf("Entries: %d (14-day daily JSONL retention, credential-only redaction)\n", len(entries)))

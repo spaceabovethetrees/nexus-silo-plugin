@@ -23,6 +23,7 @@ type App struct {
 	eventMu               sync.Mutex
 	jobMu                 sync.RWMutex
 	syncRunMu             sync.Mutex
+	automateRunMu         sync.Mutex
 	backfillMu            sync.Mutex
 	discoverMu            sync.RWMutex
 	discoverPosterMu      sync.RWMutex
@@ -66,6 +67,7 @@ type App struct {
 	arrProbeMu            sync.RWMutex
 	radarrProbe           *ArrServerProbeResult
 	sonarrProbe           *ArrServerProbeResult
+	pluginVersionOverride string
 	posterBackfillRunning bool
 	discoverIndex         *DiscoverIndex
 	discoverPosterCache   map[int][]string
@@ -112,6 +114,7 @@ func NewApp(logger hclog.Logger) *App {
 			AutoSyncOnEvent:         boolPtr(true),
 			ScheduleIntervalMinutes: intPtr(DefaultScheduleIntervalMinutes),
 			NextAutomateID:          1,
+			AutomateOrderHistory:    make(map[int][]AutomateOrderEntry),
 			Rules:                   make(map[int]*ListSyncRule),
 		},
 	}

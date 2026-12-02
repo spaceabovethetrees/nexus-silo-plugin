@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	goruntime "runtime"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/go-hclog"
@@ -27,7 +28,7 @@ var embeddedChangelog string
 
 const (
 	pluginID         = "community.nexus"
-	pluginVersion    = "1.4.0-beta.3"
+	pluginVersion    = "1.4.0-beta.4"
 	mdblistBase      = "https://api.mdblist.com"
 	logRetention     = 14 * 24 * time.Hour
 	logRetentionDays = 14
@@ -36,6 +37,11 @@ const (
 	logRingCapacity  = 2500
 	eventDebounce    = 15 * time.Second
 )
+
+func isPrereleaseVersion(ver string) bool {
+	lower := strings.ToLower(strings.TrimSpace(ver))
+	return strings.Contains(lower, "-beta") || strings.Contains(lower, "-dev")
+}
 
 func loadManifest() (*pluginv1.PluginManifest, error) {
 	manifest, err := publicmanifest.Load(manifestJSON)

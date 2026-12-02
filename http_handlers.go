@@ -118,8 +118,17 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			epoch = 1
 		}
 		schedInfo := a.schedulerInfoLocked()
+		isPrerelease := a.isPrereleaseBuild()
+		autoDryRun := a.isAutomateDryRunLocked()
+		nowUTC := time.Now().UTC()
+		quotaUsed := make(map[int]int)
+		for _, r := range a.state.Rules {
+			if r != nil && r.AutomateEnabled {
+				quotaUsed[r.ListID] = a.countRecentAutomateOrdersLocked(r.ListID, nowUTC)
+			}
+		}
 		resp := StateResponse{
-			PluginVersion:          pluginVersion,
+			PluginVersion:          a.effectivePluginVersion(),
 			HasMDBListKey:          a.state.MDBListAPIKey != "",
 			HasSiloKey:             a.state.SiloAPIKey != "",
 			HasTMDBKey:             strings.TrimSpace(a.state.TMDBAPIKey) != "",
@@ -130,6 +139,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutoSyncOnEvent:        a.isAutoSyncOnEventEnabled(),
 			DebugLogging:           a.state.DebugLogging,
 			DryRunMode:             a.state.DryRunMode,
+			IsPrerelease:           isPrerelease,
+			AutomateDryRun:         autoDryRun,
+			SonarrPaused:           !automateSonarrExecutionEnabled,
+			LastAutomateRun:        cloneAutomateRunSummary(a.state.LastAutomateRun),
 			PosterSettings:         normalizePosterMasterSettings(a.state.PosterSettings),
 			TMDBSettings:           normalizeTMDBBackdropSettings(a.state.TMDBSettings),
 			BuiltinPosterTemplates: BuiltinPosterTemplates(),
@@ -152,6 +165,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutomateActiveCount:    a.countAutomateEnabledLocked(0),
 			AutomateMaxLists:       MaxAutomateLists,
 			NextAutomateID:         a.state.NextAutomateID,
+			AutomateQuotaUsed:      quotaUsed,
 			Job:                    a.getJobStatus(),
 			LastFullSync:           a.state.LastFullSync,
 			LastSyncTrigger:        a.state.LastSyncTrigger,
@@ -171,15 +185,18 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutoSyncOnEvent *bool `json:"auto_sync_on_event"`
 			DebugLogging    *bool `json:"debug_logging"`
 			DryRunMode      *bool `json:"dry_run_mode"`
+			AutomateDryRun  *bool `json:"automate_dry_run"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		isPrerelease := a.isPrereleaseBuild()
 		a.mu.Lock()
 		prevAuto := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 		prevDebug := a.state.DebugLogging
 		prevDryRun := a.state.DryRunMode
+		prevAutoDryRun := a.isAutomateDryRunLocked()
 
 		if body.AutoSyncOnEvent != nil {
 			a.state.AutoSyncOnEvent = body.AutoSyncOnEvent
@@ -190,15 +207,24 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if body.DryRunMode != nil {
 			a.state.DryRunMode = *body.DryRunMode
 		}
+		if body.AutomateDryRun != nil {
+			if isPrerelease {
+				a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
+			} else {
+				a.state.AutomateDryRun = boolPtr(false)
+			}
+		}
 
 		autoVal := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 		debugVal := a.state.DebugLogging
 		dryRunVal := a.state.DryRunMode
+		autoDryRunVal := a.isAutomateDryRunLocked()
 
 		autoChanged := prevAuto != autoVal
 		debugChanged := prevDebug != debugVal
 		dryRunChanged := prevDryRun != dryRunVal
-		if autoChanged || dryRunChanged {
+		autoDryRunChanged := prevAutoDryRun != autoDryRunVal
+		if autoChanged || dryRunChanged || autoDryRunChanged {
 			a.cacheEpoch++
 		}
 		err := a.saveStateLocked()
@@ -217,12 +243,17 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if dryRunChanged {
 			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Dry-Run simulation mode set to %v", dryRunVal), "")
 		}
+		if autoDryRunChanged {
+			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Dry Run set to %v", autoDryRunVal), "")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":                 true,
 			"auto_sync_on_event": autoVal,
 			"debug_logging":      debugVal,
 			"dry_run_mode":       dryRunVal,
+			"is_prerelease":      isPrerelease,
+			"automate_dry_run":   autoDryRunVal,
 		})
 	})
 
@@ -388,16 +419,27 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 	mux.HandleFunc("PUT /api/automate/config", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Radarr *arrConfigPatch `json:"radarr"`
-			Sonarr *arrConfigPatch `json:"sonarr"`
+			Radarr         *arrConfigPatch `json:"radarr"`
+			Sonarr         *arrConfigPatch `json:"sonarr"`
+			AutomateDryRun *bool           `json:"automate_dry_run"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		isPrerelease := a.isPrereleaseBuild()
 		a.mu.Lock()
+		prevAutoDryRun := a.isAutomateDryRunLocked()
 		applyArrPatch(&a.state.Radarr, body.Radarr)
 		applyArrPatch(&a.state.Sonarr, body.Sonarr)
+		if body.AutomateDryRun != nil {
+			if isPrerelease {
+				a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
+			} else {
+				a.state.AutomateDryRun = boolPtr(false)
+			}
+		}
+		autoDryRunVal := a.isAutomateDryRunLocked()
 		a.cacheEpoch++
 		err := a.saveStateLocked()
 		radCfg := a.state.Radarr
@@ -407,12 +449,19 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v)", radCfg.Enabled, sonCfg.Enabled), "")
+		if prevAutoDryRun != autoDryRunVal {
+			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Dry Run set to %v", autoDryRunVal), "")
+		}
+		if body.Radarr != nil || body.Sonarr != nil {
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, automate_dry_run=%v)", radCfg.Enabled, sonCfg.Enabled, autoDryRunVal), "")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":     true,
-			"radarr": toPublicArrConfig(radCfg, a.getArrProbeResult("radarr")),
-			"sonarr": toPublicArrConfig(sonCfg, a.getArrProbeResult("sonarr")),
+			"ok":               true,
+			"radarr":           toPublicArrConfig(radCfg, a.getArrProbeResult("radarr")),
+			"sonarr":           toPublicArrConfig(sonCfg, a.getArrProbeResult("sonarr")),
+			"is_prerelease":    isPrerelease,
+			"automate_dry_run": autoDryRunVal,
 		})
 	})
 
@@ -470,6 +519,44 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	}
 	mux.HandleFunc("POST /api/automate/radarr/test", handleArrTest("radarr"))
 	mux.HandleFunc("POST /api/automate/sonarr/test", handleArrTest("sonarr"))
+
+	mux.HandleFunc("POST /api/automate/run", func(w http.ResponseWriter, r *http.Request) {
+		a.setJobStatus(true, "automate", "Running Nexus Automate...", "")
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+		defer cancel()
+
+		summary, err := a.RunAutomateCycle(ctx, "manual")
+		if err != nil {
+			a.setJobStatus(false, "automate", "", err.Error())
+		} else {
+			a.setJobStatus(false, "automate", "", "")
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		if err != nil {
+			code := http.StatusBadGateway
+			if strings.Contains(err.Error(), "already running") {
+				code = http.StatusConflict
+			} else if strings.Contains(err.Error(), "must be enabled") {
+				code = http.StatusBadRequest
+			}
+			w.WriteHeader(code)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":                false,
+				"error":             err.Error(),
+				"summary":           summary,
+				"last_automate_run": summary,
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                true,
+			"summary":           summary,
+			"last_automate_run": summary,
+			"automate_dry_run":  summary.DryRun,
+		})
+	})
 
 	mux.HandleFunc("PUT /api/automate/rule", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

@@ -97,6 +97,16 @@ func (a *App) loadState() {
 	if a.state.AutoSyncOnEvent == nil {
 		a.state.AutoSyncOnEvent = boolPtr(true)
 	}
+	if a.state.AutomateDryRun == nil && a.isPrereleaseBuild() {
+		a.state.AutomateDryRun = boolPtr(true)
+		migrated = true
+	}
+	if a.state.AutomateOrderHistory == nil {
+		a.state.AutomateOrderHistory = make(map[int][]AutomateOrderEntry)
+	}
+	if a.pruneAutomateOrderHistoryLocked(time.Now().UTC()) {
+		migrated = true
+	}
 	if a.state.ScheduleIntervalMinutes == nil {
 		a.state.ScheduleIntervalMinutes = intPtr(DefaultScheduleIntervalMinutes)
 		migrated = true

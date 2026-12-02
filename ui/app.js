@@ -8,9 +8,10 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.4.0-beta.3", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "" }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "" }, automate_active_count: 0, automate_max_lists: 10, next_automate_id: 1, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.4.0-beta.4", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "" }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "" }, automate_active_count: 0, automate_max_lists: 10, next_automate_id: 1, automate_quota_used: {}, is_prerelease: true, automate_dry_run: true, sonarr_paused: true, last_automate_run: null, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let activeAutomateSubTab = "lists";
 let highlightedAutomateListId = null;
+let automateRunInFlight = false;
 const arrLiveProbes = { radarr: null, sonarr: null };
 const arrClearKeyFlags = { radarr: false, sonarr: false };
 let stateLoadedOnce = false;
@@ -794,8 +795,11 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   if (activeMasterTab === "scheduler") {
     renderSchedulerPanel();
   }
-  if (activeMasterTab === "automate" && activeAutomateSubTab === "lists") {
-    renderAutomateListsTab();
+  if (activeMasterTab === "automate") {
+    renderAutomateDryRunCard();
+    if (activeAutomateSubTab === "lists") {
+      renderAutomateListsTab();
+    }
   }
   if (activeMasterTab === "status") {
     renderStatusPanel();
@@ -4042,9 +4046,10 @@ function applyMasterSettingsTranslations() {
   setTextById("automatePanelSub", t("automatePanelSub"));
   setTextById("automateSubTabLists", t("automateSubTabLists"));
   setTextById("automateSubTabConfig", t("automateSubTabConfig"));
+  setTextById("automateDryRunTitle", t("automateDryRunTitle"));
+  setTextById("automateDryRunDesc", t("automateDryRunDesc"));
+  setTextById("automateSonarrPausedNote", t("automateSonarrPausedNote"));
   setTextById("automateListsEmptyText", t("automateListsEmptyText"));
-  const tagNote = document.getElementById("automateListsTagNote");
-  if (tagNote) tagNote.innerHTML = t("automateListsTagNote");
   const tagBanner = document.getElementById("automateTagNotice");
   if (tagBanner) tagBanner.innerHTML = t("automateTagNotice");
   setTextById("radarrCardTitle", t("arrRadarrTitle"));
@@ -5379,7 +5384,60 @@ function switchAutomateSubTab(subTab) {
   }
 }
 
+function renderAutomateDryRunCard() {
+  const card = document.getElementById("automateDryRunCard");
+  if (!card) return;
+  const isPre = Boolean(state && state.is_prerelease);
+  card.classList.toggle("hidden", !isPre);
+  if (!isPre) return;
+
+  const dryOn = state.automate_dry_run !== false;
+  card.classList.toggle("live-mode", !dryOn);
+  const sw = document.getElementById("swAutomateDryRun");
+  if (sw) {
+    sw.classList.toggle("on", dryOn);
+    sw.setAttribute("aria-checked", String(dryOn));
+  }
+  const badge = document.getElementById("automateDryRunBadge");
+  if (badge) {
+    badge.textContent = dryOn ? t("automateDryRunOn") : t("automateDryRunOff");
+    badge.classList.toggle("warn", dryOn);
+    badge.classList.toggle("ok", !dryOn);
+  }
+}
+
+async function toggleAutomateDryRun() {
+  if (!state || !state.is_prerelease) return;
+  const prev = state.automate_dry_run !== false;
+  const next = !prev;
+  state.automate_dry_run = next;
+  renderAutomateDryRunCard();
+  try {
+    const res = await apiFetch("api/automate/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ automate_dry_run: next })
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const data = await res.json();
+    if (typeof data.automate_dry_run === "boolean") {
+      state.automate_dry_run = data.automate_dry_run;
+    }
+    renderAutomateDryRunCard();
+    if (document.getElementById("logsModal")?.classList.contains("open")) {
+      await loadLogs();
+    }
+  } catch (e) {
+    state.automate_dry_run = prev;
+    renderAutomateDryRunCard();
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
 function renderAutomatePanel() {
+  renderAutomateDryRunCard();
   switchAutomateSubTab(activeAutomateSubTab);
 }
 
@@ -5609,7 +5667,9 @@ async function saveArrConfig(kind) {
 function buildAutomateProfileOptionsHTML(mediatype, selectedId) {
   const radProbe = getEffectiveArrProbe("radarr");
   const sonProbe = getEffectiveArrProbe("sonarr");
-  const opts = [`<option value="0" ${Number(selectedId) === 0 ? "selected" : ""}>${escapeHtml(t("automateUseDefault"))}</option>`];
+  const moviesOnly = state.sonarr_paused !== false || mediatype === "movie";
+  const defLabel = moviesOnly ? t("automateUseRadarrDefault") : t("automateUseDefault");
+  const opts = [`<option value="0" ${Number(selectedId) === 0 ? "selected" : ""}>${escapeHtml(defLabel)}</option>`];
   const seen = new Set();
 
   const addProfiles = (profiles, prefixLabel) => {
@@ -5622,7 +5682,7 @@ function buildAutomateProfileOptionsHTML(mediatype, selectedId) {
     }
   };
 
-  if (mediatype === "movie") {
+  if (moviesOnly) {
     addProfiles(radProbe?.quality_profiles, "");
   } else if (mediatype === "show") {
     addProfiles(sonProbe?.quality_profiles, "");
@@ -5639,7 +5699,9 @@ function buildAutomateProfileOptionsHTML(mediatype, selectedId) {
 function buildAutomateRootOptionsHTML(mediatype, selectedPath) {
   const radProbe = getEffectiveArrProbe("radarr");
   const sonProbe = getEffectiveArrProbe("sonarr");
-  const opts = [`<option value="" ${!selectedPath ? "selected" : ""}>${escapeHtml(t("automateUseDefault"))}</option>`];
+  const moviesOnly = state.sonarr_paused !== false || mediatype === "movie";
+  const defLabel = moviesOnly ? t("automateUseRadarrDefault") : t("automateUseDefault");
+  const opts = [`<option value="" ${!selectedPath ? "selected" : ""}>${escapeHtml(defLabel)}</option>`];
   const seen = new Set();
 
   const addRoots = (roots, prefixLabel) => {
@@ -5651,7 +5713,7 @@ function buildAutomateRootOptionsHTML(mediatype, selectedPath) {
     }
   };
 
-  if (mediatype === "movie") {
+  if (moviesOnly) {
     addRoots(radProbe?.root_folders, "");
   } else if (mediatype === "show") {
     addRoots(sonProbe?.root_folders, "");
@@ -5665,6 +5727,108 @@ function buildAutomateRootOptionsHTML(mediatype, selectedPath) {
   return opts.join("");
 }
 
+function renderAutomateLastRunSummary() {
+  const box = document.getElementById("automateLastRunSummary");
+  if (!box) return;
+  const run = state && state.last_automate_run;
+  if (!run || !run.timestamp) {
+    box.innerHTML = `
+      <div class="automate-summary-head">
+        <span class="automate-summary-title">${escapeHtml(t("automateLastRunTitle"))}</span>
+      </div>
+      <div class="automate-summary-meta">${escapeHtml(t("automateLastRunNone"))}</div>
+    `;
+    return;
+  }
+
+  const isDry = Boolean(run.dry_run);
+  const modeText = isDry ? t("automateModeDryRun") : t("automateModeLive");
+  const modeCls = isDry ? "automate-mode-dry" : "automate-mode-live";
+  const totalsText = isDry
+    ? t("automateSummarySimulatedTotals", { ordered: Number(run.total_ordered || 0), skipped: Number(run.total_skipped || 0) })
+    : t("automateSummaryTotals", { ordered: Number(run.total_ordered || 0), skipped: Number(run.total_skipped || 0) });
+
+  const listRows = Array.isArray(run.list_results) ? run.list_results.map(lr => {
+    const titlesHtml = Array.isArray(lr.ordered_titles) && lr.ordered_titles.length > 0
+      ? escapeHtml(lr.ordered_titles.join(", "))
+      : `<span class="automate-summary-skipped">${escapeHtml(t("automateSummaryNoTitles"))}</span>`;
+    const skipStr = t("automateSummarySkippedDetail", {
+      silo: Number(lr.skipped_in_silo || 0),
+      arr: Number(lr.skipped_in_arr || 0),
+      quota: Number(lr.skipped_quota || 0),
+      sonarr: Number(lr.skipped_sonarr || 0)
+    });
+    const errHtml = lr.error ? `<div class="automate-summary-err">${escapeHtml(lr.error)}</div>` : "";
+    return `
+      <div class="automate-summary-row">
+        <div class="automate-summary-row-top">
+          <strong>#${Number(lr.automate_id || 0)} · ${escapeHtml(lr.list_name || "")}</strong>
+          <span class="automate-summary-skipped">${escapeHtml(t("automateQuotaStatus", { used: Number(lr.quota_used_24h || 0), limit: Number(lr.daily_limit || 3) }))}</span>
+        </div>
+        <div class="automate-summary-titles">${titlesHtml}</div>
+        <div class="automate-summary-skipped">${escapeHtml(skipStr)}</div>
+        ${errHtml}
+      </div>
+    `;
+  }).join("") : "";
+
+  const errBanner = run.error ? `<div class="automate-summary-err">${escapeHtml(run.error)}</div>` : "";
+
+  box.innerHTML = `
+    <div class="automate-summary-head">
+      <div class="automate-summary-title-row">
+        <span class="automate-summary-title">${escapeHtml(t("automateLastRunTitle"))}</span>
+        <span class="badge ${modeCls}">${escapeHtml(modeText)}</span>
+        <span class="automate-summary-meta">${escapeHtml(formatDateTime(run.timestamp))}</span>
+      </div>
+      <span class="automate-summary-meta">${escapeHtml(totalsText)}</span>
+    </div>
+    ${errBanner}
+    ${listRows ? `<div class="automate-summary-list">${listRows}</div>` : ""}
+  `;
+}
+
+async function runAutomateNow() {
+  const btn = document.getElementById("btnRunAutomateNow");
+  if (automateRunInFlight) return;
+  automateRunInFlight = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `${spinnerHTML()} ${escapeHtml(t("automateRunning"))}`;
+  }
+  try {
+    const res = await apiFetch("api/automate/run", { method: "POST" });
+    const raw = await res.text();
+    let data = null;
+    try { data = JSON.parse(raw); } catch (_) {}
+    if (data && data.last_automate_run) {
+      state.last_automate_run = data.last_automate_run;
+    }
+    if (!res.ok || (data && data.ok === false)) {
+      const errMsg = (data && data.error) || raw || t("requestFailed");
+      renderAutomateListsTab();
+      setActionStatus(errMsg, "err", false);
+      return;
+    }
+    await loadState(false);
+    renderAutomateListsTab();
+    const sum = data && (data.summary || data.last_automate_run);
+    const ordered = Number(sum?.total_ordered || 0);
+    const msg = sum?.dry_run
+      ? t("automateRunCompletedDry", { count: ordered })
+      : t("automateRunCompletedLive", { count: ordered });
+    setActionStatus(`✓ ${msg}`, "ok", false);
+    if (document.getElementById("logsModal")?.classList.contains("open")) {
+      await loadLogs();
+    }
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    automateRunInFlight = false;
+    renderAutomateListsTab();
+  }
+}
+
 function renderAutomateListsTab() {
   const lists = state.lists || [];
   const rules = state.rules || {};
@@ -5676,8 +5840,35 @@ function renderAutomateListsTab() {
   const maxLists = getAutomateMaxLists();
   const summaryEl = document.getElementById("automateSlotsSummary");
   if (summaryEl) {
-    summaryEl.textContent = t("automateSlotsCount", { used: activeRules.length, max: maxLists });
+    summaryEl.textContent = t("automateSlotsActiveCount", { used: activeRules.length, max: maxLists });
   }
+
+  const sonarrNote = document.getElementById("automateSonarrPausedNote");
+  if (sonarrNote) {
+    sonarrNote.classList.toggle("hidden", state.sonarr_paused === false);
+    sonarrNote.textContent = t("automateSonarrPausedNote");
+  }
+
+  const nextRunEl = document.getElementById("automateNextRunInfo");
+  if (nextRunEl) {
+    const sc = state.scheduler || {};
+    if (sc.automate_takeover && sc.next_run_at) {
+      nextRunEl.textContent = `${t("automateNextRunLbl")} ${formatDateTime(sc.next_run_at)}`;
+    } else {
+      nextRunEl.textContent = t("automateNextRunPending");
+    }
+  }
+
+  const runBtn = document.getElementById("btnRunAutomateNow");
+  if (runBtn) {
+    const hasConfigured = activeRules.some(r => r && r.automate_configured);
+    runBtn.disabled = automateRunInFlight || !hasConfigured;
+    runBtn.innerHTML = automateRunInFlight
+      ? `${spinnerHTML()} ${escapeHtml(t("automateRunning"))}`
+      : escapeHtml(t("automateRunNowBtn"));
+  }
+
+  renderAutomateLastRunSummary();
 
   const emptyEl = document.getElementById("automateListsEmpty");
   const gridEl = document.getElementById("automateListsContainer");
@@ -5690,6 +5881,8 @@ function renderAutomateListsTab() {
   }
   if (emptyEl) emptyEl.classList.add("hidden");
 
+  const quotaMap = (state && state.automate_quota_used) || {};
+
   gridEl.innerHTML = activeRules.map(rule => {
     const meta = listMap.get(rule.list_id) || {};
     const isWatchlist = rule.list_id === WATCHLIST_LIST_ID || meta.category === "watchlist";
@@ -5698,6 +5891,7 @@ function renderAutomateListsTab() {
     const mediaLabel = mediaType === "movie" ? t("mediaMovie") : (mediaType === "show" ? t("mediaShow") : t("mediaMixed"));
     const configured = Boolean(rule.automate_configured);
     const dailyLimit = Number(rule.automate_daily_limit || 3) > 0 ? Number(rule.automate_daily_limit) : 3;
+    const quotaUsed = Number(quotaMap[rule.list_id] || 0);
     const isHL = highlightedAutomateListId === rule.list_id;
 
     return `
@@ -5708,6 +5902,7 @@ function renderAutomateListsTab() {
             <span class="automate-list-title">${escapeHtml(title)}</span>
             <span class="badge type">${escapeHtml(mediaLabel)}</span>
             <span class="badge ${configured ? "automate-active" : "automate-pending"}">${escapeHtml(configured ? t("automateStatusActive") : t("automateStatusPending"))}</span>
+            <span class="badge automate-quota-pill">${escapeHtml(t("automateQuotaStatus", { used: quotaUsed, limit: dailyLimit }))}</span>
           </div>
         </div>
         <div class="automate-rule-fields">
@@ -5906,7 +6101,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.4.0-beta.3").trim();
+  const rawVer = String(state.plugin_version || "1.4.0-beta.4").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }
