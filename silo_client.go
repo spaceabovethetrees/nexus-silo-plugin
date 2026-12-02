@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func (a *App) siloRequest(ctx context.Context, method, path string, body any, headers map[string]string) ([]byte, int, error) {
@@ -498,6 +500,275 @@ func (a *App) buildSiloCatalogIndexWithTrace(ctx context.Context, trace *RunTrac
 		}
 	}
 	return all, nil
+}
+
+// normalizeCatalogTitle normalizes titles for deterministic fallback matching against unmatched Silo items.
+func normalizeCatalogTitle(s string) string {
+	var b strings.Builder
+	prevSpace := true
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			prevSpace = false
+		} else if !prevSpace {
+			b.WriteByte(' ')
+			prevSpace = true
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func catalogTitleYearKey(title string, year int) string {
+	norm := normalizeCatalogTitle(title)
+	if norm == "" {
+		return ""
+	}
+	if year > 0 {
+		return norm + "|" + strconv.Itoa(year)
+	}
+	return norm
+}
+
+type siloMovieCatalogLookup struct {
+	ByTMDB      map[int]string
+	ByIMDB      map[string]string
+	ByTitleYear map[string]siloCatalogItem
+}
+
+func (a *App) buildSiloMovieCatalogLookup(ctx context.Context, trace *RunTrace) (siloMovieCatalogLookup, error) {
+	out := siloMovieCatalogLookup{
+		ByTMDB:      make(map[int]string),
+		ByIMDB:      make(map[string]string),
+		ByTitleYear: make(map[string]siloCatalogItem),
+	}
+	a.mu.RLock()
+	hasSiloKey := strings.TrimSpace(a.state.SiloAPIKey) != ""
+	a.mu.RUnlock()
+	if !hasSiloKey {
+		return out, nil
+	}
+	catalog, err := a.buildSiloCatalogIndexWithTrace(ctx, trace)
+	if err != nil {
+		return out, err
+	}
+	for _, ci := range catalog {
+		if !strings.EqualFold(ci.Type, "movie") {
+			continue
+		}
+		if tidStr := strings.TrimSpace(ci.TMDBID); tidStr != "" {
+			if id, convErr := strconv.Atoi(tidStr); convErr == nil && id > 0 {
+				out.ByTMDB[id] = ci.ContentID
+			}
+		}
+		if strings.HasPrefix(ci.ContentID, "movie-tmdb-") {
+			if id, convErr := strconv.Atoi(strings.TrimPrefix(ci.ContentID, "movie-tmdb-")); convErr == nil && id > 0 {
+				out.ByTMDB[id] = ci.ContentID
+			}
+		}
+		if imdb := strings.ToLower(strings.TrimSpace(ci.IMDBID)); imdb != "" {
+			out.ByIMDB[imdb] = ci.ContentID
+		}
+		if k := catalogTitleYearKey(ci.Title, ci.Year); k != "" {
+			if _, exists := out.ByTitleYear[k]; !exists {
+				out.ByTitleYear[k] = ci
+			}
+		}
+		if kNoYear := normalizeCatalogTitle(ci.Title); kNoYear != "" {
+			if _, exists := out.ByTitleYear[kNoYear]; !exists {
+				out.ByTitleYear[kNoYear] = ci
+			}
+		}
+	}
+	return out, nil
+}
+
+// FetchAllSiloProfiles discovers every user account and household profile configured on Silo Server.
+func (a *App) FetchAllSiloProfiles(ctx context.Context, trace *RunTrace) ([]SiloProfileRef, error) {
+	a.mu.RLock()
+	hasKey := strings.TrimSpace(a.state.SiloAPIKey) != ""
+	a.mu.RUnlock()
+	if !hasKey {
+		return []SiloProfileRef{}, nil
+	}
+
+	ownProfileIDs := make(map[string]bool)
+	if profRaw, _, err := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/profiles", nil, nil); err == nil {
+		var ownProfs struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		}
+		if json.Unmarshal(profRaw, &ownProfs) == nil {
+			for _, p := range ownProfs.Items {
+				if strings.TrimSpace(p.ID) != "" {
+					ownProfileIDs[strings.TrimSpace(p.ID)] = true
+				}
+			}
+		}
+	}
+
+	ownerUserID := ""
+	if meRaw, _, err := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/account/me", nil, nil); err == nil {
+		var me struct {
+			ID     string `json:"id"`
+			UserID string `json:"user_id"`
+		}
+		if json.Unmarshal(meRaw, &me) == nil {
+			ownerUserID = strings.TrimSpace(me.ID)
+			if ownerUserID == "" {
+				ownerUserID = strings.TrimSpace(me.UserID)
+			}
+		}
+	}
+
+	usersRaw, _, err := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/admin/users?limit=200", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var usersResp struct {
+		Items []struct {
+			ID       string `json:"id"`
+			Username string `json:"username"`
+			Enabled  bool   `json:"enabled"`
+			IsOwner  bool   `json:"is_owner"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(usersRaw, &usersResp); err != nil {
+		return nil, err
+	}
+
+	var out []SiloProfileRef
+	for _, u := range usersResp.Items {
+		if !u.Enabled {
+			continue
+		}
+		pRaw, _, pErr := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/admin/users/"+url.PathEscape(u.ID)+"/profiles", nil, nil)
+		if pErr != nil {
+			continue
+		}
+		var pResp struct {
+			Items []struct {
+				ID        string `json:"id"`
+				Name      string `json:"name"`
+				IsPrimary bool   `json:"is_primary"`
+				IsChild   bool   `json:"is_child"`
+			} `json:"items"`
+		}
+		if json.Unmarshal(pRaw, &pResp) != nil {
+			continue
+		}
+		for _, p := range pResp.Items {
+			sameAcc := ownProfileIDs[p.ID] || (ownerUserID != "" && u.ID == ownerUserID)
+			out = append(out, SiloProfileRef{
+				UserID:      u.ID,
+				Username:    strings.TrimSpace(u.Username),
+				ProfileID:   strings.TrimSpace(p.ID),
+				ProfileName: strings.TrimSpace(p.Name),
+				IsPrimary:   p.IsPrimary,
+				IsChild:     p.IsChild,
+				SameAccount: sameAcc,
+			})
+		}
+	}
+
+	a.siloProfilesMu.Lock()
+	a.cachedSiloProfiles = append([]SiloProfileRef(nil), out...)
+	a.cachedSiloProfilesAt = a.nowUTC()
+	a.siloProfilesMu.Unlock()
+	return out, nil
+}
+
+type siloPlaybackAttempt struct {
+	UserID      string `json:"user_id"`
+	ProfileID   string `json:"profile_id"`
+	MediaItemID string `json:"media_item_id"`
+	Completed   bool   `json:"completed"`
+	EndedAt     string `json:"ended_at"`
+}
+
+// FetchAdminCompletedPlaybackForItem queries Silo's admin playback history for a specific catalog item across all users.
+func (a *App) FetchAdminCompletedPlaybackForItem(ctx context.Context, trace *RunTrace, contentID string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time)
+	if strings.TrimSpace(contentID) == "" {
+		return out, nil
+	}
+	cursor := ""
+	for pageIdx := 0; pageIdx < 3; pageIdx++ {
+		q := url.Values{}
+		q.Set("media_item_id", contentID)
+		q.Set("completed", "true")
+		q.Set("limit", "200")
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		raw, _, err := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/admin/playback-history?"+q.Encode(), nil, nil)
+		if err != nil {
+			return out, err
+		}
+		var page struct {
+			Items []siloPlaybackAttempt `json:"items"`
+			Page  struct {
+				NextCursor string `json:"next_cursor"`
+				HasMore    bool   `json:"has_more"`
+			} `json:"page"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return out, err
+		}
+		for _, it := range page.Items {
+			if !it.Completed || strings.TrimSpace(it.ProfileID) == "" {
+				continue
+			}
+			ts, ok := parseFlexTime(it.EndedAt)
+			if !ok {
+				ts = a.nowUTC()
+			}
+			if prev, exists := out[it.ProfileID]; !exists || ts.After(prev) {
+				out[it.ProfileID] = ts
+			}
+		}
+		if !page.Page.HasMore || page.Page.NextCursor == "" {
+			break
+		}
+		cursor = page.Page.NextCursor
+	}
+	return out, nil
+}
+
+// FetchProfileCatalogItemWatched queries GET /api/v2/catalog/items/{id} with X-Profile-Id (works for same-account profiles, including manual watches).
+func (a *App) FetchProfileCatalogItemWatched(ctx context.Context, trace *RunTrace, profileID, contentID string) (watched bool, watchedAt time.Time, err error) {
+	if strings.TrimSpace(profileID) == "" || strings.TrimSpace(contentID) == "" {
+		return false, time.Time{}, nil
+	}
+	path := "/api/v2/catalog/items/" + url.PathEscape(contentID)
+	raw, _, reqErr := a.siloRequestWithTrace(ctx, trace, http.MethodGet, path, nil, map[string]string{
+		"X-Profile-Id": strings.TrimSpace(profileID),
+	})
+	if reqErr != nil {
+		return false, time.Time{}, reqErr
+	}
+	var detail struct {
+		UserState *struct {
+			Played bool `json:"played"`
+		} `json:"user_state"`
+		Watch *struct {
+			WatchedAt string `json:"watched_at"`
+			Completed bool   `json:"completed"`
+		} `json:"watch"`
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		return false, time.Time{}, err
+	}
+	isPlayed := (detail.UserState != nil && detail.UserState.Played) || (detail.Watch != nil && detail.Watch.Completed)
+	if !isPlayed {
+		return false, time.Time{}, nil
+	}
+	if detail.Watch != nil {
+		if ts, ok := parseFlexTime(detail.Watch.WatchedAt); ok {
+			return true, ts, nil
+		}
+	}
+	return true, a.nowUTC(), nil
 }
 
 // triggerSiloLibraryScan asks Silo Server to scan movie libraries (or runs the scan_libraries task as fallback).

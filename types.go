@@ -90,31 +90,54 @@ func (f *FlexBool) UnmarshalJSON(data []byte) error {
 const WatchlistListID = -1
 
 const (
-	MaxAutomateLists               = 10
+	MaxAutomateLists               = 15
 	DefaultScheduleIntervalMinutes = 60
 	DefaultAutomateDailyLimit      = 3
+	MinAutomateDailyLimit          = 1
+	MaxAutomateDailyLimit          = 10
 	DefaultGlobalDailyLimit        = 10
 	MinGlobalDailyLimit            = 1
 	MaxGlobalDailyLimit            = 25
+	DefaultMinFreeDiskGB           = 100
+	DefaultSettleMinutes           = 25
+	MinSettleMinutes               = 15
+	MaxSettleMinutes               = 40
+	MinPauseWindowMinutes          = 180
+	MaxPauseWindowMinutes          = 540
+	MaxAutomateReplacementsPerCycle = 5
+	MaxAutomateHistoryEntries      = 250
 	AutomateTagLabel               = "nexus-automate"
 
 	AutomateMediaMovies = "movies"
 	AutomateMediaShows  = "shows"
 	AutomateMediaBoth   = "both"
 
-	AutomateGetListOrder   = "list_order"
-	AutomateGetRandom      = "random"
-	AutomateGetIMDBDesc    = "imdb_desc"
-	AutomateGetTMDBDesc    = "tmdb_desc"
-	AutomateGetReleaseDesc = "release_desc"
-	AutomateGetReleaseAsc  = "release_asc"
+	AutomateGetListOrder      = "list_order"
+	AutomateGetRandom         = "random"
+	AutomateGetIMDBDesc       = "imdb_desc"
+	AutomateGetTMDBDesc       = "tmdb_desc"
+	AutomateGetReleaseDesc    = "release_desc"
+	AutomateGetReleaseAsc     = "release_asc"
+	AutomateGetPopularityDesc = "popularity_desc"
+	AutomateGetScoreDesc      = "score_desc"
+	AutomateGetAddedDesc      = "added_desc"
+	AutomateGetAddedAsc       = "added_asc"
 
-	AutomateOrderStatusSearching   = "searching"
-	AutomateOrderStatusDownloading = "downloading"
-	AutomateOrderStatusImporting   = "importing"
-	AutomateOrderStatusIndexing    = "indexing"
-	AutomateOrderStatusComplete    = "complete"
-	AutomateOrderStatusUnavailable = "unavailable"
+	AutomateOrderStatusOrdered           = "ordered"
+	AutomateOrderStatusSearching         = "searching"
+	AutomateOrderStatusDownloading       = "downloading"
+	AutomateOrderStatusImporting         = "importing"
+	AutomateOrderStatusIndexing          = "indexing"
+	AutomateOrderStatusComplete          = "complete"
+	AutomateOrderStatusCompleteUnmatched = "complete_unmatched"
+	AutomateOrderStatusPendingDelete     = "pending_delete"
+	AutomateOrderStatusDeleted           = "deleted"
+	AutomateOrderStatusUnavailable       = "unavailable"
+	AutomateOrderStatusFailed            = "failed"
+
+	AutomateWatchedModeAdminOnly     = "admin_only"
+	AutomateWatchedModeSingleProfile = "single_profile"
+	AutomateWatchedModeAllProfiles   = "all_profiles"
 )
 
 // ArrQualityProfile describes a quality profile discovered from Radarr or Sonarr.
@@ -175,36 +198,142 @@ type AutomateOrderEntry struct {
 	Title     string `json:"title,omitempty"`
 	Year      int    `json:"year,omitempty"`
 	OrderedAt string `json:"ordered_at"`
+	Outcome   string `json:"outcome,omitempty"` // "", "complete", "unavailable", "failed", "deleted"
+	CycleID   string `json:"cycle_id,omitempty"`
+	Simulated bool   `json:"simulated,omitempty"`
 }
 
 // AutomateOrderRecord persists full lifecycle tracking for an individual Nexus Automate order.
 type AutomateOrderRecord struct {
-	ID            string  `json:"id"`
-	ListID        int     `json:"list_id"`
-	AutomateID    int     `json:"automate_id"`
-	Title         string  `json:"title"`
-	Year          int     `json:"year,omitempty"`
-	TMDBID        int     `json:"tmdb_id"`
-	RadarrMovieID int     `json:"radarr_movie_id,omitempty"`
-	Status        string  `json:"status"`
-	StatusDetail  string  `json:"status_detail,omitempty"`
-	ProgressPct   float64 `json:"progress_pct,omitempty"`
-	OrderedAt     string  `json:"ordered_at"`
-	UpdatedAt     string  `json:"updated_at"`
-	CompletedAt   string  `json:"completed_at,omitempty"`
-	IndexingSince string  `json:"indexing_since,omitempty"`
-	SiloScanSent  bool    `json:"silo_scan_sent,omitempty"`
+	ID                  string  `json:"id"`
+	CycleID             string  `json:"cycle_id,omitempty"`
+	ListID              int     `json:"list_id"`
+	AutomateID          int     `json:"automate_id"`
+	MediaType           string  `json:"media_type,omitempty"` // "movie" or "series"
+	Title               string  `json:"title"`
+	Year                int     `json:"year,omitempty"`
+	TMDBID              int     `json:"tmdb_id"`
+	TVDBID              int     `json:"tvdb_id,omitempty"`
+	IMDBID              string  `json:"imdb_id,omitempty"`
+	RadarrMovieID       int     `json:"radarr_movie_id,omitempty"`
+	SonarrSeriesID      int     `json:"sonarr_series_id,omitempty"`
+	SiloContentID       string  `json:"silo_content_id,omitempty"`
+	Status              string  `json:"status"`
+	StatusDetail        string  `json:"status_detail,omitempty"`
+	FailureReason       string  `json:"failure_reason,omitempty"`
+	ProgressPct         float64 `json:"progress_pct,omitempty"`
+	TimeLeft            string  `json:"time_left,omitempty"`
+	SizeBytes           int64   `json:"size_bytes,omitempty"`
+	Attempt             int     `json:"attempt,omitempty"`
+	ReplacedFromTMDBID  int     `json:"replaced_from_tmdb_id,omitempty"`
+	SearchDoneAt        string  `json:"search_done_at,omitempty"`
+	LastQueueBytesLeft  float64 `json:"last_queue_bytes_left,omitempty"`
+	LastQueueProgressAt string  `json:"last_queue_progress_at,omitempty"`
+	ImportingSince      string  `json:"importing_since,omitempty"`
+	IndexingSince       string  `json:"indexing_since,omitempty"`
+	SiloScanSent        bool    `json:"silo_scan_sent,omitempty"`
+	WatchedSatisfiedAt  string  `json:"watched_satisfied_at,omitempty"`
+	DeleteEligibleAt    string  `json:"delete_eligible_at,omitempty"`
+	Simulated           bool    `json:"simulated,omitempty"`
+	OrderedAt           string  `json:"ordered_at"`
+	UpdatedAt           string  `json:"updated_at"`
+	CompletedAt         string  `json:"completed_at,omitempty"`
 }
 
 // AutomateListRuntimeInfo exposes live quota, completion, and status details per Automate list.
 type AutomateListRuntimeInfo struct {
-	QuotaUsed24h        int    `json:"quota_used_24h"`
-	DailyLimit          int    `json:"daily_limit"`
-	CompleteTodayCount  int    `json:"complete_today_count"`
-	ActiveCount         int    `json:"active_count"`
-	NextQuotaResetAt    string `json:"next_quota_reset_at,omitempty"`
-	ExhaustedCandidates bool   `json:"exhausted_candidates,omitempty"`
-	LatestStatusMessage string `json:"latest_status_message,omitempty"`
+	QuotaUsed24h        int                   `json:"quota_used_24h"`
+	DailyLimit          int                   `json:"daily_limit"`
+	CompleteTodayCount  int                   `json:"complete_today_count"`
+	ActiveCount         int                   `json:"active_count"`
+	PendingDeleteCount  int                   `json:"pending_delete_count,omitempty"`
+	ReplacementsCount   int                   `json:"replacements_count,omitempty"`
+	NextQuotaResetAt    string                `json:"next_quota_reset_at,omitempty"`
+	ExhaustedCandidates bool                  `json:"exhausted_candidates,omitempty"`
+	LatestStatusMessage string                `json:"latest_status_message,omitempty"`
+	BannerStatus        string                `json:"banner_status,omitempty"`
+	BannerProgressPct   float64               `json:"banner_progress_pct,omitempty"`
+	IsCurrentPacerList  bool                  `json:"is_current_pacer_list,omitempty"`
+	NextPacerAt         string                `json:"next_pacer_at,omitempty"`
+	Orders              []AutomateOrderRecord `json:"orders,omitempty"`
+}
+
+// AutomateGlobalConfig stores global Automate pacing, Quiet Hours, and disk-space safety settings.
+type AutomateGlobalConfig struct {
+	PauseEnabled    bool   `json:"pause_enabled"`
+	PauseStartLocal string `json:"pause_start_local,omitempty"` // "HH:MM"
+	PauseEndLocal   string `json:"pause_end_local,omitempty"`   // "HH:MM"
+	SettleMinutes   int    `json:"settle_minutes,omitempty"`    // 15..40, default 25
+	MinFreeDiskGB   *int   `json:"min_free_disk_gb,omitempty"`  // default 100, 0 = disabled
+}
+
+// AutomatePacerState persists multi-list sequential pacing state across restarts.
+type AutomatePacerState struct {
+	CurrentListID           int            `json:"current_list_id,omitempty"`
+	CurrentCycleID          string         `json:"current_cycle_id,omitempty"`
+	ListStartedAt           string         `json:"list_started_at,omitempty"`
+	SettleDeadlineAt        string         `json:"settle_deadline_at,omitempty"`
+	NextListEligibleAt      string         `json:"next_list_eligible_at,omitempty"`
+	LastRunListID           int            `json:"last_run_list_id,omitempty"`
+	DiskGuardBlocked        bool           `json:"disk_guard_blocked,omitempty"`
+	DiskGuardDetail         string         `json:"disk_guard_detail,omitempty"`
+	ActiveCycleReplacements map[string]int `json:"active_cycle_replacements,omitempty"`
+}
+
+// SiloProfileRef describes a discovered Silo user profile for watched-status cleanup.
+type SiloProfileRef struct {
+	UserID      string `json:"user_id"`
+	Username    string `json:"username"`
+	ProfileID   string `json:"profile_id"`
+	ProfileName string `json:"profile_name"`
+	IsPrimary   bool   `json:"is_primary"`
+	IsChild     bool   `json:"is_child"`
+	SameAccount bool   `json:"same_account"`
+}
+
+// AutomateWatchedSettings configures global household watched-detection and grace-period cleanup rules.
+type AutomateWatchedSettings struct {
+	Mode              string `json:"mode"`                        // "admin_only", "single_profile", "all_profiles"
+	SelectedProfileID string `json:"selected_profile_id,omitempty"`
+	GracePeriodHours  int    `json:"grace_period_hours"`          // 0, 3, 6, 12, 24, 48, 72
+}
+
+// AutomateHistoryEntry records a persistent Automate action for the History tab.
+type AutomateHistoryEntry struct {
+	ID        string `json:"id"`
+	Timestamp string `json:"timestamp"`
+	Kind      string `json:"kind"` // "ordered", "replaced", "watched_cleanup", "watchdog", "failed", "unavailable", "simulated"
+	ListID    int    `json:"list_id,omitempty"`
+	ListName  string `json:"list_name,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Year      int    `json:"year,omitempty"`
+	TMDBID    int    `json:"tmdb_id,omitempty"`
+	Detail    string `json:"detail"`
+	Simulated bool   `json:"simulated,omitempty"`
+}
+
+// AutomateCandidatePreview describes a candidate movie returned by read-only candidate preview.
+type AutomateCandidatePreview struct {
+	TMDBID      int     `json:"tmdb_id"`
+	IMDBID      string  `json:"imdb_id,omitempty"`
+	Title       string  `json:"title"`
+	Year        int     `json:"year,omitempty"`
+	MediaType   string  `json:"media_type"`
+	IMDbRating  float64 `json:"imdb_rating,omitempty"`
+	Votes       int64   `json:"votes,omitempty"`
+	Score       float64 `json:"score,omitempty"`
+	ReleaseDate string  `json:"release_date,omitempty"`
+}
+
+// WatchdogReport summarizes a 24/7 Watchdog self-healing reconciliation pass.
+type WatchdogReport struct {
+	Timestamp       string   `json:"timestamp"`
+	Trigger         string   `json:"trigger"`
+	ReconciledCount int      `json:"reconciled_count"`
+	OrphansDeleted  int      `json:"orphans_deleted"`
+	LocksCleared    int      `json:"locks_cleared"`
+	Actions         []string `json:"actions,omitempty"`
+	Error           string   `json:"error,omitempty"`
 }
 
 // AutomateTaggedMovie represents a verified nexus-automate movie in Radarr belonging to an Automate list.
@@ -611,6 +740,12 @@ type ListSyncRule struct {
 	AutomateDeleteWatched    bool          `json:"automate_delete_watched,omitempty"`
 	AutomateMedia            string        `json:"automate_media,omitempty"`
 	AutomateGetMode          string        `json:"automate_get_mode,omitempty"`
+	AutomateMinVotes         int           `json:"automate_min_votes,omitempty"`
+	AutomateMinIMDb          float64       `json:"automate_min_imdb,omitempty"`
+	AutomateYearMin          int           `json:"automate_year_min,omitempty"`
+	AutomateYearMax          int           `json:"automate_year_max,omitempty"`
+	AutomatePriority         int           `json:"automate_priority,omitempty"`
+	AutomateLastRunAt        string        `json:"automate_last_run_at,omitempty"`
 	LastSyncAt               string        `json:"last_sync_at"`
 	LastMatchedCount         int           `json:"last_matched_count"`
 	LastTotalCount           int           `json:"last_total_count"`
@@ -628,16 +763,23 @@ type PluginState struct {
 	DryRunMode                   bool                         `json:"dry_run_mode"`
 	AutomateDryRun               *bool                        `json:"automate_dry_run,omitempty"`
 	DisableGlobalQuota           bool                         `json:"disable_global_quota"`
+	LabClockOffsetSec            int64                        `json:"lab_clock_offset_sec,omitempty"`
+	LabSimulatedWatches          map[string]map[string]string `json:"lab_simulated_watches,omitempty"`
 	ScheduleIntervalMinutes      *int                         `json:"schedule_interval_minutes,omitempty"`
 	NextScheduledSyncAt          string                       `json:"next_scheduled_sync_at,omitempty"`
 	NextAutomateID               int                          `json:"next_automate_id"`
 	Radarr                       ArrServerConfig              `json:"radarr"`
 	Sonarr                       ArrServerConfig              `json:"sonarr"`
+	AutomateConfig               AutomateGlobalConfig         `json:"automate_config"`
+	AutomatePacer                AutomatePacerState           `json:"automate_pacer"`
+	AutomateWatched              AutomateWatchedSettings      `json:"automate_watched"`
+	AutomateHistory              []AutomateHistoryEntry       `json:"automate_history,omitempty"`
 	AutomateOrderHistory         map[int][]AutomateOrderEntry `json:"automate_order_history,omitempty"`
 	AutomateOrders               []AutomateOrderRecord        `json:"automate_orders,omitempty"`
 	AutomateUnavailableCooldowns map[int]string               `json:"automate_unavailable_cooldowns,omitempty"`
 	AutomateListExhausted        map[int]bool                 `json:"automate_list_exhausted,omitempty"`
 	LastAutomateRun              *AutomateRunSummary          `json:"last_automate_run,omitempty"`
+	LastWatchdogReport           *WatchdogReport              `json:"last_watchdog_report,omitempty"`
 	PosterSettings          PosterMasterSettings        `json:"poster_settings"`
 	TMDBSettings            TMDBBackdropSettings        `json:"tmdb_settings"`
 	HeroBackdropCache       []HeroBackdrop              `json:"hero_backdrop_cache,omitempty"`
@@ -755,6 +897,16 @@ type StateResponse struct {
 	AutomateOrders               []AutomateOrderRecord           `json:"automate_orders,omitempty"`
 	AutomateHasActiveOrders      bool                            `json:"automate_has_active_orders"`
 	AutomateListRuntime          map[int]AutomateListRuntimeInfo `json:"automate_list_runtime,omitempty"`
+	AutomateConfig               AutomateGlobalConfig            `json:"automate_config"`
+	AutomatePacer                AutomatePacerState              `json:"automate_pacer"`
+	AutomateWatched              AutomateWatchedSettings         `json:"automate_watched"`
+	AutomateHistory              []AutomateHistoryEntry          `json:"automate_history,omitempty"`
+	AutomateSiloProfiles         []SiloProfileRef                `json:"automate_silo_profiles,omitempty"`
+	AutomateQuietHoursActive     bool                            `json:"automate_quiet_hours_active"`
+	AutomateQuietHoursUntil      string                          `json:"automate_quiet_hours_until,omitempty"`
+	LastWatchdogReport           *WatchdogReport                 `json:"last_watchdog_report,omitempty"`
+	LabClockOffsetSec            int64                           `json:"lab_clock_offset_sec,omitempty"`
+	LabVirtualNow                string                          `json:"lab_virtual_now,omitempty"`
 	Job                    JobStatus                   `json:"job"`
 	LastFullSync           string                      `json:"last_full_sync"`
 	LastSyncTrigger        string                      `json:"last_sync_trigger"`
@@ -802,6 +954,10 @@ type mdblistEntry struct {
 type siloCatalogItem struct {
 	ContentID  string   `json:"content_id"`
 	Type       string   `json:"type"`
+	Title      string   `json:"title,omitempty"`
+	Year       int      `json:"year,omitempty"`
+	Status     string   `json:"status,omitempty"`
+	AddedAt    string   `json:"added_at,omitempty"`
 	TMDBID     string   `json:"tmdb_id"`
 	TVDBID     string   `json:"tvdb_id"`
 	IMDBID     string   `json:"imdb_id"`

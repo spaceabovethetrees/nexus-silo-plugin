@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.nexus",
-  "version": "1.4.0-beta.5",
+  "version": "1.4.0-beta.6",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -332,6 +332,30 @@
             "access": "admin",
             "navigable": false,
             "static_asset": false
+          },
+          {
+            "id": "automate-silo-profiles-get",
+            "method": "GET",
+            "path": "/api/automate/silo-profiles",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "automate-watchdog-run-post",
+            "method": "POST",
+            "path": "/api/automate/watchdog/run",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "automate-lab-post",
+            "method": "POST",
+            "path": "/api/automate/lab/*",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
           }
         ]
       }
@@ -340,7 +364,10 @@
       "type": "event_consumer.v1",
       "id": "events",
       "subscriptions": [
-        "catalog.library.changed"
+        "catalog.library.changed",
+        "catalog.item.changed",
+        "scan.completed",
+        "session.stopped"
       ]
     }
   ],
@@ -712,6 +739,30 @@
       "id": "automate-lists-post",
       "method": "POST",
       "path": "/api/automate/lists/*",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-silo-profiles-get",
+      "method": "GET",
+      "path": "/api/automate/silo-profiles",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-watchdog-run-post",
+      "method": "POST",
+      "path": "/api/automate/watchdog/run",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-lab-post",
+      "method": "POST",
+      "path": "/api/automate/lab/*",
       "access": "admin",
       "navigable": false,
       "static_asset": false

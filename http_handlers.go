@@ -102,6 +102,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 						a.mu.Unlock()
 					}
 					_ = a.FetchSiloPrimaryLanguage(bgCtx)
+					if profs, pErr := a.FetchAllSiloProfiles(bgCtx, nil); pErr == nil {
+						a.mu.Lock()
+						a.cachedSiloProfiles = profs
+						a.mu.Unlock()
+					}
 				}()
 			}
 			a.mu.Unlock()
@@ -122,7 +127,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		isPrerelease := a.isPrereleaseBuild()
 		autoDryRun := a.isAutomateDryRunLocked()
 		disableGlobalQuota := a.isDisableGlobalQuotaLocked()
-		nowUTC := time.Now().UTC()
+		nowUTC := a.nowUTCLocked()
 		quotaUsed := make(map[int]int)
 		for _, r := range a.state.Rules {
 			if r != nil && r.AutomateEnabled {
@@ -136,6 +141,30 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		globalShowUsed := a.countGlobalRecentAutomateOrdersLocked("series", nowUTC)
 		globalMovieCap := normalizeGlobalDailyLimit(a.state.Radarr.GlobalDailyMovieLimit)
 		globalShowCap := normalizeGlobalDailyLimit(a.state.Sonarr.GlobalDailyShowLimit)
+		autoCfg := normalizeAutomateGlobalConfig(a.state.AutomateConfig)
+		watchedCfg := normalizeAutomateWatchedSettings(a.state.AutomateWatched)
+		quietActive, quietUntil := a.getQuietHoursStatusLocked(nowUTC)
+		pacerCopy := a.state.AutomatePacer
+		if pacerCopy.ActiveCycleReplacements != nil {
+			rep := make(map[string]int, len(pacerCopy.ActiveCycleReplacements))
+			for k, v := range pacerCopy.ActiveCycleReplacements {
+				rep[k] = v
+			}
+			pacerCopy.ActiveCycleReplacements = rep
+		}
+		historyCopy := append([]AutomateHistoryEntry(nil), a.state.AutomateHistory...)
+		profilesCopy := append([]SiloProfileRef(nil), a.cachedSiloProfiles...)
+		var watchdogCopy *WatchdogReport
+		if a.state.LastWatchdogReport != nil {
+			cp := *a.state.LastWatchdogReport
+			watchdogCopy = &cp
+		}
+		var labOffset int64
+		var labVirtualNow string
+		if isPrerelease {
+			labOffset = a.state.LabClockOffsetSec
+			labVirtualNow = nowUTC.Format(time.RFC3339)
+		}
 
 		resp := StateResponse{
 			PluginVersion:                a.effectivePluginVersion(),
@@ -184,6 +213,16 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutomateOrders:               ordersCopy,
 			AutomateHasActiveOrders:      hasActiveOrders,
 			AutomateListRuntime:          listRuntime,
+			AutomateConfig:               autoCfg,
+			AutomatePacer:                pacerCopy,
+			AutomateWatched:              watchedCfg,
+			AutomateHistory:              historyCopy,
+			AutomateSiloProfiles:         profilesCopy,
+			AutomateQuietHoursActive:     quietActive,
+			AutomateQuietHoursUntil:      quietUntil,
+			LastWatchdogReport:           watchdogCopy,
+			LabClockOffsetSec:            labOffset,
+			LabVirtualNow:                labVirtualNow,
 			Job:                          a.getJobStatus(),
 			LastFullSync:                 a.state.LastFullSync,
 			LastSyncTrigger:              a.state.LastSyncTrigger,
@@ -489,11 +528,25 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	}
 
 	mux.HandleFunc("PUT /api/automate/config", func(w http.ResponseWriter, r *http.Request) {
+		type globalConfigPatch struct {
+			PauseEnabled    *bool   `json:"pause_enabled"`
+			PauseStartLocal *string `json:"pause_start_local"`
+			PauseEndLocal   *string `json:"pause_end_local"`
+			SettleMinutes   *int    `json:"settle_minutes"`
+			MinFreeDiskGB   *int    `json:"min_free_disk_gb"`
+		}
+		type watchedConfigPatch struct {
+			Mode              *string `json:"mode"`
+			SelectedProfileID *string `json:"selected_profile_id"`
+			GracePeriodHours  *int    `json:"grace_period_hours"`
+		}
 		var body struct {
-			Radarr             *arrConfigPatch `json:"radarr"`
-			Sonarr             *arrConfigPatch `json:"sonarr"`
-			AutomateDryRun     *bool           `json:"automate_dry_run"`
-			DisableGlobalQuota *bool           `json:"disable_global_quota"`
+			Radarr             *arrConfigPatch     `json:"radarr"`
+			Sonarr             *arrConfigPatch     `json:"sonarr"`
+			AutomateDryRun     *bool               `json:"automate_dry_run"`
+			DisableGlobalQuota *bool               `json:"disable_global_quota"`
+			AutomateConfig     *globalConfigPatch  `json:"automate_config"`
+			AutomateWatched    *watchedConfigPatch `json:"automate_watched"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -505,6 +558,50 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		prevDisableGlobal := a.isDisableGlobalQuotaLocked()
 		radConnChanged := applyArrPatch("radarr", &a.state.Radarr, body.Radarr)
 		sonConnChanged := applyArrPatch("sonarr", &a.state.Sonarr, body.Sonarr)
+		if body.AutomateConfig != nil {
+			cfg := normalizeAutomateGlobalConfig(a.state.AutomateConfig)
+			if body.AutomateConfig.PauseEnabled != nil {
+				cfg.PauseEnabled = *body.AutomateConfig.PauseEnabled
+			}
+			if body.AutomateConfig.PauseStartLocal != nil {
+				cfg.PauseStartLocal = strings.TrimSpace(*body.AutomateConfig.PauseStartLocal)
+			}
+			if body.AutomateConfig.PauseEndLocal != nil {
+				cfg.PauseEndLocal = strings.TrimSpace(*body.AutomateConfig.PauseEndLocal)
+			}
+			sNorm, eNorm, _, wErr := validatePauseWindow(cfg.PauseStartLocal, cfg.PauseEndLocal)
+			if wErr != nil {
+				a.mu.Unlock()
+				http.Error(w, wErr.Error(), http.StatusBadRequest)
+				return
+			}
+			cfg.PauseStartLocal = sNorm
+			cfg.PauseEndLocal = eNorm
+			if body.AutomateConfig.SettleMinutes != nil {
+				cfg.SettleMinutes = *body.AutomateConfig.SettleMinutes
+			}
+			if body.AutomateConfig.MinFreeDiskGB != nil {
+				val := *body.AutomateConfig.MinFreeDiskGB
+				if val < 0 {
+					val = 0
+				}
+				cfg.MinFreeDiskGB = intPtr(val)
+			}
+			a.state.AutomateConfig = normalizeAutomateGlobalConfig(cfg)
+		}
+		if body.AutomateWatched != nil {
+			ws := normalizeAutomateWatchedSettings(a.state.AutomateWatched)
+			if body.AutomateWatched.Mode != nil {
+				ws.Mode = *body.AutomateWatched.Mode
+			}
+			if body.AutomateWatched.SelectedProfileID != nil {
+				ws.SelectedProfileID = *body.AutomateWatched.SelectedProfileID
+			}
+			if body.AutomateWatched.GracePeriodHours != nil {
+				ws.GracePeriodHours = *body.AutomateWatched.GracePeriodHours
+			}
+			a.state.AutomateWatched = normalizeAutomateWatchedSettings(ws)
+		}
 		if body.AutomateDryRun != nil {
 			if isPrerelease {
 				a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
@@ -527,6 +624,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		err := a.saveStateLocked()
 		radCfg := a.state.Radarr
 		sonCfg := a.state.Sonarr
+		savedAutoCfg := a.state.AutomateConfig
+		savedWatched := a.state.AutomateWatched
 		a.mu.Unlock()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -538,20 +637,23 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if sonConnChanged {
 			a.resetArrProbeState("sonarr")
 		}
+		a.wakeAutomatePacer()
 		if prevAutoDryRun != autoDryRunVal {
 			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Dry Run set to %v", autoDryRunVal), "")
 		}
 		if prevDisableGlobal != disableGlobalVal {
 			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Disable Global Quota set to %v", disableGlobalVal), "")
 		}
-		if body.Radarr != nil || body.Sonarr != nil {
-			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, automate_dry_run=%v, disable_global_quota=%v)", radCfg.Enabled, sonCfg.Enabled, autoDryRunVal, disableGlobalVal), "")
+		if body.Radarr != nil || body.Sonarr != nil || body.AutomateConfig != nil || body.AutomateWatched != nil {
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, pause=%v, settle=%dm, watched=%s/%dh)", radCfg.Enabled, sonCfg.Enabled, savedAutoCfg.PauseEnabled, savedAutoCfg.SettleMinutes, savedWatched.Mode, savedWatched.GracePeriodHours), "")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":                   true,
 			"radarr":               toPublicArrConfigForKind("radarr", radCfg, a.getArrProbeResult("radarr")),
 			"sonarr":               toPublicArrConfigForKind("sonarr", sonCfg, a.getArrProbeResult("sonarr")),
+			"automate_config":      savedAutoCfg,
+			"automate_watched":     savedWatched,
 			"is_prerelease":        isPrerelease,
 			"automate_dry_run":     autoDryRunVal,
 			"disable_global_quota": disableGlobalVal,
@@ -653,15 +755,20 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 	mux.HandleFunc("PUT /api/automate/rule", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			ListID                   int     `json:"list_id"`
-			AutomateEnabled          *bool   `json:"automate_enabled"`
-			AutomateQualityProfileID int     `json:"automate_quality_profile_id"`
-			AutomateRootFolder       string  `json:"automate_root_folder"`
-			AutomateDailyLimit       int     `json:"automate_daily_limit"`
-			AutomateDeleteWatched    bool    `json:"automate_delete_watched"`
-			AutomateMedia            *string `json:"automate_media"`
-			AutomateGetMode          *string `json:"automate_get_mode"`
-			Configure                *bool   `json:"configure"`
+			ListID                   int      `json:"list_id"`
+			AutomateEnabled          *bool    `json:"automate_enabled"`
+			AutomateQualityProfileID int      `json:"automate_quality_profile_id"`
+			AutomateRootFolder       string   `json:"automate_root_folder"`
+			AutomateDailyLimit       int      `json:"automate_daily_limit"`
+			AutomateDeleteWatched    bool     `json:"automate_delete_watched"`
+			AutomateMedia            *string  `json:"automate_media"`
+			AutomateGetMode          *string  `json:"automate_get_mode"`
+			AutomateMinVotes         *int     `json:"automate_min_votes"`
+			AutomateMinIMDb          *float64 `json:"automate_min_imdb"`
+			AutomateYearMin          *int     `json:"automate_year_min"`
+			AutomateYearMax          *int     `json:"automate_year_max"`
+			AutomatePriority         *int     `json:"automate_priority"`
+			Configure                *bool    `json:"configure"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ListID == 0 {
 			http.Error(w, "invalid list_id or body", http.StatusBadRequest)
@@ -669,7 +776,6 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		}
 
 		a.mu.Lock()
-		prevTakeover := a.hasActiveAutomateTakeoverLocked()
 		var meta MDBListMeta
 		var hasMeta bool
 		for _, cl := range a.state.CachedLists {
@@ -684,10 +790,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		rule, exists := a.state.Rules[body.ListID]
 		if !exists || rule == nil {
 			rule = &ListSyncRule{
-				ListID:          body.ListID,
-				SortOrder:       SortOrderMDBListDefault,
-				AutomateMedia:   defMedia,
-				AutomateGetMode: AutomateGetListOrder,
+				ListID:           body.ListID,
+				SortOrder:        SortOrderMDBListDefault,
+				AutomateMedia:    defMedia,
+				AutomateGetMode:  AutomateGetListOrder,
+				AutomatePriority: normalizeAutomatePriority(0),
 			}
 		} else {
 			cp := *rule
@@ -702,9 +809,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		rule.AutomateQualityProfileID = body.AutomateQualityProfileID
 		rule.AutomateRootFolder = strings.TrimSpace(body.AutomateRootFolder)
 		if body.AutomateDailyLimit > 0 {
-			rule.AutomateDailyLimit = body.AutomateDailyLimit
-		} else if rule.AutomateDailyLimit <= 0 {
-			rule.AutomateDailyLimit = DefaultAutomateDailyLimit
+			rule.AutomateDailyLimit = normalizeListDailyLimit(body.AutomateDailyLimit)
+		} else {
+			rule.AutomateDailyLimit = normalizeListDailyLimit(rule.AutomateDailyLimit)
 		}
 		rule.AutomateDeleteWatched = body.AutomateDeleteWatched
 		if body.AutomateMedia != nil {
@@ -717,6 +824,41 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		} else {
 			rule.AutomateGetMode = NormalizeAutomateGetMode(rule.AutomateGetMode)
 		}
+		if body.AutomateMinVotes != nil {
+			if *body.AutomateMinVotes < 0 {
+				rule.AutomateMinVotes = 0
+			} else {
+				rule.AutomateMinVotes = *body.AutomateMinVotes
+			}
+		}
+		if body.AutomateMinIMDb != nil {
+			if *body.AutomateMinIMDb < 0 {
+				rule.AutomateMinIMDb = 0
+			} else if *body.AutomateMinIMDb > 10 {
+				rule.AutomateMinIMDb = 10
+			} else {
+				rule.AutomateMinIMDb = *body.AutomateMinIMDb
+			}
+		}
+		if body.AutomateYearMin != nil {
+			if *body.AutomateYearMin < 0 {
+				rule.AutomateYearMin = 0
+			} else {
+				rule.AutomateYearMin = *body.AutomateYearMin
+			}
+		}
+		if body.AutomateYearMax != nil {
+			if *body.AutomateYearMax < 0 {
+				rule.AutomateYearMax = 0
+			} else {
+				rule.AutomateYearMax = *body.AutomateYearMax
+			}
+		}
+		if body.AutomatePriority != nil {
+			rule.AutomatePriority = normalizeAutomatePriority(*body.AutomatePriority)
+		} else {
+			rule.AutomatePriority = normalizeAutomatePriority(rule.AutomatePriority)
+		}
 		if body.Configure == nil || *body.Configure {
 			rule.AutomateConfigured = true
 		}
@@ -728,10 +870,6 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		}
 
 		a.state.Rules[body.ListID] = rule
-		newTakeover := a.hasActiveAutomateTakeoverLocked()
-		if prevTakeover != newTakeover {
-			a.refreshNextScheduledSyncLocked(time.Now().UTC())
-		}
 		a.cacheEpoch++
 		err := a.saveStateLocked()
 		schedInfo := a.schedulerInfoLocked()
@@ -742,17 +880,187 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if prevTakeover != newTakeover {
-			a.wakeScheduler()
-		}
+		a.wakeAutomatePacer()
 
-		a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Saved Automate rule #%d for list #%d (enabled=%v, configured=%v, media=%s, get=%s, daily_limit=%d, delete_watched=%v)", savedRule.AutomateID, savedRule.ListID, savedRule.AutomateEnabled, savedRule.AutomateConfigured, savedRule.AutomateMedia, savedRule.AutomateGetMode, savedRule.AutomateDailyLimit, savedRule.AutomateDeleteWatched), "")
+		a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Saved Automate rule #%d for list #%d (enabled=%v, configured=%v, media=%s, get=%s, daily_limit=%d, priority=%d)", savedRule.AutomateID, savedRule.ListID, savedRule.AutomateEnabled, savedRule.AutomateConfigured, savedRule.AutomateMedia, savedRule.AutomateGetMode, savedRule.AutomateDailyLimit, savedRule.AutomatePriority), "")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":                    true,
 			"rule":                  savedRule,
 			"scheduler":             schedInfo,
 			"automate_active_count": activeCount,
+		})
+	})
+
+	mux.HandleFunc("GET /api/automate/silo-profiles", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		profiles, err := a.FetchAllSiloProfiles(ctx, nil)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if profiles == nil {
+			profiles = []SiloProfileRef{}
+		}
+		a.mu.Lock()
+		a.cachedSiloProfiles = append([]SiloProfileRef(nil), profiles...)
+		a.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":       true,
+			"profiles": profiles,
+		})
+	})
+
+	mux.HandleFunc("GET /api/automate/lists/{list_id}/preview", func(w http.ResponseWriter, r *http.Request) {
+		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
+		if err != nil || listID == 0 {
+			http.Error(w, "invalid list_id", http.StatusBadRequest)
+			return
+		}
+		q := r.URL.Query()
+		override := &ListSyncRule{
+			AutomateMinVotes: -1,
+			AutomateMinIMDb:  -1,
+			AutomateYearMin:  -1,
+			AutomateYearMax:  -1,
+		}
+		if gm := strings.TrimSpace(q.Get("get_mode")); gm != "" {
+			override.AutomateGetMode = gm
+		}
+		if am := strings.TrimSpace(q.Get("media")); am != "" {
+			override.AutomateMedia = am
+		}
+		if v := strings.TrimSpace(q.Get("min_votes")); v != "" {
+			if n, convErr := strconv.Atoi(v); convErr == nil {
+				override.AutomateMinVotes = n
+			}
+		}
+		if v := strings.TrimSpace(q.Get("min_imdb")); v != "" {
+			if f, convErr := strconv.ParseFloat(v, 64); convErr == nil {
+				override.AutomateMinIMDb = f
+			}
+		}
+		if v := strings.TrimSpace(q.Get("year_min")); v != "" {
+			if n, convErr := strconv.Atoi(v); convErr == nil {
+				override.AutomateYearMin = n
+			}
+		}
+		if v := strings.TrimSpace(q.Get("year_max")); v != "" {
+			if n, convErr := strconv.Atoi(v); convErr == nil {
+				override.AutomateYearMax = n
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		defer cancel()
+		candidates, err := a.PreviewAutomateCandidates(ctx, listID, override)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if candidates == nil {
+			candidates = []AutomateCandidatePreview{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":         true,
+			"list_id":    listID,
+			"candidates": candidates,
+		})
+	})
+
+	mux.HandleFunc("POST /api/automate/watchdog/run", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		report, err := a.RunAutomateWatchdog(ctx, "manual")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":     true,
+			"report": report,
+		})
+	})
+
+	mux.HandleFunc("POST /api/automate/lab/clock", func(w http.ResponseWriter, r *http.Request) {
+		if !a.isPrereleaseBuild() {
+			http.Error(w, "Beta/Dev Test Lab unavailable on production builds", http.StatusForbidden)
+			return
+		}
+		var body struct {
+			Action       string `json:"action"`
+			DeltaSeconds int64  `json:"delta_seconds"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		offset, vNow, err := a.LabShiftClock(body.Action, body.DeltaSeconds)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                   true,
+			"lab_clock_offset_sec": offset,
+			"lab_virtual_now":      vNow,
+		})
+	})
+
+	mux.HandleFunc("POST /api/automate/lab/simulate", func(w http.ResponseWriter, r *http.Request) {
+		if !a.isPrereleaseBuild() {
+			http.Error(w, "Beta/Dev Test Lab unavailable on production builds", http.StatusForbidden)
+			return
+		}
+		var body struct {
+			Action string `json:"action"`
+			ListID int    `json:"list_id"`
+			TMDBID int    `json:"tmdb_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+		defer cancel()
+		msg, err := a.LabSimulateScenario(ctx, body.Action, body.ListID, body.TMDBID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":      true,
+			"message": msg,
+		})
+	})
+
+	mux.HandleFunc("POST /api/automate/lab/delete-all-tagged", func(w http.ResponseWriter, r *http.Request) {
+		if !a.isPrereleaseBuild() {
+			http.Error(w, "Beta/Dev Test Lab unavailable on production builds", http.StatusForbidden)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+		defer cancel()
+		deleted, err := a.DeleteAllTaggedMovies(ctx)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if deleted == nil {
+			deleted = []AutomateTaggedMovie{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":            true,
+			"deleted_count": len(deleted),
+			"deleted":       deleted,
 		})
 	})
 

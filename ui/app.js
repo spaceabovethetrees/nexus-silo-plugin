@@ -8,8 +8,9 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.4.0-beta.5", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 10, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, is_prerelease: true, automate_dry_run: true, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.4.0-beta.6", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "15:00", pause_end_local: "00:00", settle_minutes: 25, min_free_disk_gb: 100 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24 }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, lab_clock_offset_sec: 0, lab_virtual_now: "", is_prerelease: true, automate_dry_run: true, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let activeAutomateSubTab = "lists";
+let activeAutomateHistoryFilter = "all";
 let highlightedAutomateListId = null;
 let automateRunInFlight = false;
 let automateLivePollTimer = null;
@@ -801,8 +802,13 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   }
   if (activeMasterTab === "automate") {
     renderAutomateDryRunCard();
+    updateAutomateLabTabVisibility();
     if (activeAutomateSubTab === "lists") {
       patchAutomateListsLiveUI();
+    } else if (activeAutomateSubTab === "history") {
+      renderAutomateHistoryTab();
+    } else if (activeAutomateSubTab === "lab") {
+      renderAutomateLabTab();
     } else if (opts.refreshArrConfig) {
       populateArrConfigUI();
     }
@@ -1863,7 +1869,7 @@ function getAutomateActiveCount() {
 }
 
 function getAutomateMaxLists() {
-  return Number(state.automate_max_lists || 10) || 10;
+  return Number(state.automate_max_lists || 15) || 15;
 }
 
 function renderCard(l) {
@@ -4052,6 +4058,8 @@ function applyMasterSettingsTranslations() {
   setTextById("automatePanelSub", t("automatePanelSub"));
   setTextById("automateSubTabLists", t("automateSubTabLists"));
   setTextById("automateSubTabConfig", t("automateSubTabConfig"));
+  setTextById("automateSubTabHistory", t("automateSubTabHistory"));
+  setTextById("automateSubTabLab", t("automateSubTabLab"));
   setTextById("automateDryRunTitle", t("automateDryRunTitle"));
   setTextById("automateDryRunDesc", t("automateDryRunDesc"));
   setTextById("automateSonarrPausedNote", t("automateSonarrPausedNote"));
@@ -4068,6 +4076,7 @@ function applyMasterSettingsTranslations() {
   setTextById("lblRadarrProfile", t("arrDefaultProfileLbl"));
   setTextById("lblRadarrRoot", t("arrDefaultRootLbl"));
   setTextById("lblRadarrGlobalLimit", t("arrGlobalMovieLimitLbl"));
+  setTextById("lblRadarrMinDisk", t("automateMinDiskLbl"));
   setTextById("btnRadarrTest", t("arrTestConnBtn"));
   setTextById("btnRadarrSave", t("arrSaveBtn"));
 
@@ -4083,6 +4092,47 @@ function applyMasterSettingsTranslations() {
   setTextById("lblSonarrGlobalLimit", t("arrGlobalShowLimitLbl"));
   setTextById("btnSonarrTest", t("arrTestConnBtn"));
   setTextById("btnSonarrSave", t("arrSaveBtn"));
+
+  setTextById("pacerCardTitle", t("automatePacerTitle"));
+  setTextById("pacerCardSub", t("automatePacerSub"));
+  setTextById("lblPacerSettleMinutes", t("automatePacerSettleLbl"));
+  setTextById("lblQuietHoursEnabled", t("automateQuietEnabledLbl"));
+  setTextById("lblQuietHoursStart", t("automateQuietStartLbl"));
+  setTextById("lblQuietHoursEnd", t("automateQuietEndLbl"));
+  setTextById("btnSavePacerConfig", t("automateSavePacerBtn"));
+
+  setTextById("watchedCardTitle", t("automateWatchedTitle"));
+  setTextById("watchedCardSub", t("automateWatchedSub"));
+  setTextById("lblWatchedMode", t("automateWatchedModeLbl"));
+  setTextById("lblWatchedProfile", t("automateWatchedProfileLbl"));
+  setTextById("btnRefreshSiloProfiles", t("automateRefreshProfilesBtn"));
+  setTextById("lblWatchedGrace", t("automateWatchedGraceLbl"));
+  setTextById("btnSaveWatchedConfig", t("automateSaveWatchedBtn"));
+
+  setTextById("histFilterAll", t("automateHistFilterAll"));
+  setTextById("histFilterOrdered", t("automateHistFilterOrdered"));
+  setTextById("histFilterReplaced", t("automateHistFilterReplaced"));
+  setTextById("histFilterWatched", t("automateHistFilterWatched"));
+  setTextById("histFilterWatchdog", t("automateHistFilterWatchdog"));
+  setTextById("histFilterErrors", t("automateHistFilterErrors"));
+  setTextById("histFilterLab", t("automateHistFilterLab"));
+  setTextById("btnRefreshHistory", t("automateRefreshBtn"));
+
+  setTextById("labClockTitle", t("automateLabClockTitle"));
+  setTextById("labClockDesc", t("automateLabClockDesc"));
+  setTextById("btnLabClockReset", t("automateLabClockResetBtn"));
+  setTextById("labSimTitle", t("automateLabSimTitle"));
+  setTextById("lblLabSimList", t("automateLabSimListLbl"));
+  setTextById("btnLabRunWatchdog", t("automateLabRunWatchdogBtn"));
+  setTextById("labCleanupTitle", t("automateLabCleanupTitle"));
+  setTextById("labCleanupDesc", t("automateLabCleanupDesc"));
+  setTextById("btnLabDeleteList", t("automateLabDeleteListBtn"));
+  setTextById("btnLabDeleteAll", t("automateLabDeleteAllBtn"));
+  setTextById("labLogsTitle", t("automateLabLogsTitle"));
+  setTextById("btnLabRefreshLogs", t("automateRefreshBtn"));
+  setTextById("candidatePreviewTitle", t("automatePreviewTitle"));
+  setTextById("btnCandidatePreviewClose", t("logClose"));
+
   setTextById("lblDisableGlobalQuota", t("automateDisableGlobalQuotaLbl"));
   setTextById("descDisableGlobalQuota", t("automateDisableGlobalQuotaDesc"));
   setTextById("betaDeleteTitle", t("automateDeleteTaggedBtn"));
@@ -5337,17 +5387,16 @@ function getScheduleIntervalLabel(mins) {
 
 function renderSchedulerPanel() {
   const sc = state.scheduler || {};
-  const takeover = Boolean(sc.automate_takeover);
   const currentMins = typeof sc.interval_minutes === "number" ? sc.interval_minutes : 60;
 
   const banner = document.getElementById("schedulerTakeoverBanner");
-  if (banner) banner.classList.toggle("hidden", !takeover);
+  if (banner) banner.classList.add("hidden");
   const card = document.getElementById("schedulerControlsCard");
-  if (card) card.classList.toggle("disabled-card", takeover);
+  if (card) card.classList.remove("disabled-card");
 
   const badge = document.getElementById("schedulerStatusBadge");
   if (badge) {
-    badge.textContent = takeover ? t("schedulerTakeoverBadge") : getScheduleIntervalLabel(currentMins);
+    badge.textContent = getScheduleIntervalLabel(currentMins);
   }
 
   const sel = document.getElementById("schedulerIntervalSelect");
@@ -5356,14 +5405,12 @@ function renderSchedulerPanel() {
     sel.innerHTML = options.map(mins =>
       `<option value="${mins}" ${currentMins === mins ? "selected" : ""}>${escapeHtml(getScheduleIntervalLabel(mins))}</option>`
     ).join("");
-    sel.disabled = takeover;
+    sel.disabled = false;
   }
 
   const nextEl = document.getElementById("schedulerNextRunText");
   if (nextEl) {
-    if (takeover) {
-      nextEl.textContent = sc.next_run_at ? formatDateTime(sc.next_run_at) : t("schedulerManagedByAutomate");
-    } else if (currentMins === 0) {
+    if (currentMins === 0) {
       nextEl.textContent = t("kpiSchedManual");
     } else {
       nextEl.textContent = sc.next_run_at ? formatDateTime(sc.next_run_at) : "—";
@@ -5384,23 +5431,52 @@ function renderSchedulerPanel() {
 
   const syncBtn = document.getElementById("btnSchedulerSyncNow");
   if (syncBtn) {
-    syncBtn.disabled = takeover || Boolean(state.job && state.job.running);
+    syncBtn.disabled = Boolean(state.job && state.job.running);
+  }
+}
+
+function updateAutomateLabTabVisibility() {
+  const isPre = Boolean(state && state.is_prerelease);
+  const labTab = document.getElementById("automateSubTabLab");
+  if (labTab) {
+    labTab.classList.toggle("hidden", !isPre);
+  }
+  const histLabPill = document.getElementById("histFilterLab");
+  if (histLabPill) {
+    histLabPill.classList.toggle("hidden", !isPre);
+  }
+  if (!isPre && activeAutomateSubTab === "lab") {
+    activeAutomateSubTab = "lists";
   }
 }
 
 function switchAutomateSubTab(subTab) {
-  activeAutomateSubTab = subTab === "config" ? "config" : "lists";
-  const isLists = activeAutomateSubTab === "lists";
-  document.getElementById("automateSubTabLists")?.classList.toggle("active", isLists);
-  document.getElementById("automateSubTabLists")?.setAttribute("aria-selected", String(isLists));
-  document.getElementById("automateSubTabConfig")?.classList.toggle("active", !isLists);
-  document.getElementById("automateSubTabConfig")?.setAttribute("aria-selected", String(!isLists));
-  document.getElementById("automateListsPane")?.classList.toggle("hidden", !isLists);
-  document.getElementById("automateConfigPane")?.classList.toggle("hidden", isLists);
-  if (isLists) {
+  const isPre = Boolean(state && state.is_prerelease);
+  const allowed = isPre ? ["lists", "config", "history", "lab"] : ["lists", "config", "history"];
+  activeAutomateSubTab = allowed.includes(subTab) ? subTab : "lists";
+  updateAutomateLabTabVisibility();
+
+  const tabPairs = [
+    ["lists", "automateSubTabLists", "automateListsPane"],
+    ["config", "automateSubTabConfig", "automateConfigPane"],
+    ["history", "automateSubTabHistory", "automateHistoryPane"],
+    ["lab", "automateSubTabLab", "automateLabPane"]
+  ];
+  for (const [key, btnId, paneId] of tabPairs) {
+    const act = activeAutomateSubTab === key;
+    document.getElementById(btnId)?.classList.toggle("active", act);
+    document.getElementById(btnId)?.setAttribute("aria-selected", String(act));
+    document.getElementById(paneId)?.classList.toggle("hidden", !act);
+  }
+
+  if (activeAutomateSubTab === "lists") {
     renderAutomateListsTab();
-  } else {
+  } else if (activeAutomateSubTab === "config") {
     populateArrConfigUI();
+  } else if (activeAutomateSubTab === "history") {
+    renderAutomateHistoryTab();
+  } else if (activeAutomateSubTab === "lab") {
+    renderAutomateLabTab();
   }
   autoResolveArrConfigProbes();
 }
@@ -5459,6 +5535,7 @@ async function toggleAutomateDryRun() {
 
 function renderAutomatePanel() {
   renderAutomateDryRunCard();
+  updateAutomateLabTabVisibility();
   switchAutomateSubTab(activeAutomateSubTab);
 }
 
@@ -5557,6 +5634,162 @@ function populateGlobalLimitSelect(selectId, selectedVal) {
   sel.innerHTML = opts.join("");
 }
 
+function parseHHMMToMinutes(raw) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(raw || "").trim());
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function updateQuietHoursHint() {
+  const startVal = document.getElementById("quietHoursStartInput")?.value || "15:00";
+  const endVal = document.getElementById("quietHoursEndInput")?.value || "00:00";
+  const hintEl = document.getElementById("quietHoursValidationHint");
+  if (!hintEl) return;
+  const s = parseHHMMToMinutes(startVal);
+  const e = parseHHMMToMinutes(endVal);
+  if (s === null || e === null) {
+    hintEl.classList.add("err");
+    hintEl.textContent = t("automateQuietInvalidFmt");
+    return;
+  }
+  const mins = (e - s + 1440) % 1440;
+  const hrs = (mins / 60).toFixed(mins % 60 === 0 ? 0 : 1);
+  if (mins < 180 || mins > 540) {
+    hintEl.classList.add("err");
+    hintEl.textContent = t("automateQuietInvalidDur", { hours: hrs });
+  } else {
+    hintEl.classList.remove("err");
+    hintEl.textContent = t("automateQuietValidDur", { hours: hrs });
+  }
+}
+
+function populateSiloProfilesDropdown() {
+  const sel = document.getElementById("watchedProfileSelect");
+  const noteEl = document.getElementById("watchedProfileNote");
+  const profiles = Array.isArray(state?.automate_silo_profiles) ? state.automate_silo_profiles : [];
+  const ws = state?.automate_watched || {};
+  const mode = document.getElementById("watchedModeSelect")?.value || ws.mode || "admin_only";
+
+  if (sel) {
+    if (profiles.length === 0) {
+      sel.innerHTML = `<option value="">${escapeHtml(t("automateProfilesNone"))}</option>`;
+    } else {
+      const selectedId = ws.selected_profile_id || "";
+      sel.innerHTML = profiles.map(p => {
+        const cap = p.same_account ? t("automateProfileSameAcct") : t("automateProfileExtAcct");
+        const label = `${p.username} / ${p.profile_name} (${cap})`;
+        return `<option value="${escapeHtml(p.profile_id)}" ${selectedId === p.profile_id ? "selected" : ""}>${escapeHtml(label)}</option>`;
+      }).join("");
+    }
+  }
+  if (noteEl) {
+    if (mode === "all_profiles") {
+      noteEl.textContent = t("automateWatchedNoteAll");
+    } else if (mode === "single_profile") {
+      noteEl.textContent = t("automateWatchedNoteSingle");
+    } else {
+      noteEl.textContent = t("automateWatchedNoteAdmin");
+    }
+  }
+}
+
+function onWatchedModeChange(mode) {
+  const profWrap = document.getElementById("watchedProfileField");
+  if (profWrap) {
+    profWrap.classList.toggle("hidden", mode !== "single_profile");
+  }
+  populateSiloProfilesDropdown();
+}
+
+async function refreshSiloProfilesUI() {
+  const btn = document.getElementById("btnRefreshSiloProfiles");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("api/automate/silo-profiles");
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    state.automate_silo_profiles = Array.isArray(data?.profiles) ? data.profiles : [];
+    populateSiloProfilesDropdown();
+    setActionStatus(`✓ ${t("automateProfilesRefreshed", { count: state.automate_silo_profiles.length })}`, "ok", false);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveAutomatePacerConfig() {
+  const btn = document.getElementById("btnSavePacerConfig");
+  const settle = Number(document.getElementById("pacerSettleMinutesSelect")?.value || 25);
+  const pauseEnabled = Boolean(document.getElementById("quietHoursEnabledChk")?.checked);
+  const startLocal = (document.getElementById("quietHoursStartInput")?.value || "15:00").trim();
+  const endLocal = (document.getElementById("quietHoursEndInput")?.value || "00:00").trim();
+  const sMin = parseHHMMToMinutes(startLocal);
+  const eMin = parseHHMMToMinutes(endLocal);
+  const dur = (sMin !== null && eMin !== null) ? ((eMin - sMin + 1440) % 1440) : -1;
+  if (dur < 180 || dur > 540) {
+    updateQuietHoursHint();
+    setActionStatus(t("automateQuietInvalidDur", { hours: dur >= 0 ? (dur / 60).toFixed(1) : "?" }), "err", false);
+    return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("api/automate/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        automate_config: {
+          settle_minutes: settle,
+          pause_enabled: pauseEnabled,
+          pause_start_local: startLocal,
+          pause_end_local: endLocal
+        }
+      })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (data?.automate_config) state.automate_config = data.automate_config;
+    await loadState(false, { skipJobPollKick: true });
+    setActionStatus(`✓ ${t("automatePacerSaved")}`, "ok", false);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveAutomateWatchedConfig() {
+  const btn = document.getElementById("btnSaveWatchedConfig");
+  const mode = (document.getElementById("watchedModeSelect")?.value || "admin_only").trim();
+  const selProf = (document.getElementById("watchedProfileSelect")?.value || "").trim();
+  const graceHours = Number(document.getElementById("watchedGraceSelect")?.value ?? 24);
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("api/automate/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        automate_watched: {
+          mode,
+          selected_profile_id: selProf,
+          grace_period_hours: graceHours
+        }
+      })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (data?.automate_watched) state.automate_watched = data.automate_watched;
+    setActionStatus(`✓ ${t("automateWatchedSaved")}`, "ok", false);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function populateArrConfigUI() {
   for (const kind of ["radarr", "sonarr"]) {
     const srv = (state && state[kind]) || {};
@@ -5586,6 +5819,30 @@ function populateArrConfigUI() {
     populateArrSelectOptions(kind, srv.default_quality_profile_id || 0, srv.default_root_folder || "");
     updateArrStatusDisplay(kind, probe, probe && !probe.connected ? (probe.error || "") : "");
   }
+
+  const autoCfg = state?.automate_config || {};
+  const minDiskEl = document.getElementById("radarrMinDiskInput");
+  if (minDiskEl) {
+    minDiskEl.value = typeof autoCfg.min_free_disk_gb === "number" ? autoCfg.min_free_disk_gb : 100;
+  }
+  const settleEl = document.getElementById("pacerSettleMinutesSelect");
+  if (settleEl) {
+    settleEl.value = String(autoCfg.settle_minutes || 25);
+  }
+  const qChk = document.getElementById("quietHoursEnabledChk");
+  if (qChk) qChk.checked = Boolean(autoCfg.pause_enabled);
+  const qStart = document.getElementById("quietHoursStartInput");
+  if (qStart) qStart.value = autoCfg.pause_start_local || "15:00";
+  const qEnd = document.getElementById("quietHoursEndInput");
+  if (qEnd) qEnd.value = autoCfg.pause_end_local || "00:00";
+  updateQuietHoursHint();
+
+  const ws = state?.automate_watched || {};
+  const wMode = document.getElementById("watchedModeSelect");
+  if (wMode) wMode.value = ws.mode || "admin_only";
+  const wGrace = document.getElementById("watchedGraceSelect");
+  if (wGrace) wGrace.value = String(typeof ws.grace_period_hours === "number" ? ws.grace_period_hours : 24);
+  onWatchedModeChange(ws.mode || "admin_only");
 
   const disableCard = document.getElementById("automateDisableGlobalCard");
   const disableChk = document.getElementById("chkDisableGlobalQuota");
@@ -5629,7 +5886,7 @@ async function autoResolveArrConfigProbes() {
     if (activeMasterTab === "automate") {
       if (activeAutomateSubTab === "config") {
         populateArrConfigUI();
-      } else {
+      } else if (activeAutomateSubTab === "lists") {
         patchAutomateListsSelectOptions();
       }
     }
@@ -5743,6 +6000,7 @@ async function saveArrConfig(kind) {
     const profSel = document.getElementById(`${kind}DefaultProfileSelect`);
     const rootSel = document.getElementById(`${kind}DefaultRootSelect`);
     const globalLimitEl = document.getElementById(kind === "sonarr" ? "sonarrGlobalDailyLimitSelect" : "radarrGlobalDailyLimitSelect");
+    const minDiskEl = document.getElementById("radarrMinDiskInput");
 
     const patch = {
       enabled: Boolean(enEl?.checked),
@@ -5768,6 +6026,10 @@ async function saveArrConfig(kind) {
 
     const body = {};
     body[kind] = patch;
+    if (kind === "radarr" && minDiskEl) {
+      const minGB = Math.max(0, Math.round(Number(minDiskEl.value || 0) || 0));
+      body.automate_config = { min_free_disk_gb: minGB };
+    }
     const res = await apiFetch("api/automate/config", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -5782,6 +6044,9 @@ async function saveArrConfig(kind) {
       if (!data[kind].probe) {
         arrLiveProbes[kind] = null;
       }
+    }
+    if (data?.automate_config) {
+      state.automate_config = data.automate_config;
     }
     if (kind === "radarr" && data?.radarr?.global_daily_movie_limit) {
       state.automate_global_movie_quota_limit = data.radarr.global_daily_movie_limit;
@@ -5981,10 +6246,14 @@ function buildAutomateGetModeOptionsHTML(selectedMode) {
   const opts = [
     ["list_order", t("automateGetListOrder")],
     ["random", t("automateGetRandom")],
+    ["popularity_desc", t("automateGetPopularityDesc")],
     ["imdb_desc", t("automateGetImdbDesc")],
     ["tmdb_desc", t("automateGetTmdbDesc")],
+    ["score_desc", t("automateGetScoreDesc")],
     ["release_desc", t("automateGetReleaseDesc")],
-    ["release_asc", t("automateGetReleaseAsc")]
+    ["release_asc", t("automateGetReleaseAsc")],
+    ["added_desc", t("automateGetAddedDesc")],
+    ["added_asc", t("automateGetAddedAsc")]
   ];
   return opts.map(([val, lbl]) => `<option value="${val}" ${mode === val ? "selected" : ""}>${escapeHtml(lbl)}</option>`).join("");
 }
@@ -5997,6 +6266,16 @@ function buildAutomateMediaOptionsHTML(selectedMedia) {
     ["both", t("automateMediaBoth")]
   ];
   return opts.map(([val, lbl]) => `<option value="${val}" ${m === val ? "selected" : ""}>${escapeHtml(lbl)}</option>`).join("");
+}
+
+function buildAutomatePriorityOptionsHTML(selectedPrio) {
+  const pr = Math.max(1, Math.min(5, Number(selectedPrio || 3) || 3));
+  const opts = [];
+  for (let i = 5; i >= 1; i--) {
+    const lbl = i === 5 ? `5 (${t("automatePriorityHighest")})` : (i === 1 ? `1 (${t("automatePriorityLowest")})` : String(i));
+    opts.push(`<option value="${i}" ${pr === i ? "selected" : ""}>${escapeHtml(lbl)}</option>`);
+  }
+  return opts.join("");
 }
 
 function renderAutomateGlobalQuotaBadge() {
@@ -6013,12 +6292,51 @@ function renderAutomateGlobalQuotaBadge() {
   }
 }
 
+function renderAutomateToolbarStatusBadges() {
+  const quietEl = document.getElementById("automateQuietHoursBadge");
+  if (quietEl) {
+    const qActive = Boolean(state?.automate_quiet_hours_active);
+    quietEl.classList.toggle("hidden", !qActive);
+    if (qActive) {
+      const untilTxt = state?.automate_quiet_hours_until ? formatDateTime(state.automate_quiet_hours_until) : "";
+      quietEl.textContent = untilTxt
+        ? t("automateQuietActiveUntil", { time: untilTxt })
+        : t("automateQuietActive");
+    }
+  }
+  const pacerEl = document.getElementById("automatePacerStatusBadge");
+  if (pacerEl) {
+    const pacer = state?.automate_pacer || {};
+    if (pacer.disk_guard_blocked) {
+      pacerEl.textContent = t("automatePacerDiskBlocked");
+    } else if (Number(pacer.current_list_id || 0) > 0) {
+      const targetList = (state?.lists || []).find(l => Number(l.id) === Number(pacer.current_list_id));
+      const nm = targetList?.name || `#${pacer.current_list_id}`;
+      pacerEl.textContent = t("automatePacerActiveList", { name: nm });
+    } else if (pacer.next_list_eligible_at) {
+      pacerEl.textContent = t("automatePacerNextAt", { time: formatDateTime(pacer.next_list_eligible_at) });
+    } else {
+      pacerEl.textContent = t("automatePacerIdle");
+    }
+  }
+  const wdEl = document.getElementById("automateWatchdogBadge");
+  if (wdEl) {
+    const wd = state?.last_watchdog_report;
+    wdEl.textContent = wd && wd.timestamp
+      ? t("automateWatchdogLast", { time: formatDateTime(wd.timestamp) })
+      : t("automateWatchdogReady");
+  }
+}
+
 function formatAutomateCompleteCountdown(count, targetIso) {
   let diffMs = 0;
   if (targetIso) {
     const ts = Date.parse(targetIso);
     if (!isNaN(ts)) {
-      diffMs = Math.max(0, ts - Date.now());
+      const baseNow = state?.is_prerelease && state?.lab_clock_offset_sec
+        ? Date.now() + Number(state.lab_clock_offset_sec) * 1000
+        : Date.now();
+      diffMs = Math.max(0, ts - baseNow);
     }
   }
   const totalMins = Math.floor(diffMs / 60000);
@@ -6035,6 +6353,74 @@ function tickAutomateCountdowns() {
   });
 }
 
+function getOrderPriorityRank(status) {
+  switch (String(status || "").toLowerCase()) {
+    case "downloading": return 6;
+    case "importing": return 5;
+    case "indexing": return 4;
+    case "searching":
+    case "ordered": return 3;
+    case "pending_delete": return 2;
+    case "complete":
+    case "complete_unmatched": return 1;
+    default: return 0;
+  }
+}
+
+function pickPriorityBannerOrder(orders) {
+  if (!Array.isArray(orders) || orders.length === 0) return null;
+  let best = orders[0];
+  let bestPrio = getOrderPriorityRank(best.status);
+  for (let i = 1; i < orders.length; i++) {
+    const o = orders[i];
+    const p = getOrderPriorityRank(o.status);
+    if (p > bestPrio) {
+      best = o;
+      bestPrio = p;
+    } else if (p === bestPrio) {
+      if (p === 6 && Number(o.progress_pct || 0) > Number(best.progress_pct || 0)) {
+        best = o;
+      } else if (p === 2 && (o.delete_eligible_at || "") < (best.delete_eligible_at || "")) {
+        best = o;
+      } else if ((o.updated_at || "") > (best.updated_at || "")) {
+        best = o;
+      }
+    }
+  }
+  return best;
+}
+
+function formatOrderChipLabel(ord) {
+  const st = String(ord.status || "").toLowerCase();
+  const yr = ord.year ? ` (${ord.year})` : "";
+  const titleStr = `${ord.title || ""}${yr}`;
+  let stBadge = st;
+  if (st === "downloading") {
+    const pct = Math.round(Number(ord.progress_pct || 0));
+    stBadge = ord.time_left ? `${pct}% (${ord.time_left})` : `${pct}%`;
+  } else if (st === "complete_unmatched") {
+    stBadge = t("automateChipUnmatched");
+  } else if (st === "complete") {
+    stBadge = t("automateChipComplete");
+  } else if (st === "pending_delete") {
+    stBadge = t("automateChipPendingDel");
+  } else if (st === "searching" || st === "ordered") {
+    stBadge = t("automateChipSearching");
+  } else if (st === "importing") {
+    stBadge = t("automateChipImporting");
+  } else if (st === "indexing") {
+    stBadge = t("automateChipIndexing");
+  } else if (st === "unavailable") {
+    stBadge = t("automateChipUnavailable");
+  } else if (st === "failed") {
+    stBadge = t("automateChipFailed");
+  } else if (st === "deleted") {
+    stBadge = t("automateChipDeleted");
+  }
+  const rep = Number(ord.replaced_from_tmdb_id || 0) > 0 ? " ↻" : "";
+  return `<span class="automate-order-chip st-${escapeHtml(st)}"><strong>${escapeHtml(titleStr)}</strong><span>${escapeHtml(stBadge)}${rep}</span></span>`;
+}
+
 function buildAutomateLiveStatusBoxHTML(rule) {
   const listId = Number(rule.list_id);
   const configured = Boolean(rule.automate_configured);
@@ -6044,29 +6430,36 @@ function buildAutomateLiveStatusBoxHTML(rule) {
   const quotaUsed = Number(rt.quota_used_24h ?? quotaMap[listId] ?? 0);
   const completeCount = Number(rt.complete_today_count || 0);
   const activeCount = Number(rt.active_count || 0);
-  const orders = Array.isArray(state?.automate_orders) ? state.automate_orders.filter(o => Number(o.list_id) === listId) : [];
-  const activeOrder = orders.find(o => ["searching", "downloading", "importing", "indexing"].includes(o.status));
-  const latestOrder = activeOrder || (orders.length > 0 ? orders[orders.length - 1] : null);
+  const orders = Array.isArray(rt.orders) && rt.orders.length > 0
+    ? rt.orders
+    : (Array.isArray(state?.automate_orders) ? state.automate_orders.filter(o => Number(o.list_id) === listId) : []);
+
+  const bannerOrd = pickPriorityBannerOrder(orders);
+  const isActiveOrd = bannerOrd && ["ordered", "searching", "downloading", "importing", "indexing"].includes(bannerOrd.status);
 
   let boxCls = "";
   let statusMsg = "";
   let pct = null;
   let showSpinner = false;
 
-  if (activeOrder) {
-    boxCls = "is-active";
-    showSpinner = true;
-    statusMsg = activeOrder.status_detail || t("automateLiveStatusSearching");
-    if (["downloading", "importing", "indexing"].includes(activeOrder.status)) {
-      pct = Math.max(0, Math.min(100, Number(activeOrder.progress_pct || 0)));
+  if (bannerOrd) {
+    statusMsg = bannerOrd.status_detail || t("automateLiveStatusSearching");
+    if (bannerOrd.status === "downloading" && bannerOrd.time_left) {
+      statusMsg += ` · ${bannerOrd.time_left}`;
+    }
+    if (isActiveOrd) {
+      boxCls = "is-active";
+      showSpinner = true;
+      if (["downloading", "importing", "indexing"].includes(bannerOrd.status)) {
+        pct = Math.max(0, Math.min(100, Number(bannerOrd.progress_pct || 0)));
+      }
+    } else if (bannerOrd.status === "unavailable" || bannerOrd.status === "failed") {
+      boxCls = "is-unavailable";
+    } else if (bannerOrd.status === "complete" || bannerOrd.status === "complete_unmatched" || bannerOrd.status === "pending_delete") {
+      boxCls = "is-complete";
     }
   } else if (rt.latest_status_message) {
     statusMsg = rt.latest_status_message;
-    if (latestOrder && latestOrder.status === "unavailable") {
-      boxCls = "is-unavailable";
-    } else if (latestOrder && latestOrder.status === "complete") {
-      boxCls = "is-complete";
-    }
   } else if (!configured) {
     statusMsg = t("automateLiveStatusPending");
   } else {
@@ -6081,8 +6474,8 @@ function buildAutomateLiveStatusBoxHTML(rule) {
   let targetIso = "";
   if (quotaUsed >= dailyLimit && rt.next_quota_reset_at) {
     targetIso = rt.next_quota_reset_at;
-  } else if (state?.scheduler?.next_run_at) {
-    targetIso = state.scheduler.next_run_at;
+  } else if (rt.next_pacer_at) {
+    targetIso = rt.next_pacer_at;
   } else if (rt.next_quota_reset_at) {
     targetIso = rt.next_quota_reset_at;
   }
@@ -6094,6 +6487,9 @@ function buildAutomateLiveStatusBoxHTML(rule) {
   const completeBannerHTML = allComplete
     ? `<div class="automate-complete-banner"><span class="automate-countdown-text" data-count="${completeCountForBanner}" data-target-iso="${escapeHtml(targetIso)}">${escapeHtml(formatAutomateCompleteCountdown(completeCountForBanner, targetIso))}</span></div>`
     : "";
+  const chipsHTML = orders.length > 0
+    ? `<div class="automate-order-chips">${orders.map(formatOrderChipLabel).join("")}</div>`
+    : "";
 
   return `
     <div id="automateLiveStatus-${listId}" class="automate-live-status-box ${boxCls}">
@@ -6103,6 +6499,7 @@ function buildAutomateLiveStatusBoxHTML(rule) {
       </div>
       ${progressHTML}
       ${completeBannerHTML}
+      ${chipsHTML}
     </div>
   `;
 }
@@ -6136,6 +6533,7 @@ function patchAutomateListsLiveUI() {
     .sort((a, b) => (Number(a.automate_id || 0) - Number(b.automate_id || 0)) || (a.list_id - b.list_id));
 
   renderAutomateGlobalQuotaBadge();
+  renderAutomateToolbarStatusBadges();
   renderAutomateLastRunSummary();
 
   if (!gridEl || gridEl.children.length !== activeRules.length) {
@@ -6174,7 +6572,7 @@ function startAutomateLiveTimers() {
       stopAutomateLiveTimers();
       return;
     }
-    if (state && state.automate_has_active_orders) {
+    if (state && (state.automate_has_active_orders || activeAutomateSubTab === "history" || activeAutomateSubTab === "lab")) {
       try {
         await loadState(false, { skipJobPollKick: true });
       } catch (_) {}
@@ -6208,6 +6606,7 @@ function renderAutomateListsTab() {
   }
 
   renderAutomateGlobalQuotaBadge();
+  renderAutomateToolbarStatusBadges();
 
   const sonarrNote = document.getElementById("automateSonarrPausedNote");
   if (sonarrNote) {
@@ -6217,9 +6616,9 @@ function renderAutomateListsTab() {
 
   const nextRunEl = document.getElementById("automateNextRunInfo");
   if (nextRunEl) {
-    const sc = state.scheduler || {};
-    if (sc.automate_takeover && sc.next_run_at) {
-      nextRunEl.textContent = `${t("automateNextRunLbl")} ${formatDateTime(sc.next_run_at)}`;
+    const pacer = state.automate_pacer || {};
+    if (pacer.next_list_eligible_at) {
+      nextRunEl.textContent = `${t("automateNextRunLbl")} ${formatDateTime(pacer.next_list_eligible_at)}`;
     } else {
       nextRunEl.textContent = t("automateNextRunPending");
     }
@@ -6251,16 +6650,22 @@ function renderAutomateListsTab() {
   const isPre = Boolean(state && state.is_prerelease);
 
   gridEl.innerHTML = activeRules.map(rule => {
+    const lid = Number(rule.list_id);
     const meta = listMap.get(rule.list_id) || {};
     const isWatchlist = rule.list_id === WATCHLIST_LIST_ID || meta.category === "watchlist";
-    const title = (rule.custom_title || "").trim() || (isWatchlist ? t("badgeWatchlist") : (meta.name || `MDBList #${rule.list_id}`));
+    const title = (rule.custom_title || "").trim() || (isWatchlist ? t("badgeWatchlist") : (meta.name || `MDBList #${lid}`));
     const mediaType = meta.mediatype || "mixed";
     const mediaLabel = mediaType === "movie" ? t("mediaMovie") : (mediaType === "show" ? t("mediaShow") : t("mediaMixed"));
     const configured = Boolean(rule.automate_configured);
-    const dailyLimit = Number(rule.automate_daily_limit || 3) > 0 ? Number(rule.automate_daily_limit) : 3;
+    const dailyLimit = Math.max(1, Math.min(10, Number(rule.automate_daily_limit || 3) || 3));
     const quotaUsed = Number(quotaMap[rule.list_id] || 0);
     const getMode = rule.automate_get_mode || "list_order";
     const autoMedia = rule.automate_media || getDefaultAutomateMedia(meta);
+    const prio = Number(rule.automate_priority || 3) || 3;
+    const minVotes = Number(rule.automate_min_votes || 0) || "";
+    const minImdb = Number(rule.automate_min_imdb || 0) || "";
+    const yearMin = Number(rule.automate_year_min || 0) || "";
+    const yearMax = Number(rule.automate_year_max || 0) || "";
     const isHL = highlightedAutomateListId === rule.list_id;
 
     const betaActionsHTML = isPre ? `
@@ -6269,64 +6674,91 @@ function renderAutomateListsTab() {
           <span class="badge beta-debug-pill">BETA / DEBUG</span>
           <span>${escapeHtml(t("automateBetaCleanupHint"))}</span>
         </div>
-        <button type="button" id="btnAutoBetaDelete-${Number(rule.list_id)}" class="sm btn-beta-delete" onclick="openBetaDeleteTaggedModal(${Number(rule.list_id)})">
+        <button type="button" id="btnAutoBetaDelete-${lid}" class="sm btn-beta-delete" onclick="openBetaDeleteTaggedModal(${lid})">
           ${escapeHtml(t("automateDeleteTaggedBtn"))}
         </button>
       </div>
     ` : "";
 
     return `
-      <div id="automateListCard-${Number(rule.list_id)}" class="studio-section automate-list-card ${isHL ? "highlighted" : ""}">
+      <div id="automateListCard-${lid}" class="studio-section automate-list-card ${isHL ? "highlighted" : ""}">
         <div class="automate-list-card-head">
           <div class="automate-list-title-wrap">
             <span class="automate-id-pill">#${Number(rule.automate_id || 0)}</span>
             <span class="automate-list-title">${escapeHtml(title)}</span>
             <span class="badge type">${escapeHtml(mediaLabel)}</span>
             <span class="badge ${configured ? "automate-active" : "automate-pending"}">${escapeHtml(configured ? t("automateStatusActive") : t("automateStatusPending"))}</span>
-            <span id="automateQuotaPill-${Number(rule.list_id)}" class="badge automate-quota-pill">${escapeHtml(t("automateQuotaStatus", { used: quotaUsed, limit: dailyLimit }))}</span>
+            <span id="automateQuotaPill-${lid}" class="badge automate-quota-pill">${escapeHtml(t("automateQuotaStatus", { used: quotaUsed, limit: dailyLimit }))}</span>
           </div>
         </div>
         ${buildAutomateLiveStatusBoxHTML(rule)}
         <div class="automate-rule-fields">
           <div class="field">
-            <label for="autoGetMode-${Number(rule.list_id)}">${escapeHtml(t("automateGetModeLbl"))}</label>
-            <select id="autoGetMode-${Number(rule.list_id)}" class="full-width">
+            <label for="autoGetMode-${lid}">${escapeHtml(t("automateGetModeLbl"))}</label>
+            <select id="autoGetMode-${lid}" class="full-width">
               ${buildAutomateGetModeOptionsHTML(getMode)}
             </select>
           </div>
           <div class="field">
-            <label for="autoMedia-${Number(rule.list_id)}">${escapeHtml(t("automateMediaLbl"))}</label>
-            <select id="autoMedia-${Number(rule.list_id)}" class="full-width">
+            <label for="autoMedia-${lid}">${escapeHtml(t("automateMediaLbl"))}</label>
+            <select id="autoMedia-${lid}" class="full-width">
               ${buildAutomateMediaOptionsHTML(autoMedia)}
             </select>
           </div>
           <div class="field">
-            <label for="autoProfile-${Number(rule.list_id)}">${escapeHtml(t("automateQualityProfileLbl"))}</label>
-            <select id="autoProfile-${Number(rule.list_id)}" class="full-width">
+            <label for="autoProfile-${lid}">${escapeHtml(t("automateQualityProfileLbl"))}</label>
+            <select id="autoProfile-${lid}" class="full-width">
               ${buildAutomateProfileOptionsHTML(mediaType, rule.automate_quality_profile_id || 0)}
             </select>
           </div>
           <div class="field">
-            <label for="autoRoot-${Number(rule.list_id)}">${escapeHtml(t("automateRootFolderLbl"))}</label>
-            <select id="autoRoot-${Number(rule.list_id)}" class="full-width">
+            <label for="autoRoot-${lid}">${escapeHtml(t("automateRootFolderLbl"))}</label>
+            <select id="autoRoot-${lid}" class="full-width">
               ${buildAutomateRootOptionsHTML(mediaType, rule.automate_root_folder || "")}
             </select>
           </div>
           <div class="field">
-            <label for="autoLimit-${Number(rule.list_id)}">${escapeHtml(t("automateDailyLimitLbl"))}</label>
-            <input type="number" id="autoLimit-${Number(rule.list_id)}" min="1" max="500" value="${dailyLimit}" />
+            <label for="autoLimit-${lid}">${escapeHtml(t("automateDailyLimitLbl"))}</label>
+            <input type="number" id="autoLimit-${lid}" min="1" max="10" value="${dailyLimit}" />
           </div>
           <div class="field">
-            <label class="chk-row">
-              <input type="checkbox" id="autoDeleteWatched-${Number(rule.list_id)}" ${rule.automate_delete_watched ? "checked" : ""} />
-              <span>${escapeHtml(t("automateDeleteWatchedLbl"))}</span>
-            </label>
+            <label for="autoPriority-${lid}">${escapeHtml(t("automatePriorityLbl"))}</label>
+            <select id="autoPriority-${lid}" class="full-width">
+              ${buildAutomatePriorityOptionsHTML(prio)}
+            </select>
           </div>
         </div>
-        <div class="automate-rule-footer">
-          <button type="button" id="btnAutoSave-${Number(rule.list_id)}" class="sm primary" onclick="saveAutomateListRule(${Number(rule.list_id)})">
-            ${escapeHtml(configured ? t("automateSaveRulesBtn") : t("automateEnableBtn"))}
-          </button>
+        <div class="automate-filter-row">
+          <div class="field">
+            <label for="autoMinVotes-${lid}">${escapeHtml(t("automateMinVotesLbl"))}</label>
+            <input type="number" id="autoMinVotes-${lid}" min="0" placeholder="0" value="${minVotes}" />
+          </div>
+          <div class="field">
+            <label for="autoMinImdb-${lid}">${escapeHtml(t("automateMinImdbLbl"))}</label>
+            <input type="number" id="autoMinImdb-${lid}" min="0" max="10" step="0.1" placeholder="0.0" value="${minImdb}" />
+          </div>
+          <div class="field">
+            <label for="autoYearMin-${lid}">${escapeHtml(t("automateYearMinLbl"))}</label>
+            <input type="number" id="autoYearMin-${lid}" min="1900" max="2100" placeholder="Any" value="${yearMin}" />
+          </div>
+          <div class="field">
+            <label for="autoYearMax-${lid}">${escapeHtml(t("automateYearMaxLbl"))}</label>
+            <input type="number" id="autoYearMax-${lid}" min="1900" max="2100" placeholder="Any" value="${yearMax}" />
+          </div>
+        </div>
+        <div class="automate-rule-footer" style="margin-top:8px;">
+          <label class="chk-row">
+            <input type="checkbox" id="autoDeleteWatched-${lid}" ${rule.automate_delete_watched ? "checked" : ""} />
+            <span>${escapeHtml(t("automateDeleteWatchedLbl"))}</span>
+          </label>
+          <div class="automate-toolbar-right">
+            <button type="button" id="btnAutoPreview-${lid}" class="sm" onclick="openCandidatePreviewModal(${lid})">
+              ${escapeHtml(t("automatePreviewBtn"))}
+            </button>
+            <button type="button" id="btnAutoSave-${lid}" class="sm primary" onclick="saveAutomateListRule(${lid})">
+              ${escapeHtml(configured ? t("automateSaveRulesBtn") : t("automateEnableBtn"))}
+            </button>
+          </div>
         </div>
         ${betaActionsHTML}
       </div>
@@ -6351,7 +6783,12 @@ async function saveAutomateListRule(listId) {
     const profVal = Number(document.getElementById(`autoProfile-${listId}`)?.value || 0);
     const rootVal = (document.getElementById(`autoRoot-${listId}`)?.value || "").trim();
     const limitRaw = Number(document.getElementById(`autoLimit-${listId}`)?.value || 3);
-    const limitVal = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(500, Math.round(limitRaw)) : 3;
+    const limitVal = Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.min(10, Math.round(limitRaw)) : 3;
+    const prioVal = Number(document.getElementById(`autoPriority-${listId}`)?.value || 3);
+    const minVotesVal = Math.max(0, Math.round(Number(document.getElementById(`autoMinVotes-${listId}`)?.value || 0) || 0));
+    const minImdbVal = Math.max(0, Math.min(10, Number(document.getElementById(`autoMinImdb-${listId}`)?.value || 0) || 0));
+    const yearMinVal = Math.max(0, Math.round(Number(document.getElementById(`autoYearMin-${listId}`)?.value || 0) || 0));
+    const yearMaxVal = Math.max(0, Math.round(Number(document.getElementById(`autoYearMax-${listId}`)?.value || 0) || 0));
     const delWatched = Boolean(document.getElementById(`autoDeleteWatched-${listId}`)?.checked);
 
     const res = await apiFetch("api/automate/rule", {
@@ -6365,6 +6802,11 @@ async function saveAutomateListRule(listId) {
         automate_quality_profile_id: profVal,
         automate_root_folder: rootVal,
         automate_daily_limit: limitVal,
+        automate_priority: prioVal,
+        automate_min_votes: minVotesVal,
+        automate_min_imdb: minImdbVal,
+        automate_year_min: yearMinVal,
+        automate_year_max: yearMaxVal,
         automate_delete_watched: delWatched,
         configure: true
       })
@@ -6388,6 +6830,255 @@ async function saveAutomateListRule(listId) {
     setActionStatus(e.message || t("requestFailed"), "err", false);
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+async function openCandidatePreviewModal(listId) {
+  const modal = document.getElementById("candidatePreviewModal");
+  const subEl = document.getElementById("candidatePreviewSub");
+  const bodyEl = document.getElementById("candidatePreviewBody");
+  if (subEl) subEl.textContent = t("automatePreviewLoading");
+  if (bodyEl) bodyEl.innerHTML = `<div class="beta-delete-empty">${spinnerHTML()} ${escapeHtml(t("automatePreviewLoading"))}</div>`;
+  if (modal) modal.classList.add("open");
+
+  const getMode = (document.getElementById(`autoGetMode-${listId}`)?.value || "list_order").trim();
+  const media = (document.getElementById(`autoMedia-${listId}`)?.value || "both").trim();
+  const minVotes = Number(document.getElementById(`autoMinVotes-${listId}`)?.value || 0) || 0;
+  const minImdb = Number(document.getElementById(`autoMinImdb-${listId}`)?.value || 0) || 0;
+  const yearMin = Number(document.getElementById(`autoYearMin-${listId}`)?.value || 0) || 0;
+  const yearMax = Number(document.getElementById(`autoYearMax-${listId}`)?.value || 0) || 0;
+  const qs = `get_mode=${encodeURIComponent(getMode)}&media=${encodeURIComponent(media)}&min_votes=${minVotes}&min_imdb=${minImdb}&year_min=${yearMin}&year_max=${yearMax}`;
+
+  try {
+    const res = await apiFetch(`api/automate/lists/${Number(listId)}/preview?${qs}`);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const cands = Array.isArray(data?.candidates) ? data.candidates : [];
+    if (subEl) subEl.textContent = t("automatePreviewSub", { count: cands.length });
+    if (bodyEl) {
+      if (cands.length === 0) {
+        bodyEl.innerHTML = `<div class="beta-delete-empty">${escapeHtml(t("automatePreviewEmpty"))}</div>`;
+      } else {
+        bodyEl.innerHTML = cands.map((c, idx) => {
+          const yr = c.year ? ` (${c.year})` : "";
+          const imdbTxt = c.imdb_rating > 0 ? `IMDb ${c.imdb_rating.toFixed(1)}` : "";
+          const votesTxt = c.votes > 0 ? `${Number(c.votes).toLocaleString(currentLang)} votes` : "";
+          const metaStr = [imdbTxt, votesTxt, `TMDB #${c.tmdb_id}`].filter(Boolean).join(" · ");
+          return `
+            <div class="candidate-preview-row">
+              <div>
+                <strong>${idx + 1}. ${escapeHtml(c.title)}${escapeHtml(yr)}</strong>
+                <div class="candidate-preview-meta">${escapeHtml(metaStr)}</div>
+              </div>
+              <span class="badge">${escapeHtml(c.release_date || "released")}</span>
+            </div>
+          `;
+        }).join("");
+      }
+    }
+  } catch (e) {
+    if (subEl) subEl.textContent = e.message || t("requestFailed");
+    if (bodyEl) bodyEl.innerHTML = `<div class="beta-delete-empty">${escapeHtml(e.message || t("requestFailed"))}</div>`;
+  }
+}
+
+function closeCandidatePreviewModal() {
+  document.getElementById("candidatePreviewModal")?.classList.remove("open");
+}
+
+function setAutomateHistoryFilter(filter) {
+  activeAutomateHistoryFilter = filter || "all";
+  const btnMap = {
+    all: "histFilterAll",
+    ordered: "histFilterOrdered",
+    replaced: "histFilterReplaced",
+    watched_cleanup: "histFilterWatched",
+    watchdog: "histFilterWatchdog",
+    errors: "histFilterErrors",
+    simulated: "histFilterLab"
+  };
+  for (const [key, id] of Object.entries(btnMap)) {
+    document.getElementById(id)?.classList.toggle("active", activeAutomateHistoryFilter === key);
+  }
+  renderAutomateHistoryTab();
+}
+
+async function refreshAutomateHistoryTab() {
+  await loadState(false, { skipJobPollKick: true });
+  renderAutomateHistoryTab();
+}
+
+function renderAutomateHistoryTab() {
+  const wrap = document.getElementById("automateHistoryTableWrap");
+  if (!wrap) return;
+  const all = Array.isArray(state?.automate_history) ? state.automate_history.slice().reverse() : [];
+  const filtered = all.filter(ent => {
+    if (activeAutomateHistoryFilter === "all") return true;
+    if (activeAutomateHistoryFilter === "errors") {
+      return ent.kind === "failed" || ent.kind === "unavailable" || ent.kind === "blocked";
+    }
+    if (activeAutomateHistoryFilter === "simulated") {
+      return Boolean(ent.simulated) || ent.kind === "simulated";
+    }
+    return ent.kind === activeAutomateHistoryFilter;
+  });
+
+  if (filtered.length === 0) {
+    wrap.innerHTML = `<div class="beta-delete-empty">${escapeHtml(t("automateHistoryEmpty"))}</div>`;
+    return;
+  }
+
+  const rowsHTML = filtered.map(ent => {
+    const titleTxt = ent.title ? `${ent.title}${ent.year ? ` (${ent.year})` : ""}` : "—";
+    const simBadge = ent.simulated ? ` <span class="badge beta-debug-pill">SIM</span>` : "";
+    return `
+      <tr>
+        <td>${escapeHtml(formatDateTime(ent.timestamp))}</td>
+        <td><span class="badge">${escapeHtml(ent.kind || "event")}</span>${simBadge}</td>
+        <td>${escapeHtml(ent.list_name || (ent.list_id ? `#${ent.list_id}` : "—"))}</td>
+        <td>${escapeHtml(titleTxt)}</td>
+        <td>${escapeHtml(ent.detail || "")}</td>
+      </tr>
+    `;
+  }).join("");
+
+  wrap.innerHTML = `
+    <table class="automate-history-table">
+      <thead>
+        <tr>
+          <th>${escapeHtml(t("automateHistColTime"))}</th>
+          <th>${escapeHtml(t("automateHistColEvent"))}</th>
+          <th>${escapeHtml(t("automateHistColList"))}</th>
+          <th>${escapeHtml(t("automateHistColTitle"))}</th>
+          <th>${escapeHtml(t("automateHistColDetail"))}</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHTML}</tbody>
+    </table>
+  `;
+}
+
+function renderAutomateLabTab() {
+  if (!state || !state.is_prerelease) return;
+  renderAutomateDryRunCard();
+  const disableCard = document.getElementById("automateDisableGlobalCard");
+  const disableChk = document.getElementById("chkDisableGlobalQuota");
+  if (disableCard) disableCard.classList.remove("hidden");
+  if (disableChk) disableChk.checked = Boolean(state.disable_global_quota);
+
+  const vNowEl = document.getElementById("labVirtualNowText");
+  const offEl = document.getElementById("labClockOffsetBadge");
+  const offsetSec = Number(state.lab_clock_offset_sec || 0);
+  if (vNowEl) vNowEl.textContent = state.lab_virtual_now ? formatDateTime(state.lab_virtual_now) : formatDateTime(new Date().toISOString());
+  if (offEl) offEl.textContent = t("automateLabOffsetLbl", { seconds: offsetSec });
+
+  const lists = state.lists || [];
+  const rules = Object.values(state.rules || {}).filter(r => r && r.automate_enabled);
+  const listMap = new Map(lists.map(l => [l.id, l]));
+  const listOpts = rules.map(r => {
+    const meta = listMap.get(r.list_id) || {};
+    const nm = (r.custom_title || "").trim() || meta.name || `#${r.list_id}`;
+    return `<option value="${Number(r.list_id)}">#${Number(r.automate_id || 0)} · ${escapeHtml(nm)}</option>`;
+  }).join("") || `<option value="0">${escapeHtml(t("automateNoActiveListsOpt"))}</option>`;
+
+  const simSel = document.getElementById("labSimListSelect");
+  if (simSel && simSel.innerHTML !== listOpts) simSel.innerHTML = listOpts;
+  const delSel = document.getElementById("labDeleteListSelect");
+  if (delSel && delSel.innerHTML !== listOpts) delSel.innerHTML = listOpts;
+}
+
+async function labShiftClock(action, deltaSeconds) {
+  if (!state || !state.is_prerelease) return;
+  try {
+    const res = await apiFetch("api/automate/lab/clock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, delta_seconds: deltaSeconds })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    await loadState(false, { skipJobPollKick: true });
+    renderAutomateLabTab();
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
+async function labSimulate(action) {
+  if (!state || !state.is_prerelease) return;
+  const listId = Number(document.getElementById("labSimListSelect")?.value || 0);
+  const resEl = document.getElementById("labSimResultText");
+  if (resEl) resEl.textContent = t("automateRunning");
+  try {
+    const res = await apiFetch("api/automate/lab/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, list_id: listId })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (resEl) resEl.textContent = data?.message || "OK";
+    await loadState(false, { skipJobPollKick: true });
+    renderAutomateLabTab();
+    await loadLabLogs();
+  } catch (e) {
+    if (resEl) resEl.textContent = e.message || t("requestFailed");
+  }
+}
+
+async function labRunWatchdogNow() {
+  if (!state || !state.is_prerelease) return;
+  await labSimulate("run_watchdog");
+}
+
+function openBetaDeleteFromLab() {
+  const listId = Number(document.getElementById("labDeleteListSelect")?.value || 0);
+  if (!listId) return;
+  openBetaDeleteTaggedModal(listId);
+}
+
+async function openBetaDeleteAllTaggedModal() {
+  if (!state || !state.is_prerelease) return;
+  if (!confirm(t("automateLabDeleteAllConfirm"))) return;
+  const btn = document.getElementById("btnLabDeleteAll");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("api/automate/lab/delete-all-tagged", { method: "POST" });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const cnt = Number(data?.deleted_count || 0);
+    await loadState(false);
+    renderAutomateListsTab();
+    renderAutomateLabTab();
+    render();
+    setActionStatus(`✓ ${t("automateBetaDeleteSuccess", { count: cnt })}`, "ok", false);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function loadLabLogs() {
+  const wrap = document.getElementById("labLogsWrap");
+  if (!wrap) return;
+  try {
+    const res = await apiFetch("api/logs");
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const lines = Array.isArray(data?.entries) ? data.entries : (Array.isArray(data) ? data : []);
+    const filtered = lines.filter(e => {
+      const m = String(e.module || "").toUpperCase();
+      return m === "AUTOMATE" || m === "WATCHDOG" || m === "LAB";
+    }).slice(-60).reverse();
+    if (filtered.length === 0) {
+      wrap.innerHTML = `<div class="beta-delete-empty">${escapeHtml(t("automateLabLogsEmpty"))}</div>`;
+      return;
+    }
+    wrap.innerHTML = filtered.map(e =>
+      `<div class="automate-lab-log-row">[${escapeHtml(e.level || "INFO")}] ${escapeHtml(e.module || "")}: ${escapeHtml(e.message || "")}${e.detail ? ` — ${escapeHtml(e.detail)}` : ""}</div>`
+    ).join("");
+  } catch (e) {
+    wrap.innerHTML = `<div class="beta-delete-empty">${escapeHtml(e.message || t("requestFailed"))}</div>`;
   }
 }
 
@@ -6486,6 +7177,7 @@ async function executeBetaDeleteTagged() {
     const deletedCount = Number(data?.deleted_count || 0);
     await loadState(false);
     renderAutomateListsTab();
+    if (activeAutomateSubTab === "lab") renderAutomateLabTab();
     render();
     closeBetaDeleteModal();
     setActionStatus(`✓ ${t("automateBetaDeleteSuccess", { count: deletedCount })}`, "ok", false);
@@ -6615,7 +7307,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.4.0-beta.5").trim();
+  const rawVer = String(state.plugin_version || "1.4.0-beta.6").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }

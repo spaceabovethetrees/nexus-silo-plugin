@@ -101,8 +101,32 @@ func (a *App) loadState() {
 		a.state.AutomateDryRun = boolPtr(true)
 		migrated = true
 	}
-	if !a.isPrereleaseBuild() && a.state.DisableGlobalQuota {
-		a.state.DisableGlobalQuota = false
+	if !a.isPrereleaseBuild() {
+		if a.state.DisableGlobalQuota || a.state.LabClockOffsetSec != 0 || len(a.state.LabSimulatedWatches) > 0 {
+			a.state.DisableGlobalQuota = false
+			a.state.LabClockOffsetSec = 0
+			a.state.LabSimulatedWatches = nil
+			migrated = true
+		}
+	}
+	if a.state.LabSimulatedWatches == nil {
+		a.state.LabSimulatedWatches = make(map[string]map[string]string)
+	}
+	if a.state.AutomatePacer.ActiveCycleReplacements == nil {
+		a.state.AutomatePacer.ActiveCycleReplacements = make(map[string]int)
+	}
+	normCfg := normalizeAutomateGlobalConfig(a.state.AutomateConfig)
+	if normCfg.SettleMinutes != a.state.AutomateConfig.SettleMinutes ||
+		normCfg.PauseEnabled != a.state.AutomateConfig.PauseEnabled ||
+		normCfg.PauseStartLocal != a.state.AutomateConfig.PauseStartLocal ||
+		normCfg.PauseEndLocal != a.state.AutomateConfig.PauseEndLocal ||
+		a.state.AutomateConfig.MinFreeDiskGB == nil {
+		a.state.AutomateConfig = normCfg
+		migrated = true
+	}
+	normWatched := normalizeAutomateWatchedSettings(a.state.AutomateWatched)
+	if normWatched != a.state.AutomateWatched {
+		a.state.AutomateWatched = normWatched
 		migrated = true
 	}
 	if a.state.AutomateOrderHistory == nil {
@@ -114,7 +138,7 @@ func (a *App) loadState() {
 	if a.state.AutomateListExhausted == nil {
 		a.state.AutomateListExhausted = make(map[int]bool)
 	}
-	nowUTC := time.Now().UTC()
+	nowUTC := a.nowUTCLocked()
 	if a.pruneAutomateOrderHistoryLocked(nowUTC) {
 		migrated = true
 	}
@@ -168,9 +192,17 @@ func (a *App) loadState() {
 			a.state.NextAutomateID++
 			migrated = true
 		}
-		if (r.AutomateEnabled || r.AutomateConfigured) && r.AutomateDailyLimit <= 0 {
-			r.AutomateDailyLimit = DefaultAutomateDailyLimit
-			migrated = true
+		if r.AutomateEnabled || r.AutomateConfigured {
+			normLim := normalizeListDailyLimit(r.AutomateDailyLimit)
+			if r.AutomateDailyLimit != normLim {
+				r.AutomateDailyLimit = normLim
+				migrated = true
+			}
+			normPrio := normalizeAutomatePriority(r.AutomatePriority)
+			if r.AutomatePriority != normPrio {
+				r.AutomatePriority = normPrio
+				migrated = true
+			}
 		}
 		meta, hasMeta := listMetaByID[r.ListID]
 		defMedia := DefaultAutomateMediaForMeta(meta, hasMeta)

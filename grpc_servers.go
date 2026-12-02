@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
+	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/events"
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/runtimedefault"
 )
 
@@ -34,8 +35,15 @@ type eventConsumerServer struct {
 }
 
 func (s *eventConsumerServer) HandleEvent(_ context.Context, req *pluginv1.HandleEventRequest) (*pluginv1.HandleEventResponse, error) {
-	if req.GetEventName() == "catalog.library.changed" {
+	switch req.GetEventName() {
+	case events.CatalogLibraryChanged, events.CatalogItemChanged, events.ScanCompleted:
 		s.app.ScheduleDebouncedEventSync(req.GetEventId(), req.GetEventName())
+		s.app.NotifyAutomateCatalogEvent(req.GetEventName())
+	case events.SessionStopped:
+		var ev events.SessionEvent
+		if err := events.Decode(req.GetPayload(), &ev); err == nil && ev.History != nil {
+			s.app.HandleSiloSessionStopped(ev.History)
+		}
 	}
 	return &pluginv1.HandleEventResponse{}, nil
 }

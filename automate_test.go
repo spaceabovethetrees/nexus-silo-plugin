@@ -121,24 +121,24 @@ func TestInternalSchedulerPersistenceNextRunAndTakeoverLock(t *testing.T) {
 		t.Fatal("expected AutomateTakeover=false while list is still Pending setup")
 	}
 
-	// Configure list 100 via PUT /api/automate/rule -> AutomateTakeover becomes true!
+	// Configure list 100 via PUT /api/automate/rule -> Scheduler remains decoupled (AutomateTakeover stays false).
 	confRec := httptest.NewRecorder()
 	mux.ServeHTTP(confRec, httptest.NewRequest(http.MethodPut, "/api/automate/rule", strings.NewReader(`{"list_id":100,"automate_enabled":true,"automate_daily_limit":5}`)))
 	if confRec.Code != http.StatusOK {
 		t.Fatalf("PUT /api/automate/rule failed: %d %s", confRec.Code, confRec.Body.String())
 	}
-	if !app.isAutomateTakeoverActive() {
-		t.Fatal("expected AutomateTakeover=true once >= 1 list is active and configured")
+	if app.isAutomateTakeoverActive() {
+		t.Fatal("expected AutomateTakeover=false because Collection Sync and Automate Pacer are decoupled")
 	}
 
-	// While takeover is active, POST /api/schedule must be locked (409 Conflict).
+	// Scheduler remains adjustable (200 OK) even while Automate lists are active.
 	lockRec := httptest.NewRecorder()
 	mux.ServeHTTP(lockRec, httptest.NewRequest(http.MethodPost, "/api/schedule", strings.NewReader(`{"interval_minutes":60}`)))
-	if lockRec.Code != http.StatusConflict {
-		t.Fatalf("expected 409 Conflict on POST /api/schedule during Automate takeover, got %d", lockRec.Code)
+	if lockRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on POST /api/schedule when decoupled from Automate, got %d", lockRec.Code)
 	}
 
-	// Turn Automate off -> takeover lock releases.
+	// Turn Automate off.
 	offRec := httptest.NewRecorder()
 	mux.ServeHTTP(offRec, httptest.NewRequest(http.MethodPut, "/api/rules", strings.NewReader(`{"list_id":100,"automate_enabled":false}`)))
 	if offRec.Code != http.StatusNoContent {
@@ -153,8 +153,8 @@ func TestAutomateTenListCapAndPermanentMonotonicID(t *testing.T) {
 	app := newTestAppForAutomate(t)
 	mux := app.buildHTTPMux()
 
-	// Enable 10 lists: IDs 1..10 assigned monotonically.
-	for i := 1; i <= 10; i++ {
+	// Enable 15 lists: IDs 1..15 assigned monotonically.
+	for i := 1; i <= 15; i++ {
 		payload := jsonMustMarshal(t, map[string]any{
 			"list_id":          1000 + i,
 			"automate_enabled": true,
@@ -172,14 +172,14 @@ func TestAutomateTenListCapAndPermanentMonotonicID(t *testing.T) {
 		}
 	}
 
-	// 11th list must be rejected by hard 10-list cap.
-	rec11 := httptest.NewRecorder()
-	mux.ServeHTTP(rec11, httptest.NewRequest(http.MethodPut, "/api/rules", strings.NewReader(`{"list_id":1011,"automate_enabled":true}`)))
-	if rec11.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 when exceeding 10 Automate lists, got %d", rec11.Code)
+	// 16th list must be rejected by hard 15-list cap.
+	rec16 := httptest.NewRecorder()
+	mux.ServeHTTP(rec16, httptest.NewRequest(http.MethodPut, "/api/rules", strings.NewReader(`{"list_id":1016,"automate_enabled":true}`)))
+	if rec16.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when exceeding 15 Automate lists, got %d", rec16.Code)
 	}
 
-	// Configure list 1002 with custom Automate settings.
+	// Configure list 1002 with custom Automate settings (daily limit 12 clamps to 10).
 	cfgRec := httptest.NewRecorder()
 	mux.ServeHTTP(cfgRec, httptest.NewRequest(http.MethodPut, "/api/automate/rule", strings.NewReader(`{"list_id":1002,"automate_enabled":true,"automate_quality_profile_id":7,"automate_root_folder":"/movies","automate_daily_limit":12,"automate_delete_watched":true}`)))
 	if cfgRec.Code != http.StatusOK {
@@ -193,23 +193,23 @@ func TestAutomateTenListCapAndPermanentMonotonicID(t *testing.T) {
 		t.Fatalf("disable list 1002 failed: %d", offRec.Code)
 	}
 
-	// Now 11th list succeeds and receives monotonic AutomateID #11 (never reusing #2).
-	rec11OK := httptest.NewRecorder()
-	mux.ServeHTTP(rec11OK, httptest.NewRequest(http.MethodPut, "/api/rules", strings.NewReader(`{"list_id":1011,"automate_enabled":true}`)))
-	if rec11OK.Code != http.StatusNoContent {
-		t.Fatalf("expected 11th list to succeed after freeing slot, got %d %s", rec11OK.Code, rec11OK.Body.String())
+	// Now 16th list succeeds and receives monotonic AutomateID #16 (never reusing #2).
+	rec16OK := httptest.NewRecorder()
+	mux.ServeHTTP(rec16OK, httptest.NewRequest(http.MethodPut, "/api/rules", strings.NewReader(`{"list_id":1016,"automate_enabled":true}`)))
+	if rec16OK.Code != http.StatusNoContent {
+		t.Fatalf("expected 16th list to succeed after freeing slot, got %d %s", rec16OK.Code, rec16OK.Body.String())
 	}
 
 	app.mu.RLock()
-	id1011 := app.state.Rules[1011].AutomateID
+	id1016 := app.state.Rules[1016].AutomateID
 	r1002 := *app.state.Rules[1002]
 	nextID := app.state.NextAutomateID
 	app.mu.RUnlock()
 
-	if id1011 != 11 || nextID != 12 {
-		t.Fatalf("expected monotonic AutomateID=11 and NextAutomateID=12, got id=%d next=%d", id1011, nextID)
+	if id1016 != 16 || nextID != 17 {
+		t.Fatalf("expected monotonic AutomateID=16 and NextAutomateID=17, got id=%d next=%d", id1016, nextID)
 	}
-	if r1002.AutomateID != 2 || !r1002.AutomateConfigured || r1002.AutomateQualityProfileID != 7 || r1002.AutomateRootFolder != "/movies" || r1002.AutomateDailyLimit != 12 || !r1002.AutomateDeleteWatched {
+	if r1002.AutomateID != 2 || !r1002.AutomateConfigured || r1002.AutomateQualityProfileID != 7 || r1002.AutomateRootFolder != "/movies" || r1002.AutomateDailyLimit != 10 || !r1002.AutomateDeleteWatched {
 		t.Fatalf("expected list 1002 permanent ID and rules preserved when disabled, got %+v", r1002)
 	}
 
@@ -1001,9 +1001,12 @@ func TestAutomateLiveExecutionAndSchedulerIntegration(t *testing.T) {
 
 	_, _ = app.ValidateAllCredentials(context.Background())
 
-	// Trigger scheduled tick (should run SyncAllEnabled + RunAutomateCycle).
+	// Trigger scheduled Collection Sync + decoupled Automate cycle independently.
 	if err := app.runScheduledTickIfDue(context.Background(), time.Now().UTC()); err != nil {
 		t.Fatalf("runScheduledTickIfDue failed: %v", err)
+	}
+	if _, err := app.RunAutomateCycle(context.Background(), "scheduled"); err != nil {
+		t.Fatalf("RunAutomateCycle failed: %v", err)
 	}
 
 	mu.Lock()
@@ -1708,12 +1711,12 @@ func TestAutomateOrderLifecycleMonitorAndUnavailableRemoval(t *testing.T) {
 	}
 	app.mu.RUnlock()
 
-	// Poll 3: downloaded in Radarr, not in Silo -> indexing; after >30s triggers Silo scan!
+	// Poll 3: downloaded in Radarr, not in Silo -> indexing; after >45s triggers fallback Silo scan!
 	mu.Lock()
 	stage = 3
 	mu.Unlock()
 	_ = app.pollActiveAutomateOrders(context.Background(), now.Add(20*time.Second))
-	_ = app.pollActiveAutomateOrders(context.Background(), now.Add(55*time.Second))
+	_ = app.pollActiveAutomateOrders(context.Background(), now.Add(70*time.Second))
 	app.mu.RLock()
 	if app.state.AutomateOrders[0].Status != AutomateOrderStatusIndexing {
 		t.Fatalf("expected indexing, got %+v", app.state.AutomateOrders[0])
@@ -1721,7 +1724,7 @@ func TestAutomateOrderLifecycleMonitorAndUnavailableRemoval(t *testing.T) {
 	app.mu.RUnlock()
 	mu.Lock()
 	if !scanTriggered {
-		t.Fatal("expected Silo library scan triggered after >30s in indexing state")
+		t.Fatal("expected Silo library scan triggered after >45s in indexing state")
 	}
 	mu.Unlock()
 
@@ -1938,6 +1941,585 @@ func TestBetaDeleteNexusAutomateTitlesFlow(t *testing.T) {
 		t.Fatal("expected TMDB 501 removed from AutomateUnavailableCooldowns")
 	}
 	app.mu.RUnlock()
+}
+
+func TestAutomateUnmatchedLocalIndexingAndTimeout(t *testing.T) {
+	var mu sync.Mutex
+	siloHasUnmatched := true
+	syncUpdated := false
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
+		case r.URL.Path == "/api/v3/movie":
+			_, _ = w.Write([]byte(`[
+				{"id":101,"title":"Speaking of Murder","year":1957,"tmdbId":32645,"monitored":true,"hasFile":true,"tags":[42]},
+				{"id":102,"title":"Ghost File","year":1951,"tmdbId":99911,"monitored":true,"hasFile":true,"tags":[42]}
+			]`))
+		case strings.HasPrefix(r.URL.Path, "/api/v3/queue"):
+			_, _ = w.Write([]byte(`{"records":[]}`))
+		case r.URL.Path == "/api/v3/command":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v2/admin/catalog/items":
+			mu.Lock()
+			hasUnmatched := siloHasUnmatched
+			mu.Unlock()
+			if hasUnmatched {
+				_, _ = w.Write([]byte(`{"items":[{"content_id":"local-5ae43556","type":"movie","status":"unmatched","title":"Speaking of Murder!","year":1957,"tmdb_id":"","imdb_id":""}],"page":{"has_more":false}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+			}
+		case r.URL.Path == "/api/v2/admin/collections/col-unm":
+			if r.Method == http.MethodPut {
+				mu.Lock()
+				syncUpdated = true
+				mu.Unlock()
+			}
+			_, _ = w.Write([]byte(`{"collection_id":"col-unm","title":"Noir"}`))
+		case r.URL.Path == "/api/v2/admin/tasks":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			_, _ = w.Write([]byte(`{"user_id":1,"username":"tester","patron_status":"active_patron","plan":"Standard"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"movies":[{"id":32645,"title":"Speaking of Murder","release_year":1957,"ids":{"tmdb":32645}}],"shows":[],"pagination":{"has_more":false}}`))
+	})
+
+	app := newTestAppForAutomate(t)
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "radarr.mock.local":
+				radarrHandler.ServeHTTP(rec, r)
+			case "mock.silo.local":
+				siloHandler.ServeHTTP(rec, r)
+			default:
+				mdbHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	now := time.Now().UTC()
+	app.mu.Lock()
+	app.state.SiloBaseURL = "https://mock.silo.local"
+	app.state.SiloAPIKey = "silo-key"
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.CachedLists = []MDBListMeta{{ID: 850, Name: "Noir"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies"}
+	app.state.Rules[850] = &ListSyncRule{ListID: 850, Enabled: true, SiloCollectionID: "col-unm", AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{ID: "ord-unm", ListID: 850, AutomateID: 1, Title: "Speaking of Murder", Year: 1957, TMDBID: 32645, RadarrMovieID: 101, Status: AutomateOrderStatusIndexing, IndexingSince: now.Add(-15 * time.Second).Format(time.RFC3339), OrderedAt: now.Add(-2 * time.Minute).Format(time.RFC3339)},
+		{ID: "ord-timeout", ListID: 850, AutomateID: 1, Title: "Ghost File", Year: 1951, TMDBID: 99911, RadarrMovieID: 102, Status: AutomateOrderStatusIndexing, IndexingSince: now.Add(-6 * time.Minute).Format(time.RFC3339), SiloScanSent: true, OrderedAt: now.Add(-8 * time.Minute).Format(time.RFC3339)},
+	}
+	app.mu.Unlock()
+	_, _ = app.ValidateAllCredentials(context.Background())
+
+	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
+		t.Fatalf("pollActiveAutomateOrders failed: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		done := syncUpdated
+		mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	app.mu.RLock()
+	o1 := app.state.AutomateOrders[0]
+	o2 := app.state.AutomateOrders[1]
+	app.mu.RUnlock()
+	if o1.Status != AutomateOrderStatusCompleteUnmatched || o1.SiloContentID != "local-5ae43556" {
+		t.Fatalf("expected unmatched local item to complete as complete_unmatched with local-5ae43556, got %+v", o1)
+	}
+	if o2.Status != AutomateOrderStatusFailed || !strings.Contains(o2.FailureReason, "timeout") {
+		t.Fatalf("expected >5m missing Silo index to fail cleanly on hard timeout, got %+v", o2)
+	}
+}
+
+func TestAutomateZeroReleaseFillUpAndBannerPriority(t *testing.T) {
+	var mu sync.Mutex
+	var deletedCalls []string
+	var addedTMDBs []int
+	var radarrMovies = []radarrMovieRecord{
+		{ID: 11, Title: "The Last Turning", Year: 1939, TMDBID: 7001, Monitored: true, HasFile: false, Tags: []int{42}},
+	}
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
+		case r.URL.Path == "/api/v3/diskspace":
+			_, _ = w.Write([]byte(`[{"path":"/movies","freeSpace":500000000000,"totalSpace":1000000000000}]`))
+		case r.URL.Path == "/api/v3/movie" && r.Method == http.MethodGet:
+			mu.Lock()
+			b, _ := json.Marshal(radarrMovies)
+			mu.Unlock()
+			_, _ = w.Write(b)
+		case r.URL.Path == "/api/v3/movie" && r.Method == http.MethodPost:
+			var p radarrAddMoviePayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			mu.Lock()
+			addedTMDBs = append(addedTMDBs, p.TMDBID)
+			newRec := radarrMovieRecord{ID: 99, Title: p.Title, Year: p.Year, TMDBID: p.TMDBID, Monitored: true, Tags: p.Tags}
+			radarrMovies = append(radarrMovies, newRec)
+			mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(newRec)
+		case strings.HasPrefix(r.URL.Path, "/api/v3/movie/lookup/tmdb"):
+			q := r.URL.Query().Get("tmdbId")
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"title":"Replacement Noir","year":1948,"tmdbId":%s,"status":"released"}`, q)))
+		case strings.HasPrefix(r.URL.Path, "/api/v3/movie/") && r.Method == http.MethodDelete:
+			mu.Lock()
+			deletedCalls = append(deletedCalls, r.URL.Path)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.URL.Path == "/api/v3/command":
+			_, _ = w.Write([]byte(`[{"id":1,"name":"MoviesSearch","status":"completed","body":{"movieId":11}}]`))
+		case r.URL.Path == "/api/v3/history/movie":
+			_, _ = w.Write([]byte(`[]`))
+		case strings.HasPrefix(r.URL.Path, "/api/v3/queue"):
+			_, _ = w.Write([]byte(`{"records":[]}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			_, _ = w.Write([]byte(`{"user_id":1,"username":"tester","patron_status":"active_patron","plan":"Standard"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"movies":[{"id":7002,"title":"Replacement Noir","release_year":1948,"ids":{"tmdb":7002}}],"shows":[],"pagination":{"has_more":false}}`))
+	})
+
+	app := newTestAppForAutomate(t)
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			if r.URL.Host == "radarr.mock.local" {
+				radarrHandler.ServeHTTP(rec, r)
+			} else if r.URL.Host == "mock.silo.local" {
+				_, _ = rec.WriteString(`{"items":[]}`)
+			} else {
+				mdbHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	now := time.Now().UTC()
+	app.mu.Lock()
+	app.state.SiloBaseURL = "https://mock.silo.local"
+	app.state.SiloAPIKey = "silo-key"
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.AutomateDryRun = boolPtr(false)
+	app.state.CachedLists = []MDBListMeta{{ID: 860, Name: "Noir"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
+	app.state.Rules[860] = &ListSyncRule{ListID: 860, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 2}
+	app.state.AutomateOrderHistory[860] = []AutomateOrderEntry{
+		{TMDBID: 7001, Title: "The Last Turning", Year: 1939, OrderedAt: now.Add(-20 * time.Second).Format(time.RFC3339), CycleID: "c1", Outcome: AutomateOrderStatusSearching},
+	}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{ID: "ord-7001", CycleID: "c1", ListID: 860, AutomateID: 1, Title: "The Last Turning", Year: 1939, TMDBID: 7001, RadarrMovieID: 11, Status: AutomateOrderStatusSearching, SearchDoneAt: now.Add(-12 * time.Second).Format(time.RFC3339), OrderedAt: now.Add(-25 * time.Second).Format(time.RFC3339)},
+	}
+	app.mu.Unlock()
+	_, _ = app.ValidateAllCredentials(context.Background())
+
+	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
+		t.Fatalf("pollActiveAutomateOrders failed: %v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		nAdded := len(addedTMDBs)
+		mu.Unlock()
+		if nAdded >= 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	mu.Lock()
+	if len(deletedCalls) != 1 || deletedCalls[0] != "/api/v3/movie/11" {
+		t.Fatalf("expected 0-release movie 11 deleted from Radarr, got %v", deletedCalls)
+	}
+	if len(addedTMDBs) != 1 || addedTMDBs[0] != 7002 {
+		t.Fatalf("expected immediate Fill-Up order for replacement TMDB 7002, got %v", addedTMDBs)
+	}
+	mu.Unlock()
+
+	app.mu.RLock()
+	eff := app.CountEffectiveOrdersLocked(860, now)
+	app.mu.RUnlock()
+	if eff != 1 {
+		t.Fatalf("expected CountEffectiveOrdersLocked=1 (excluding unavailable 7001, counting replacement 7002), got %d", eff)
+	}
+
+	// Verify banner priority picks active downloading highest % over complete/unavailable records.
+	best := selectPriorityBannerOrder([]AutomateOrderRecord{
+		{TMDBID: 1, Status: AutomateOrderStatusComplete, ProgressPct: 100},
+		{TMDBID: 2, Status: AutomateOrderStatusDownloading, ProgressPct: 22},
+		{TMDBID: 3, Status: AutomateOrderStatusDownloading, ProgressPct: 68},
+	})
+	if best == nil || best.TMDBID != 3 {
+		t.Fatalf("expected highest downloading progress order TMDB=3, got %+v", best)
+	}
+}
+
+func TestAutomateQuietHoursValidationAndPacerSpacing(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	mux := app.buildHTTPMux()
+
+	// Reject <3h pause window.
+	badShort := httptest.NewRecorder()
+	mux.ServeHTTP(badShort, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"automate_config":{"pause_enabled":true,"pause_start_local":"02:00","pause_end_local":"04:00"}}`)))
+	if badShort.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for 2h pause window, got %d", badShort.Code)
+	}
+
+	// Reject >9h pause window.
+	badLong := httptest.NewRecorder()
+	mux.ServeHTTP(badLong, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"automate_config":{"pause_enabled":true,"pause_start_local":"12:00","pause_end_local":"22:00"}}`)))
+	if badLong.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for 10h pause window, got %d", badLong.Code)
+	}
+
+	// Accept valid 9h window crossing midnight (15:00 -> 00:00).
+	goodRec := httptest.NewRecorder()
+	mux.ServeHTTP(goodRec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"automate_config":{"pause_enabled":true,"pause_start_local":"15:00","pause_end_local":"00:00","settle_minutes":25,"min_free_disk_gb":100}}`)))
+	if goodRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for 9h midnight-spanning pause window, got %d %s", goodRec.Code, goodRec.Body.String())
+	}
+
+	cfg := AutomateGlobalConfig{PauseEnabled: true, PauseStartLocal: "15:00", PauseEndLocal: "00:00"}
+	locMid := time.Date(2026, 6, 1, 22, 30, 0, 0, time.Local).UTC()
+	active, _, _ := computeQuietHoursBounds(locMid, cfg)
+	if !active {
+		t.Fatal("expected 22:30 local to fall inside 15:00-00:00 Quiet Hours")
+	}
+	locDay := time.Date(2026, 6, 1, 10, 0, 0, 0, time.Local).UTC()
+	activeDay, _, _ := computeQuietHoursBounds(locDay, cfg)
+	if activeDay {
+		t.Fatal("expected 10:00 local to be outside 15:00-00:00 Quiet Hours")
+	}
+}
+
+func TestAutomateFiltersAndCandidatePreview(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "application/json")
+			switch r.URL.Host {
+			case "mock.silo.local":
+				_, _ = rec.WriteString(`{"items":[]}`)
+			case "radarr.mock.local":
+				if strings.HasPrefix(r.URL.Path, "/api/v3/movie/lookup/tmdb") {
+					_, _ = rec.WriteString(`{"title":"Qualified Classic","year":1974,"status":"released"}`)
+				} else {
+					_, _ = rec.WriteString(`[]`)
+				}
+			default:
+				if r.URL.Path == "/user" {
+					_, _ = rec.WriteString(`{"user_id":1,"username":"tester","patron_status":"active_patron","plan":"Standard"}`)
+				} else {
+					_, _ = rec.WriteString(`{"movies":[
+						{"id":101,"title":"Too Few Votes","release_year":1974,"ids":{"tmdb":101},"ratings":[{"source":"imdb","value":8.2,"votes":120}]},
+						{"id":102,"title":"Too Low Rating","release_year":1974,"ids":{"tmdb":102},"ratings":[{"source":"imdb","value":5.4,"votes":9000}]},
+						{"id":103,"title":"Qualified Classic","release_year":1974,"ids":{"tmdb":103},"ratings":[{"source":"imdb","value":8.1,"votes":25000}]}
+					],"shows":[],"pagination":{"has_more":false}}`)
+				}
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	app.mu.Lock()
+	app.state.SiloBaseURL = "https://mock.silo.local"
+	app.state.SiloAPIKey = "silo-key"
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.CachedLists = []MDBListMeta{{ID: 870, Name: "Filtered List"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key"}
+	app.state.Rules[870] = &ListSyncRule{ListID: 870, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true}
+	app.mu.Unlock()
+	_, _ = app.ValidateAllCredentials(context.Background())
+
+	mux := app.buildHTTPMux()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/automate/lists/870/preview?min_votes=5000&min_imdb=7.5&year_min=1970&year_max=1980", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Candidates []AutomateCandidatePreview `json:"candidates"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode preview: %v", err)
+	}
+	if len(resp.Candidates) != 1 || resp.Candidates[0].TMDBID != 103 {
+		t.Fatalf("expected ONLY TMDB 103 passing filters, got %+v", resp.Candidates)
+	}
+}
+
+func TestAutomateWatchdogSelfHealAndOrphanCleanup(t *testing.T) {
+	var mu sync.Mutex
+	var deleted []string
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
+		case r.URL.Path == "/api/v3/movie" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`[
+				{"id":301,"title":"Orphan Tagged NoFile","year":1960,"tmdbId":8801,"hasFile":false,"tags":[42]},
+				{"id":302,"title":"Downloaded Tagged","year":1961,"tmdbId":8802,"hasFile":true,"tags":[42]},
+				{"id":303,"title":"Untagged Movie","year":1962,"tmdbId":8803,"hasFile":false,"tags":[]}
+			]`))
+		case strings.HasPrefix(r.URL.Path, "/api/v3/movie/") && r.Method == http.MethodDelete:
+			mu.Lock()
+			deleted = append(deleted, r.URL.Path)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case strings.HasPrefix(r.URL.Path, "/api/v3/queue"):
+			_, _ = w.Write([]byte(`{"records":[]}`))
+		case r.URL.Path == "/api/v3/command":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	app := newTestAppForAutomate(t)
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			if r.URL.Host == "radarr.mock.local" {
+				radarrHandler.ServeHTTP(rec, r)
+			} else {
+				_, _ = rec.WriteString(`{"items":[]}`)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	now := time.Now().UTC()
+	app.mu.Lock()
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key"}
+	app.state.AutomatePacer.CurrentListID = 555
+	app.state.AutomatePacer.SettleDeadlineAt = now.Add(-30 * time.Minute).Format(time.RFC3339)
+	app.state.AutomateUnavailableCooldowns[9999] = now.Add(-1 * time.Hour).Format(time.RFC3339)
+	app.mu.Unlock()
+
+	rep, err := app.RunAutomateWatchdog(context.Background(), "test")
+	if err != nil {
+		t.Fatalf("RunAutomateWatchdog failed: %v", err)
+	}
+	if rep.LocksCleared != 1 || rep.OrphansDeleted != 1 {
+		t.Fatalf("expected 1 stale lock cleared and 1 orphan deleted, got %+v", rep)
+	}
+	mu.Lock()
+	if len(deleted) != 1 || deleted[0] != "/api/v3/movie/301" {
+		t.Fatalf("expected ONLY tagged !hasFile orphan 301 deleted, got %v", deleted)
+	}
+	mu.Unlock()
+}
+
+func TestAutomateHouseholdWatchedModesAndGraceCleanup(t *testing.T) {
+	var mu sync.Mutex
+	ownerWatched := true
+	secondProfileWatched := false
+	var deletedFromRadarr []string
+
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v2/admin/users":
+			_, _ = w.Write([]byte(`{"items":[{"id":"u1","username":"owner"},{"id":"u2","username":"kid"}]}`))
+		case r.URL.Path == "/api/v2/admin/users/u1/profiles":
+			_, _ = w.Write([]byte(`{"items":[{"id":"p-owner","name":"Admin","is_primary":true}]}`))
+		case r.URL.Path == "/api/v2/admin/users/u2/profiles":
+			_, _ = w.Write([]byte(`{"items":[{"id":"p-kid","name":"Kid","is_primary":false}]}`))
+		case r.URL.Path == "/api/v2/catalog/items/movie-tmdb-777":
+			mu.Lock()
+			ow := ownerWatched
+			mu.Unlock()
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"content_id":"movie-tmdb-777","user_state":{"played":%v},"watch":{"completed":%v}}`, ow, ow)))
+		case r.URL.Path == "/api/v2/admin/playback-history":
+			mu.Lock()
+			sw := secondProfileWatched
+			mu.Unlock()
+			if sw {
+				_, _ = w.Write([]byte(`{"items":[{"user_id":"u2","profile_id":"p-kid","content_id":"movie-tmdb-777","completed":true,"stopped_at":"2026-06-01T10:00:00Z"}]}`))
+			} else {
+				_, _ = w.Write([]byte(`{"items":[]}`))
+			}
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
+		case r.URL.Path == "/api/v3/movie" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`[{"id":77,"title":"Watched Test","year":1971,"tmdbId":777,"hasFile":true,"tags":[42]}]`))
+		case strings.HasPrefix(r.URL.Path, "/api/v3/movie/77") && r.Method == http.MethodDelete:
+			mu.Lock()
+			deletedFromRadarr = append(deletedFromRadarr, r.URL.Path)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	app := newTestAppForAutomate(t)
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			if r.URL.Host == "radarr.mock.local" {
+				radarrHandler.ServeHTTP(rec, r)
+			} else if r.URL.Host == "mock.silo.local" {
+				siloHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	now := time.Now().UTC()
+	app.mu.Lock()
+	app.state.SiloBaseURL = "https://mock.silo.local"
+	app.state.SiloAPIKey = "silo-key"
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key"}
+	app.state.AutomateWatched = AutomateWatchedSettings{Mode: AutomateWatchedModeAllProfiles, GracePeriodHours: 3}
+	app.state.Rules[880] = &ListSyncRule{ListID: 880, Enabled: true, SiloCollectionID: "col-880", AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDeleteWatched: true}
+	app.cachedSiloProfiles = []SiloProfileRef{
+		{UserID: "u1", Username: "owner", ProfileID: "p-owner", ProfileName: "Admin", IsPrimary: true, SameAccount: true},
+		{UserID: "u2", Username: "kid", ProfileID: "p-kid", ProfileName: "Kid", IsPrimary: false, SameAccount: false},
+	}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{ID: "ord-777", ListID: 880, AutomateID: 1, Title: "Watched Test", Year: 1971, TMDBID: 777, RadarrMovieID: 77, SiloContentID: "movie-tmdb-777", Status: AutomateOrderStatusComplete, OrderedAt: now.Add(-2 * time.Hour).Format(time.RFC3339)},
+	}
+	app.mu.Unlock()
+
+	// Under all_profiles, owner watched + kid unwatched -> must NOT enter pending_delete yet.
+	_ = app.RunAutomateWatchedSweep(context.Background(), "test1")
+	app.mu.RLock()
+	st1 := app.state.AutomateOrders[0].Status
+	app.mu.RUnlock()
+	if st1 != AutomateOrderStatusComplete {
+		t.Fatalf("expected Complete while kid hasn't finished under all_profiles, got %s", st1)
+	}
+
+	// Kid finishes playback -> enters pending_delete with 3h grace.
+	mu.Lock()
+	secondProfileWatched = true
+	mu.Unlock()
+	_ = app.RunAutomateWatchedSweep(context.Background(), "test2")
+	app.mu.RLock()
+	st2 := app.state.AutomateOrders[0].Status
+	app.mu.RUnlock()
+	if st2 != AutomateOrderStatusPendingDelete {
+		t.Fatalf("expected PendingDelete once all_profiles completed, got %s", st2)
+	}
+
+	// Owner unmarks as watched before grace expires -> reverts to Complete!
+	mu.Lock()
+	ownerWatched = false
+	mu.Unlock()
+	_ = app.RunAutomateWatchedSweep(context.Background(), "test3")
+	app.mu.RLock()
+	st3 := app.state.AutomateOrders[0].Status
+	app.mu.RUnlock()
+	if st3 != AutomateOrderStatusComplete {
+		t.Fatalf("expected revert to Complete when unmarked as watched, got %s", st3)
+	}
+
+	// Mark watched again and advance Virtual Clock past 3h grace -> deletes tagged Radarr item!
+	mu.Lock()
+	ownerWatched = true
+	mu.Unlock()
+	_ = app.RunAutomateWatchedSweep(context.Background(), "test4")
+	app.mu.Lock()
+	app.state.LabClockOffsetSec = int64((4 * time.Hour).Seconds())
+	app.mu.Unlock()
+	_ = app.RunAutomateWatchedSweep(context.Background(), "lab_grace_done")
+
+	app.mu.RLock()
+	st4 := app.state.AutomateOrders[0].Status
+	app.mu.RUnlock()
+	mu.Lock()
+	nDel := len(deletedFromRadarr)
+	mu.Unlock()
+	if st4 != AutomateOrderStatusDeleted || nDel != 1 {
+		t.Fatalf("expected Deleted status and 1 Radarr delete after grace expiry, got status=%s deleted=%d", st4, nDel)
+	}
+}
+
+func TestAutomateBetaTestLabGatingAndVirtualClock(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	mux := app.buildHTTPMux()
+
+	// Production build must forbid all Test Lab endpoints with 403.
+	app.pluginVersionOverride = "1.4.0"
+	for _, ep := range []string{"/api/automate/lab/clock", "/api/automate/lab/simulate", "/api/automate/lab/delete-all-tagged"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, ep, strings.NewReader(`{}`)))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 on production build for %s, got %d", ep, rec.Code)
+		}
+	}
+
+	// Beta build allows shifting Virtual Clock & resetting it cleanly.
+	app.pluginVersionOverride = "1.4.0-beta.6"
+	shiftRec := httptest.NewRecorder()
+	mux.ServeHTTP(shiftRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clock", strings.NewReader(`{"action":"add","delta_seconds":3600}`)))
+	if shiftRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on lab clock add, got %d %s", shiftRec.Code, shiftRec.Body.String())
+	}
+	if app.state.LabClockOffsetSec != 3600 {
+		t.Fatalf("expected LabClockOffsetSec=3600, got %d", app.state.LabClockOffsetSec)
+	}
+
+	resetRec := httptest.NewRecorder()
+	mux.ServeHTTP(resetRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clock", strings.NewReader(`{"action":"reset"}`)))
+	if resetRec.Code != http.StatusOK || app.state.LabClockOffsetSec != 0 {
+		t.Fatalf("expected clock reset to 0, got code=%d offset=%d", resetRec.Code, app.state.LabClockOffsetSec)
+	}
 }
 
 func jsonMustMarshal(t *testing.T, v any) string {

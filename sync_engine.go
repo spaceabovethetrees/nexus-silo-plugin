@@ -69,6 +69,22 @@ type App struct {
 	orderMonStopCh        chan struct{}
 	orderPollMu           sync.Mutex
 	orderPollInterval     time.Duration
+	pacerStartOnce        sync.Once
+	pacerWakeCh           chan struct{}
+	pacerStopCh           chan struct{}
+	pacerRunMu            sync.Mutex
+	watchdogStartOnce     sync.Once
+	watchdogWakeCh        chan struct{}
+	watchdogStopCh        chan struct{}
+	watchdogRunMu         sync.Mutex
+	watchedStartOnce      sync.Once
+	watchedWakeCh         chan struct{}
+	watchedStopCh         chan struct{}
+	watchedRunMu          sync.Mutex
+	fillUpMu              sync.Mutex
+	siloProfilesMu        sync.RWMutex
+	cachedSiloProfiles    []SiloProfileRef
+	cachedSiloProfilesAt  time.Time
 	siloScanWaitTimeout   time.Duration
 	arrProbeMu            sync.RWMutex
 	arrProbeRunMu         sync.Mutex
@@ -112,6 +128,12 @@ func NewApp(logger hclog.Logger) *App {
 		orderMonWakeCh:        make(chan struct{}, 1),
 		orderMonStopCh:        make(chan struct{}),
 		orderPollInterval:     12 * time.Second,
+		pacerWakeCh:           make(chan struct{}, 1),
+		pacerStopCh:           make(chan struct{}),
+		watchdogWakeCh:        make(chan struct{}, 1),
+		watchdogStopCh:        make(chan struct{}),
+		watchedWakeCh:         make(chan struct{}, 1),
+		watchedStopCh:         make(chan struct{}),
 		siloScanWaitTimeout:   30 * time.Second,
 		discoverPosterCache:   make(map[int][]string),
 		discoverPosterEmptyAt: make(map[int]time.Time),
@@ -135,6 +157,9 @@ func NewApp(logger hclog.Logger) *App {
 	go app.runJobWorker()
 	app.StartInternalScheduler()
 	app.StartAutomateOrderMonitor()
+	app.StartAutomatePacer()
+	app.StartAutomateWatchdog()
+	app.StartAutomateWatchedMonitor()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -671,6 +696,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		tmdbSeries := make(map[string]string)
 		tvdbSeries := make(map[string]string)
 		imdbAny := make(map[string]string)
+		titleYearMovie := make(map[string]string)
 
 		for _, ci := range catalog {
 			if len(allowedLibs) > 0 {
@@ -685,8 +711,15 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 					continue
 				}
 			}
-			if ci.Type == "movie" && ci.TMDBID != "" {
-				tmdbMovie[ci.TMDBID] = ci.ContentID
+			if ci.Type == "movie" {
+				if ci.TMDBID != "" {
+					tmdbMovie[ci.TMDBID] = ci.ContentID
+				}
+				if k := catalogTitleYearKey(ci.Title, ci.Year); k != "" {
+					if _, exists := titleYearMovie[k]; !exists {
+						titleYearMovie[k] = ci.ContentID
+					}
+				}
 			}
 			if ci.Type == "series" {
 				if ci.TMDBID != "" {
@@ -729,6 +762,11 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			}
 			if matchedID == "" && imdbVal != "" {
 				matchedID = imdbAny[imdbVal]
+			}
+			if matchedID == "" && entry.MediaType == "movie" {
+				if k := catalogTitleYearKey(entry.Title, entry.ReleaseYear); k != "" {
+					matchedID = titleYearMovie[k]
+				}
 			}
 			if matchedID != "" && !seenContent[matchedID] {
 				seenContent[matchedID] = true

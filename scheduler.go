@@ -41,11 +41,7 @@ func (a *App) scheduleIntervalLocked() int {
 }
 
 func (a *App) hasActiveAutomateTakeoverLocked() bool {
-	for _, r := range a.state.Rules {
-		if r != nil && r.AutomateEnabled && r.AutomateConfigured {
-			return true
-		}
-	}
+	// Track 1 (Collection Sync) and Track 2 (Automate Pacer) are strictly decoupled.
 	return false
 }
 
@@ -271,9 +267,6 @@ func (a *App) runScheduledTickIfDue(ctx context.Context, now time.Time) error {
 
 	if err := a.SyncAllEnabled(ctx, 0, "scheduled"); err != nil {
 		return err
-	}
-	if takeover {
-		_, _ = a.RunAutomateCycle(ctx, "scheduled")
 	}
 	return nil
 }
