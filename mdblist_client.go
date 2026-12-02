@@ -438,7 +438,7 @@ func (a *App) fetchListPreviewPostersForMeta(ctx context.Context, meta MDBListMe
 	q := url.Values{}
 	q.Set("offset", "0")
 	q.Set("limit", strconv.Itoa(reqLimit))
-	q.Set("append_to_response", "poster")
+	q.Set("append_to_response", "ratings,poster")
 	q.Set("custom_artwork", "true")
 	if scope != "" && isOfficialMeta(meta) {
 		q.Set("mediatype", scope)
@@ -452,19 +452,17 @@ func (a *App) fetchListPreviewPostersForMeta(ctx context.Context, meta MDBListMe
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return nil, 0, err
 	}
-	var entries []mdblistEntry
+	var rawMovies, rawShows, entries []mdblistEntry
 	if scope != "show" {
+		rawMovies = page.Movies
 		entries = append(entries, page.Movies...)
 	}
 	if scope != "movie" {
+		rawShows = page.Shows
 		entries = append(entries, page.Shows...)
 	}
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].Rank == entries[j].Rank {
-			return i < j
-		}
-		return entries[i].Rank < entries[j].Rank
-	})
+	rankDesc := detectRankDescending(rawMovies, rawShows, entries)
+	sortByDetectedRank(entries, rankDesc)
 	total := page.Pagination.Total
 	if total == 0 || scope != "" {
 		total = len(entries)
@@ -947,7 +945,7 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 				ListID:         l.ID,
 				Enabled:        false,
 				LibraryIDs:     defaultLibIDs,
-				PreserveOrder:  true,
+				SortOrder:      SortOrderMDBListDefault,
 				HideWhenEmpty:  false,
 				MaxItems:       0,
 				LastTotalCount: l.Items,
@@ -965,7 +963,17 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 }
 
 func (a *App) fetchMDBListItemsForMeta(ctx context.Context, meta MDBListMeta, maxItems int) ([]mdblistEntry, []string, error) {
+	return a.fetchMDBListItemsInternal(ctx, meta, maxItems, SortOrderMDBListDefault, "manual", maxItems > 0)
+}
+
+func (a *App) fetchMDBListItemsForMetaSorted(ctx context.Context, meta MDBListMeta, maxItems int, sortOrder string, trigger string) ([]mdblistEntry, []string, error) {
+	return a.fetchMDBListItemsInternal(ctx, meta, maxItems, sortOrder, trigger, false)
+}
+
+func (a *App) fetchMDBListItemsInternal(ctx context.Context, meta MDBListMeta, maxItems int, sortOrder string, trigger string, stopEarlyOnCap bool) ([]mdblistEntry, []string, error) {
 	var collected []mdblistEntry
+	var rawMoviesEdges []mdblistEntry
+	var rawShowsEdges []mdblistEntry
 	offset := 0
 	pageSize := 1000
 	endpoint := resolveListItemsEndpoint(meta)
@@ -978,7 +986,7 @@ func (a *App) fetchMDBListItemsForMeta(ctx context.Context, meta MDBListMeta, ma
 		q := url.Values{}
 		q.Set("offset", strconv.Itoa(offset))
 		q.Set("limit", strconv.Itoa(pageSize))
-		q.Set("append_to_response", "poster")
+		q.Set("append_to_response", "ratings,poster")
 		q.Set("custom_artwork", "true")
 		if scope != "" {
 			q.Set("mediatype", scope)
@@ -995,35 +1003,115 @@ func (a *App) fetchMDBListItemsForMeta(ctx context.Context, meta MDBListMeta, ma
 		}
 
 		if scope != "show" {
-			for _, m := range page.Movies {
+			for idx, m := range page.Movies {
 				m.MediaType = "movie"
 				collected = append(collected, m)
+				if len(rawMoviesEdges) == 0 && idx == 0 {
+					rawMoviesEdges = append(rawMoviesEdges, m)
+				}
+			}
+			if len(page.Movies) > 0 {
+				last := page.Movies[len(page.Movies)-1]
+				last.MediaType = "movie"
+				if len(rawMoviesEdges) == 1 {
+					if len(page.Movies) > 1 {
+						rawMoviesEdges = append(rawMoviesEdges, last)
+					}
+				} else if len(rawMoviesEdges) >= 2 {
+					rawMoviesEdges[1] = last
+				}
 			}
 		}
 		if scope != "movie" {
-			for _, s := range page.Shows {
+			for idx, s := range page.Shows {
 				s.MediaType = "series"
 				collected = append(collected, s)
+				if len(rawShowsEdges) == 0 && idx == 0 {
+					rawShowsEdges = append(rawShowsEdges, s)
+				}
+			}
+			if len(page.Shows) > 0 {
+				last := page.Shows[len(page.Shows)-1]
+				last.MediaType = "series"
+				if len(rawShowsEdges) == 1 {
+					if len(page.Shows) > 1 {
+						rawShowsEdges = append(rawShowsEdges, last)
+					}
+				} else if len(rawShowsEdges) >= 2 {
+					rawShowsEdges[1] = last
+				}
 			}
 		}
 
-		if (maxItems > 0 && len(collected) >= maxItems) || !page.Pagination.HasMore || (len(page.Movies)+len(page.Shows) == 0) {
+		if (stopEarlyOnCap && maxItems > 0 && len(collected) >= maxItems) || !page.Pagination.HasMore || (len(page.Movies)+len(page.Shows) == 0) {
 			break
 		}
 		offset += pageSize
 	}
 
-	sort.SliceStable(collected, func(i, j int) bool {
-		if collected[i].Rank == collected[j].Rank {
-			return i < j
-		}
-		return collected[i].Rank < collected[j].Rank
-	})
+	rankDesc := detectRankDescending(rawMoviesEdges, rawShowsEdges, collected)
+	effectiveSort := NormalizeSortOrder(sortOrder)
+	if effectiveSort == SortOrderRandom && strings.EqualFold(strings.TrimSpace(trigger), "event") {
+		effectiveSort = SortOrderMDBListDefault
+	}
+	a.sortMDBListEntriesWithHint(ctx, collected, effectiveSort, &rankDesc)
 
 	if maxItems > 0 && len(collected) > maxItems {
 		collected = collected[:maxItems]
 	}
 	return collected, extractPreviewPosters(collected, 5), nil
+}
+
+// RefreshPreviewPostersForList fetches, sorts, and persists the 5 mini-cover posters for a single list.
+func (a *App) RefreshPreviewPostersForList(ctx context.Context, listID int, sortOrder string) ([]string, error) {
+	a.mu.RLock()
+	var meta MDBListMeta
+	var hasMeta bool
+	for _, cl := range a.state.CachedLists {
+		if cl.ID == listID {
+			meta = cl
+			hasMeta = true
+			break
+		}
+	}
+	maxItems := 0
+	if rule, ok := a.state.Rules[listID]; ok && rule != nil {
+		maxItems = rule.MaxItems
+		if strings.TrimSpace(sortOrder) == "" {
+			sortOrder = rule.SortOrder
+		}
+	}
+	a.mu.RUnlock()
+
+	if !hasMeta {
+		meta = MDBListMeta{ID: listID, Category: "own"}
+		if listID == WatchlistListID {
+			meta.Category = "watchlist"
+		}
+	}
+
+	entries, posters, err := a.fetchMDBListItemsForMetaSorted(ctx, meta, maxItems, sortOrder, "manual")
+	if err != nil {
+		return nil, err
+	}
+
+	a.mu.Lock()
+	for i := range a.state.CachedLists {
+		if a.state.CachedLists[i].ID == listID {
+			a.state.CachedLists[i].PreviewPosters = posters
+			if listID == WatchlistListID && len(entries) > 0 {
+				a.state.CachedLists[i].Items = len(entries)
+			}
+			break
+		}
+	}
+	if r, ok := a.state.Rules[listID]; ok && r != nil && len(entries) > 0 {
+		r.LastTotalCount = len(entries)
+	}
+	_ = a.saveStateLocked()
+	a.mu.Unlock()
+
+	return posters, nil
 }
 
 const (
@@ -2423,7 +2511,7 @@ func (a *App) saveOfficialDiscoverList(ctx context.Context, reqMeta MDBListMeta,
 			ListID:         synthID,
 			Enabled:        false,
 			LibraryIDs:     defaultLibIDs,
-			PreserveOrder:  true,
+			SortOrder:      SortOrderMDBListDefault,
 			HideWhenEmpty:  false,
 			MaxItems:       0,
 			LastTotalCount: entry.Items,
@@ -2516,7 +2604,7 @@ func (a *App) saveLikedDiscoverList(ctx context.Context, listID int) error {
 				ListID:         l.ID,
 				Enabled:        false,
 				LibraryIDs:     defaultLibIDs,
-				PreserveOrder:  true,
+				SortOrder:      SortOrderMDBListDefault,
 				HideWhenEmpty:  false,
 				MaxItems:       0,
 				LastTotalCount: l.Items,

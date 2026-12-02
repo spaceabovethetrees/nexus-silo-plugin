@@ -25,6 +25,8 @@ const (
 	tmdbTextlessMaxCache     = 2000
 	tmdbGenreCacheTTL        = 24 * time.Hour
 	tmdbTitlePostersTTL      = 6 * time.Hour
+	tmdbTVAirTTL             = 6 * time.Hour
+	tmdbTVAirMaxCache        = 2000
 	tmdbBackdropMinCount     = 30
 	tmdbBackdropMaxCount     = 50
 	tmdbTextlessWorkers      = 8
@@ -34,6 +36,12 @@ const (
 type tmdbTextlessEntry struct {
 	URL      string
 	CachedAt time.Time
+}
+
+type tmdbTVAirEntry struct {
+	LastAirDate string
+	NextAirDate string
+	CachedAt    time.Time
 }
 
 type tmdbGenreCacheEntry struct {
@@ -1019,4 +1027,114 @@ func (a *App) GetTMDBTitlePosters(ctx context.Context, mediaType string, tmdbID 
 		shuffleStringSlice(out)
 	}
 	return out, nil
+}
+
+// resolveTMDBTVAirDates fetches and caches last_air_date and next_episode_to_air.air_date for a TV show via TMDB v3.
+func (a *App) resolveTMDBTVAirDates(ctx context.Context, tmdbID int) (lastAirDate string, nextAirDate string) {
+	if tmdbID <= 0 || a.tmdbAPIKey() == "" {
+		return "", ""
+	}
+
+	a.tmdbTVAirMu.RLock()
+	if a.tmdbTVAirCache != nil {
+		if ent, ok := a.tmdbTVAirCache[tmdbID]; ok && time.Since(ent.CachedAt) < tmdbTVAirTTL {
+			a.tmdbTVAirMu.RUnlock()
+			return ent.LastAirDate, ent.NextAirDate
+		}
+	}
+	a.tmdbTVAirMu.RUnlock()
+
+	reqCtx, cancel := context.WithTimeout(ctx, tmdbRequestTimeout)
+	raw, err := a.tmdbGET(reqCtx, fmt.Sprintf("/tv/%d", tmdbID), nil)
+	cancel()
+
+	if err == nil {
+		var details struct {
+			LastAirDate      string `json:"last_air_date"`
+			NextEpisodeToAir *struct {
+				AirDate string `json:"air_date"`
+			} `json:"next_episode_to_air"`
+		}
+		if json.Unmarshal(raw, &details) == nil {
+			lastAirDate = strings.TrimSpace(details.LastAirDate)
+			if details.NextEpisodeToAir != nil {
+				nextAirDate = strings.TrimSpace(details.NextEpisodeToAir.AirDate)
+			}
+		}
+	}
+
+	if err == nil || ctx.Err() == nil {
+		a.tmdbTVAirMu.Lock()
+		if a.tmdbTVAirCache == nil {
+			a.tmdbTVAirCache = make(map[int]tmdbTVAirEntry)
+		}
+		if len(a.tmdbTVAirCache) >= tmdbTVAirMaxCache {
+			for k := range a.tmdbTVAirCache {
+				delete(a.tmdbTVAirCache, k)
+				break
+			}
+		}
+		a.tmdbTVAirCache[tmdbID] = tmdbTVAirEntry{
+			LastAirDate: lastAirDate,
+			NextAirDate: nextAirDate,
+			CachedAt:    time.Now(),
+		}
+		a.tmdbTVAirMu.Unlock()
+	}
+
+	return lastAirDate, nextAirDate
+}
+
+// resolveBatchTMDBTVAirDates concurrently resolves TMDB last_air_date and next_episode_to_air.air_date for TV entries.
+func (a *App) resolveBatchTMDBTVAirDates(ctx context.Context, entries []mdblistEntry) map[int]tmdbTVAirEntry {
+	out := make(map[int]tmdbTVAirEntry)
+	if a.tmdbAPIKey() == "" || len(entries) == 0 {
+		return out
+	}
+
+	seen := make(map[int]bool)
+	var queue []int
+	for _, entry := range entries {
+		mt, tid := entryTMDBKey(entry)
+		if mt != "tv" || tid <= 0 || seen[tid] {
+			continue
+		}
+		seen[tid] = true
+		queue = append(queue, tid)
+	}
+	if len(queue) == 0 {
+		return out
+	}
+
+	jobs := make(chan int, len(queue))
+	for _, id := range queue {
+		jobs <- id
+	}
+	close(jobs)
+
+	workers := tmdbTextlessWorkers
+	if len(queue) < workers {
+		workers = len(queue)
+	}
+
+	var (
+		wg sync.WaitGroup
+		mu sync.Mutex
+	)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for tid := range jobs {
+				lastAir, nextAir := a.resolveTMDBTVAirDates(ctx, tid)
+				if lastAir != "" || nextAir != "" {
+					mu.Lock()
+					out[tid] = tmdbTVAirEntry{LastAirDate: lastAir, NextAirDate: nextAir}
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return out
 }

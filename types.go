@@ -426,7 +426,7 @@ type ListSyncRule struct {
 	Description            string        `json:"description"`
 	LastSyncedDescription  string        `json:"last_synced_description,omitempty"`
 	LibraryIDs             []string      `json:"library_ids"`
-	PreserveOrder          bool          `json:"preserve_order"`
+	SortOrder              string        `json:"sort_order"`
 	HideWhenEmpty          bool          `json:"hide_when_empty"`
 	MaxItems               int           `json:"max_items"`
 	SiloCollectionID       string        `json:"silo_collection_id"`
@@ -577,16 +577,28 @@ type JobStatus struct {
 	LastError string `json:"last_error"`
 }
 
+type mdblistRating struct {
+	Source string   `json:"source"`
+	Value  *float64 `json:"value"`
+	Score  *float64 `json:"score"`
+	Votes  *int64   `json:"votes"`
+}
+
 type mdblistEntry struct {
-	ID        int    `json:"id"`
-	TMDBID    int    `json:"tmdb_id,omitempty"`
-	MediaType string `json:"mediatype"`
-	IMDBID    string `json:"imdb_id"`
-	TVDBID    int    `json:"tvdb_id"`
-	Title     string `json:"title"`
-	Rank      int    `json:"rank"`
-	Poster    string `json:"poster,omitempty"`
-	IDs       struct {
+	ID          int             `json:"id"`
+	TMDBID      int             `json:"tmdb_id,omitempty"`
+	MediaType   string          `json:"mediatype"`
+	IMDBID      string          `json:"imdb_id"`
+	TVDBID      int             `json:"tvdb_id"`
+	Title       string          `json:"title"`
+	Rank        int             `json:"rank"`
+	Poster      string          `json:"poster,omitempty"`
+	ReleaseDate string          `json:"release_date,omitempty"`
+	ReleaseYear int             `json:"release_year,omitempty"`
+	Runtime     int             `json:"runtime,omitempty"`
+	AddedAt     string          `json:"added_at,omitempty"`
+	Ratings     []mdblistRating `json:"ratings,omitempty"`
+	IDs         struct {
 		TMDB int    `json:"tmdb"`
 		IMDB string `json:"imdb"`
 		TVDB int    `json:"tvdb"`

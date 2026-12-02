@@ -247,6 +247,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		incoming.SortOrder = NormalizeSortOrder(incoming.SortOrder)
 		incomingDesc := sanitizeRuleDescription(incoming.Description)
 		incoming.PosterText = strings.TrimSpace(incoming.PosterText)
 		if incoming.PosterCustom != nil {
@@ -310,8 +311,32 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			return
 		}
 
-		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated rule for list #%d (enabled=%v, libs=%v)", incoming.ListID, incoming.Enabled, incoming.LibraryIDs), "")
+		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated rule for list #%d (enabled=%v, sort_order=%s, libs=%v)", incoming.ListID, incoming.Enabled, incoming.SortOrder, incoming.LibraryIDs), "")
 		w.WriteHeader(http.StatusNoContent)
+	})
+
+	mux.HandleFunc("POST /api/lists/preview-posters", func(w http.ResponseWriter, r *http.Request) {
+		listID, err := strconv.Atoi(r.URL.Query().Get("list_id"))
+		if err != nil || listID == 0 {
+			http.Error(w, "invalid list_id", http.StatusBadRequest)
+			return
+		}
+		sortOrder := strings.TrimSpace(r.URL.Query().Get("sort_order"))
+		posters, err := a.RefreshPreviewPostersForList(r.Context(), listID, sortOrder)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if posters == nil {
+			posters = []string{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":              true,
+			"list_id":         listID,
+			"preview_posters": posters,
+		})
 	})
 
 	mux.HandleFunc("POST /api/sync", func(w http.ResponseWriter, r *http.Request) {

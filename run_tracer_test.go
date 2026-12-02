@@ -309,8 +309,8 @@ func TestDryRunModeSuppressesSiloMutationsAndLiveSettingsToggle(t *testing.T) {
 		{ID: 102, Name: "New Simulated List", Category: "own"},
 	}
 	app.state.Rules = map[int]*ListSyncRule{
-		101: {ListID: 101, Enabled: true, LibraryIDs: []string{"lib1"}, PreserveOrder: true, SiloCollectionID: "col-existing-101"},
-		102: {ListID: 102, Enabled: true, LibraryIDs: []string{"lib1"}, PreserveOrder: true},
+		101: {ListID: 101, Enabled: true, LibraryIDs: []string{"lib1"}, SortOrder: SortOrderMDBListDefault, SiloCollectionID: "col-existing-101"},
+		102: {ListID: 102, Enabled: true, LibraryIDs: []string{"lib1"}, SortOrder: SortOrderMDBListDefault},
 	}
 	app.mu.Unlock()
 

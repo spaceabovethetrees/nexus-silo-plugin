@@ -740,14 +740,58 @@ select:focus {
 .list-top {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 14px;
+}
+
+.list-top-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .list-card-actions {
   display: flex;
   gap: 10px;
   align-items: center;
+  justify-content: flex-end;
+}
+
+.list-sort-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 260px;
+  max-width: 100%;
+}
+
+.list-sort-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  text-align: right;
+}
+
+.list-sort-select {
+  width: 100%;
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.list-sort-select:hover,
+.list-sort-select:focus {
+  border-color: var(--muted-foreground);
 }
 
 .list-title-row {
@@ -1054,98 +1098,6 @@ select:focus {
 
 .desc-textarea:focus {
   border-color: var(--muted-foreground);
-}
-
-.toggle-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.info-icon-btn {
-  width: 18px;
-  height: 18px;
-  min-width: 18px;
-  padding: 0;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  background: var(--secondary);
-  color: var(--muted-foreground);
-  border: 1px solid var(--border);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.info-icon-btn:hover,
-.info-icon-btn:focus-visible {
-  background: var(--surface-raised);
-  color: var(--foreground);
-  border-color: var(--muted-foreground);
-  outline: none;
-}
-
-.info-icon-btn.warn {
-  color: var(--warning);
-  border-color: rgba(234, 179, 8, 0.55);
-  background: rgba(234, 179, 8, 0.14);
-}
-
-.info-icon-btn.warn:hover,
-.info-icon-btn.warn:focus-visible {
-  color: var(--warning);
-  border-color: var(--warning);
-  background: rgba(234, 179, 8, 0.22);
-}
-
-.order-popover {
-  position: fixed;
-  z-index: 120;
-  width: min(360px, calc(100vw - 24px));
-  background: var(--menu-bg);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px 14px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-  color: var(--foreground);
-  font-size: 12px;
-  line-height: 1.45;
-  display: none;
-}
-
-.order-popover.open {
-  display: block;
-}
-
-.order-popover-rec {
-  font-weight: 700;
-  color: var(--success);
-  background: rgba(34, 197, 94, 0.1);
-  border: 1px solid rgba(34, 197, 94, 0.28);
-  border-radius: 7px;
-  padding: 6px 8px;
-  margin-bottom: 9px;
-  font-size: 11.5px;
-}
-
-.order-popover-head {
-  font-weight: 700;
-  font-size: 12.5px;
-  margin-bottom: 6px;
-  color: var(--foreground);
-}
-
-.order-popover-list {
-  margin: 0;
-  padding-inline-start: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--secondary-foreground);
 }
 
 /* Silo-style Library Dropdown with Checkmarks */
@@ -4086,6 +4038,16 @@ html.light .badge.likes {
   .list-top {
     flex-direction: column;
     align-items: stretch;
+  }
+  .list-top-right {
+    align-items: stretch;
+    width: 100%;
+  }
+  .list-sort-box {
+    width: 100%;
+  }
+  .list-sort-label {
+    text-align: left;
   }
   .list-top-main {
     gap: 12px;

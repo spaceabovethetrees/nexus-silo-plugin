@@ -52,11 +52,46 @@ func (a *App) loadState() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	raw, err := os.ReadFile(a.statePath)
+	var legacyRules map[int]struct {
+		PreserveOrder *bool  `json:"preserve_order"`
+		SortOrder     string `json:"sort_order"`
+	}
 	if err == nil {
 		_ = json.Unmarshal(raw, &a.state)
+		var probe struct {
+			Rules map[int]struct {
+				PreserveOrder *bool  `json:"preserve_order"`
+				SortOrder     string `json:"sort_order"`
+			} `json:"rules"`
+		}
+		_ = json.Unmarshal(raw, &probe)
+		legacyRules = probe.Rules
 	}
 	if a.state.Rules == nil {
 		a.state.Rules = make(map[int]*ListSyncRule)
+	}
+	migrated := false
+	for id, r := range a.state.Rules {
+		if r == nil {
+			continue
+		}
+		if strings.TrimSpace(r.SortOrder) == "" {
+			if leg, ok := legacyRules[id]; ok && leg.PreserveOrder != nil && !*leg.PreserveOrder {
+				r.SortOrder = SortOrderSiloKeep
+			} else {
+				r.SortOrder = SortOrderMDBListDefault
+			}
+			migrated = true
+		} else {
+			norm := NormalizeSortOrder(r.SortOrder)
+			if norm != r.SortOrder {
+				r.SortOrder = norm
+				migrated = true
+			}
+		}
+	}
+	if migrated && err == nil {
+		_ = a.saveStateLocked()
 	}
 	if a.state.SiloBaseURL == "" {
 		a.state.SiloBaseURL = "http://127.0.0.1:8091"

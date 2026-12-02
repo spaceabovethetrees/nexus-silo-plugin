@@ -1690,7 +1690,7 @@ func TestTwoWayCollectionDescriptionSyncAndBoilerplateCleanup(t *testing.T) {
 
 	// 3. Clearing via PUT /api/rules sets PendingDescriptionPush and restores upstream description on sync.
 	mux := app.buildHTTPMux()
-	req := httptest.NewRequest(http.MethodPut, "/api/rules", strings.NewReader(`{"list_id":101,"enabled":true,"custom_title":"","description":"","library_ids":["lib-1"],"preserve_order":true}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/rules", strings.NewReader(`{"list_id":101,"enabled":true,"custom_title":"","description":"","library_ids":["lib-1"],"sort_order":"mdblist_default"}`))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {

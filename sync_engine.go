@@ -35,6 +35,8 @@ type App struct {
 	tmdbGenreLoaded       bool
 	tmdbTitlePostersMu    sync.RWMutex
 	tmdbTitlePostersCache map[string]tmdbTitlePostersEntry
+	tmdbTVAirMu           sync.RWMutex
+	tmdbTVAirCache        map[int]tmdbTVAirEntry
 	startupPosterOnce     sync.Once
 	statePath             string
 	logPath               string
@@ -95,6 +97,7 @@ func NewApp(logger hclog.Logger) *App {
 		tmdbTextlessCache:     make(map[string]tmdbTextlessEntry),
 		tmdbGenreCache:        make(map[string]tmdbGenreCacheEntry),
 		tmdbTitlePostersCache: make(map[string]tmdbTitlePostersEntry),
+		tmdbTVAirCache:        make(map[int]tmdbTVAirEntry),
 		probedEmptyCount:      make(map[string]int),
 		cacheEpoch:            1,
 		state: PluginState{
@@ -312,6 +315,98 @@ func sameOrderedIDs(a, b []string) bool {
 	return true
 }
 
+func positionsContiguous(positions []int) bool {
+	for idx, pos := range positions {
+		if pos != idx {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) siloPutOrderWithRetry(ctx context.Context, trace *RunTrace, colID string, ids []string) error {
+	path := fmt.Sprintf("/api/v2/admin/collections/%s/items/order", colID)
+	payload := map[string]any{"ordered_ids": ids}
+	headers := map[string]string{"If-Match": "*"}
+	var lastErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		_, code, err := a.siloRequestWithTrace(ctx, trace, http.MethodPut, path, payload, headers)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if code == http.StatusTooManyRequests {
+			time.Sleep(1100 * time.Millisecond)
+			continue
+		}
+		if code >= 400 && code < 500 {
+			return err
+		}
+		time.Sleep(time.Duration(attempt+1) * 150 * time.Millisecond)
+	}
+	return lastErr
+}
+
+func (a *App) applyCollectionOrder(ctx context.Context, trace *RunTrace, colID, title string, listID int, sortOrder string, orderedContentIDs []string, memberPos map[string]int) {
+	if len(orderedContentIDs) <= 1 || sortOrder == SortOrderSiloKeep {
+		return
+	}
+	if len(orderedContentIDs) <= 200 {
+		if err := a.siloPutOrderWithRetry(ctx, trace, colID, orderedContentIDs); err != nil {
+			trace.Warn(fmt.Sprintf("Failed applying %s order for '%s' (#%d)", sortOrder, title, listID), err.Error())
+			return
+		}
+		trace.Step(
+			fmt.Sprintf("Applied %s ordering for '%s' (#%d, %d items)", sortOrder, title, listID, len(orderedContentIDs)),
+			fmt.Sprintf("sort_order=%s count=%d", sortOrder, len(orderedContentIDs)),
+		)
+		return
+	}
+
+	// Attempt full batch order first (Silo v2 requires ordered_ids to include every member).
+	if err := a.siloPutOrderWithRetry(ctx, trace, colID, orderedContentIDs); err == nil {
+		trace.Step(
+			fmt.Sprintf("Applied %s ordering for '%s' (#%d, %d items including %d at 200+)", sortOrder, title, listID, len(orderedContentIDs), len(orderedContentIDs)-200),
+			fmt.Sprintf("sort_order=%s total=%d over_200=%d mode=full_batch", sortOrder, len(orderedContentIDs), len(orderedContentIDs)-200),
+		)
+		return
+	}
+
+	// Fallback for servers that cap /items/order at 200 items: batch first 200 + position >= 200 individually.
+	if err := a.siloPutOrderWithRetry(ctx, trace, colID, orderedContentIDs[:200]); err != nil {
+		trace.Warn(fmt.Sprintf("Failed batch ordering first 200 items for '%s' (#%d)", title, listID), err.Error())
+	}
+	updatedTail := 0
+	skippedTail := 0
+	for idx := 200; idx < len(orderedContentIDs); idx++ {
+		cid := orderedContentIDs[idx]
+		if curPos, ok := memberPos[cid]; ok && curPos == idx {
+			skippedTail++
+			continue
+		}
+		for attempt := 0; attempt < 5; attempt++ {
+			_, code, putErr := a.siloRequestWithTrace(ctx, trace, http.MethodPut, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, cid), map[string]any{
+				"position": idx,
+			}, map[string]string{
+				"If-Match": "*",
+			})
+			if putErr == nil {
+				updatedTail++
+				break
+			}
+			if code == http.StatusTooManyRequests {
+				time.Sleep(1100 * time.Millisecond)
+				continue
+			}
+			time.Sleep(time.Duration(attempt+1) * 120 * time.Millisecond)
+		}
+	}
+	trace.Step(
+		fmt.Sprintf("Applied %s ordering for '%s' (#%d, first 200 batch + %d/%d items at 200+)", sortOrder, title, listID, updatedTail, len(orderedContentIDs)-200),
+		fmt.Sprintf("sort_order=%s total=%d updated_200_plus=%d skipped_200_plus=%d mode=split_200_plus", sortOrder, len(orderedContentIDs), updatedTail, skippedTail),
+	)
+}
+
 func isDuplicateCollectionTitleError(err error) bool {
 	if err == nil {
 		return false
@@ -526,8 +621,10 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			meta = MDBListMeta{ID: rule.ListID, Category: category}
 		}
 
+		sortOrder := NormalizeSortOrder(rule.SortOrder)
+
 		fetchStart := time.Now()
-		items, posters, err := a.fetchMDBListItemsForMeta(ctx, meta, rule.MaxItems)
+		items, posters, err := a.fetchMDBListItemsForMetaSorted(ctx, meta, rule.MaxItems, sortOrder, trigger)
 		fetchDur := time.Since(fetchStart).Milliseconds()
 		if err != nil {
 			trace.APICall("MDBLIST", http.MethodGet, fmt.Sprintf("/lists/%d/items", rule.ListID), 0, fetchDur, err)
@@ -614,13 +711,13 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		trace.EvalRule(
 			fmt.Sprintf("list:%d:%s", rule.ListID, title),
 			len(orderedContentIDs) > 0,
-			fmt.Sprintf("matched %d/%d items against Silo libraries %v", len(orderedContentIDs), len(items), rule.LibraryIDs),
+			fmt.Sprintf("matched %d/%d items against Silo libraries %v (sort_order=%s)", len(orderedContentIDs), len(items), rule.LibraryIDs, sortOrder),
 			map[string]any{
 				"list_id":         rule.ListID,
 				"title":           title,
 				"matched":         len(orderedContentIDs),
 				"total":           len(items),
-				"preserve_order":  rule.PreserveOrder,
+				"sort_order":      sortOrder,
 				"hide_when_empty": rule.HideWhenEmpty,
 			},
 		)
@@ -658,12 +755,16 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 
 		if dryRun {
 			if colID == "" {
-				trace.DryRunAction("CREATE_COLLECTION", title, fmt.Sprintf("list=#%d visibility=%s libs=%v matched=%d/%d", rule.ListID, visibility, rule.LibraryIDs, len(orderedContentIDs), len(items)))
+				trace.DryRunAction("CREATE_COLLECTION", title, fmt.Sprintf("list=#%d visibility=%s libs=%v matched=%d/%d sort_order=%s", rule.ListID, visibility, rule.LibraryIDs, len(orderedContentIDs), len(items), sortOrder))
 				if len(orderedContentIDs) > 0 {
 					trace.DryRunAction("ADD_ITEMS", title, fmt.Sprintf("would add %d items", len(orderedContentIDs)))
 				}
-				if rule.PreserveOrder && len(orderedContentIDs) > 1 && len(orderedContentIDs) <= 200 {
-					trace.DryRunAction("REORDER_ITEMS", title, fmt.Sprintf("would apply MDBList rank order (%d items)", len(orderedContentIDs)))
+				if sortOrder != SortOrderSiloKeep && len(orderedContentIDs) > 1 {
+					if len(orderedContentIDs) > 200 {
+						trace.DryRunAction("REORDER_ITEMS", title, fmt.Sprintf("would apply sort_order=%s (%d items, including %d at 200+)", sortOrder, len(orderedContentIDs), len(orderedContentIDs)-200))
+					} else {
+						trace.DryRunAction("REORDER_ITEMS", title, fmt.Sprintf("would apply sort_order=%s (%d items)", sortOrder, len(orderedContentIDs)))
+					}
 				}
 				_ = a.syncCollectionPosterIfNeededWithTrace(ctx, trace, rule.ListID, meta, hasMeta, "dry-run", true, false, true)
 				a.recordDryRunRuleStatus(rule.ListID, category, len(orderedContentIDs), len(items), posters, fmt.Sprintf("Dry-Run (+%d, -0)", len(orderedContentIDs)))
@@ -671,8 +772,10 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 				continue
 			}
 
-			trace.DryRunAction("UPDATE_COLLECTION", title, fmt.Sprintf("collection=%s list=#%d visibility=%s libs=%v", colID, rule.ListID, visibility, rule.LibraryIDs))
+			trace.DryRunAction("UPDATE_COLLECTION", title, fmt.Sprintf("collection=%s list=#%d visibility=%s libs=%v sort_order=%s", colID, rule.ListID, visibility, rule.LibraryIDs, sortOrder))
 			var allMemberIDs []string
+			var allMemberPositions []int
+			hasAllPositions := true
 			memberCursor := ""
 			membersOK := true
 			for {
@@ -689,6 +792,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 				var members struct {
 					Items []struct {
 						MediaItemID string `json:"media_item_id"`
+						Position    *int   `json:"position"`
 					} `json:"items"`
 					Page struct {
 						NextCursor string `json:"next_cursor"`
@@ -698,11 +802,20 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 				_ = json.Unmarshal(membersRaw, &members)
 				for _, m := range members.Items {
 					allMemberIDs = append(allMemberIDs, m.MediaItemID)
+					if m.Position != nil {
+						allMemberPositions = append(allMemberPositions, *m.Position)
+					} else {
+						hasAllPositions = false
+					}
 				}
 				if !members.Page.HasMore || members.Page.NextCursor == "" {
 					break
 				}
 				memberCursor = members.Page.NextCursor
+			}
+
+			if sortOrder == SortOrderRandom && trigger == "event" && membersOK && len(allMemberIDs) > 0 {
+				orderedContentIDs = mergeRandomEventSyncOrder(allMemberIDs, orderedContentIDs)
 			}
 
 			simAdded, simRemoved := 0, 0
@@ -725,8 +838,13 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 				if simAdded > 0 {
 					trace.DryRunAction("ADD_ITEMS", title, fmt.Sprintf("collection=%s would add %d items", colID, simAdded))
 				}
-				if rule.PreserveOrder && len(orderedContentIDs) > 1 && len(orderedContentIDs) <= 200 && (simAdded > 0 || simRemoved > 0 || !sameOrderedIDs(allMemberIDs, orderedContentIDs)) {
-					trace.DryRunAction("REORDER_ITEMS", title, fmt.Sprintf("collection=%s would reorder %d items", colID, len(orderedContentIDs)))
+				posMismatch := hasAllPositions && !positionsContiguous(allMemberPositions)
+				if sortOrder != SortOrderSiloKeep && len(orderedContentIDs) > 1 && (simAdded > 0 || simRemoved > 0 || !sameOrderedIDs(allMemberIDs, orderedContentIDs) || posMismatch) {
+					if len(orderedContentIDs) > 200 {
+						trace.DryRunAction("REORDER_ITEMS", title, fmt.Sprintf("collection=%s sort_order=%s would reorder %d items (including %d at 200+)", colID, sortOrder, len(orderedContentIDs), len(orderedContentIDs)-200))
+					} else {
+						trace.DryRunAction("REORDER_ITEMS", title, fmt.Sprintf("collection=%s sort_order=%s would reorder %d items", colID, sortOrder, len(orderedContentIDs)))
+					}
 				}
 			}
 			_ = a.syncCollectionPosterIfNeededWithTrace(ctx, trace, rule.ListID, meta, hasMeta, colID, false, false, true)
@@ -753,6 +871,9 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 
 		addedCount, removedCount := 0, 0
 		var allMemberIDs []string
+		var allMemberPositions []int
+		memberPos := make(map[string]int)
+		hasAllPositions := true
 		memberCursor := ""
 		membersOK := true
 		for {
@@ -769,6 +890,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			var members struct {
 				Items []struct {
 					MediaItemID string `json:"media_item_id"`
+					Position    *int   `json:"position"`
 				} `json:"items"`
 				Page struct {
 					NextCursor string `json:"next_cursor"`
@@ -778,6 +900,12 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			_ = json.Unmarshal(membersRaw, &members)
 			for _, m := range members.Items {
 				allMemberIDs = append(allMemberIDs, m.MediaItemID)
+				if m.Position != nil {
+					memberPos[m.MediaItemID] = *m.Position
+					allMemberPositions = append(allMemberPositions, *m.Position)
+				} else {
+					hasAllPositions = false
+				}
 			}
 			if !members.Page.HasMore || members.Page.NextCursor == "" {
 				break
@@ -785,8 +913,13 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			memberCursor = members.Page.NextCursor
 		}
 
+		if sortOrder == SortOrderRandom && trigger == "event" && membersOK && len(allMemberIDs) > 0 {
+			orderedContentIDs = mergeRandomEventSyncOrder(allMemberIDs, orderedContentIDs)
+		}
+
 		// Diff-check: skip item writes if membership and order already match.
-		if membersOK && (!rule.PreserveOrder || sameOrderedIDs(allMemberIDs, orderedContentIDs)) && len(allMemberIDs) == len(orderedContentIDs) {
+		posOK := !hasAllPositions || positionsContiguous(allMemberPositions)
+		if membersOK && (sortOrder == SortOrderSiloKeep || (sameOrderedIDs(allMemberIDs, orderedContentIDs) && posOK)) && len(allMemberIDs) == len(orderedContentIDs) {
 			currentSet := make(map[string]bool, len(allMemberIDs))
 			for _, id := range allMemberIDs {
 				currentSet[id] = true
@@ -814,13 +947,18 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			for _, mediaID := range allMemberIDs {
 				currentSet[mediaID] = true
 				if !seenContent[mediaID] {
-					for attempt := 0; attempt < 4; attempt++ {
+					for attempt := 0; attempt < 5; attempt++ {
 						_, code, delErr := a.siloRequestWithTrace(ctx, trace, http.MethodDelete, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, mediaID), nil, map[string]string{
 							"If-Match": "*",
 						})
 						if delErr == nil || code == http.StatusNotFound {
 							removedCount++
+							delete(memberPos, mediaID)
 							break
+						}
+						if code == http.StatusTooManyRequests {
+							time.Sleep(1100 * time.Millisecond)
+							continue
 						}
 						time.Sleep(time.Duration(attempt+1) * 120 * time.Millisecond)
 					}
@@ -829,30 +967,32 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 
 			for idx, cid := range orderedContentIDs {
 				if !currentSet[cid] {
-					pos := idx + 1
-					for attempt := 0; attempt < 4; attempt++ {
-						_, _, putErr := a.siloRequestWithTrace(ctx, trace, http.MethodPut, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, cid), map[string]any{
+					pos := idx
+					if sortOrder == SortOrderSiloKeep {
+						pos = len(allMemberIDs) + addedCount
+					}
+					for attempt := 0; attempt < 5; attempt++ {
+						_, code, putErr := a.siloRequestWithTrace(ctx, trace, http.MethodPut, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, cid), map[string]any{
 							"position": pos,
 						}, map[string]string{
 							"If-Match": "*",
 						})
 						if putErr == nil {
 							addedCount++
+							memberPos[cid] = pos
 							break
+						}
+						if code == http.StatusTooManyRequests {
+							time.Sleep(1100 * time.Millisecond)
+							continue
 						}
 						time.Sleep(time.Duration(attempt+1) * 120 * time.Millisecond)
 					}
 				}
 			}
 
-			if rule.PreserveOrder && len(orderedContentIDs) > 1 {
-				if len(orderedContentIDs) <= 200 {
-					_, _, _ = a.siloRequestWithTrace(ctx, trace, http.MethodPut, fmt.Sprintf("/api/v2/admin/collections/%s/items/order", colID), map[string]any{
-						"ordered_ids": orderedContentIDs,
-					}, map[string]string{"If-Match": "*"})
-				} else {
-					trace.Step(fmt.Sprintf("Skipped rank ordering for '%s' (#%d): %d matched items exceed Silo 200-item order limit", title, rule.ListID, len(orderedContentIDs)), "")
-				}
+			if sortOrder != SortOrderSiloKeep && len(orderedContentIDs) > 1 {
+				a.applyCollectionOrder(ctx, trace, colID, title, rule.ListID, sortOrder, orderedContentIDs, memberPos)
 			}
 		}
 

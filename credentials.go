@@ -318,6 +318,10 @@ func (a *App) purgeTMDBCaches() {
 	a.tmdbTitlePostersCache = make(map[string]tmdbTitlePostersEntry)
 	a.tmdbTitlePostersMu.Unlock()
 
+	a.tmdbTVAirMu.Lock()
+	a.tmdbTVAirCache = make(map[int]tmdbTVAirEntry)
+	a.tmdbTVAirMu.Unlock()
+
 	a.artworkImgMu.Lock()
 	a.artworkImgCache = make(map[string][]byte)
 	a.artworkImgMu.Unlock()

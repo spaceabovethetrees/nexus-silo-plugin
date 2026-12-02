@@ -8,7 +8,7 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.4.0-beta.1", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.4.0-beta.2", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: {}, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let stateLoadedOnce = false;
 let credentialsValidating = false;
 function normalizeHeroMode(raw) {
@@ -209,12 +209,6 @@ function applyStaticTranslations() {
   document.getElementById("logSearchInput").placeholder = t("logSearch");
   renderLogsHeaderDebugSwitch();
   updateLogRunFilterChip();
-
-  document.getElementById("orderPopRec").textContent = t("orderInfoRecommended");
-  document.getElementById("orderPopHead").textContent = t("orderInfoHeading");
-  document.getElementById("orderPopChecked").innerHTML = formatPopoverBullet(t("orderInfoChecked"));
-  document.getElementById("orderPopUnchecked").innerHTML = formatPopoverBullet(t("orderInfoUnchecked"));
-  document.getElementById("orderPopLimit").innerHTML = formatPopoverBullet(t("orderInfoLimit"));
 
   document.getElementById("discoverTitle").textContent = t("discoverTitle");
   document.getElementById("discoverSubtitle").textContent = t("discoverSubtitle");
@@ -1800,13 +1794,61 @@ function getLibSummary(rule) {
   return t("selectedLibrariesCount", { count: sel.length });
 }
 
-function formatPopoverBullet(str) {
-  const s = String(str ?? "");
-  const idx = s.indexOf(":");
-  if (idx > 0 && idx < 48) {
-    return `<strong>${escapeHtml(s.slice(0, idx + 1))}</strong>${escapeHtml(s.slice(idx + 1))}`;
+const SORT_ORDER_GROUPS = [
+  {
+    labelKey: "sortGroupDefault",
+    options: [
+      { value: "mdblist_default", labelKey: "sortOptMdblistDefault" },
+      { value: "mdblist_reverse", labelKey: "sortOptMdblistReverse" },
+      { value: "silo_keep", labelKey: "sortOptSiloKeep" }
+    ]
+  },
+  {
+    labelKey: "sortGroupDates",
+    options: [
+      { value: "added_desc", labelKey: "sortOptAddedDesc" },
+      { value: "added_asc", labelKey: "sortOptAddedAsc" },
+      { value: "release_desc", labelKey: "sortOptReleaseDesc" },
+      { value: "release_asc", labelKey: "sortOptReleaseAsc" },
+      { value: "tv_last_air_desc", labelKey: "sortOptTvLastAirDesc", requiresTmdb: true },
+      { value: "tv_next_air_asc", labelKey: "sortOptTvNextAirAsc", requiresTmdb: true }
+    ]
+  },
+  {
+    labelKey: "sortGroupRatings",
+    options: [
+      { value: "score_desc", labelKey: "sortOptScoreDesc" },
+      { value: "score_asc", labelKey: "sortOptScoreAsc" },
+      { value: "imdb_desc", labelKey: "sortOptImdbDesc" },
+      { value: "imdb_asc", labelKey: "sortOptImdbAsc" },
+      { value: "tmdb_desc", labelKey: "sortOptTmdbDesc" },
+      { value: "tmdb_asc", labelKey: "sortOptTmdbAsc" },
+      { value: "popularity_desc", labelKey: "sortOptPopularityDesc" }
+    ]
+  },
+  {
+    labelKey: "sortGroupOther",
+    options: [
+      { value: "runtime_desc", labelKey: "sortOptRuntimeDesc" },
+      { value: "runtime_asc", labelKey: "sortOptRuntimeAsc" },
+      { value: "title_asc", labelKey: "sortOptTitleAsc" },
+      { value: "title_desc", labelKey: "sortOptTitleDesc" },
+      { value: "random", labelKey: "sortOptRandom" }
+    ]
   }
-  return escapeHtml(s);
+];
+
+function renderSortOrderOptions(selectedVal) {
+  const current = selectedVal || "mdblist_default";
+  const hasTmdb = Boolean(state && state.has_tmdb_key);
+  const tmdbSuffix = hasTmdb ? "" : t("sortRequiresTmdbSuffix");
+  return SORT_ORDER_GROUPS.map(grp => {
+    const optsHtml = grp.options.map(opt => {
+      const label = t(opt.labelKey) + (opt.requiresTmdb ? tmdbSuffix : "");
+      return `<option value="${escapeHtml(opt.value)}" ${current === opt.value ? "selected" : ""}>${escapeHtml(label)}</option>`;
+    }).join("");
+    return `<optgroup label="${escapeHtml(t(grp.labelKey))}">${optsHtml}</optgroup>`;
+  }).join("");
 }
 
 function normalizeDesc(s) {
@@ -1826,8 +1868,9 @@ function renderCard(l) {
   const libs = state.libraries || [];
   const rule = (state.rules && state.rules[l.id]) || {
     list_id: l.id, enabled: false, custom_title: "", description: "",
-    library_ids: libs.map(x => x.id), preserve_order: true, hide_when_empty: false, max_items: 0
+    library_ids: libs.map(x => x.id), sort_order: "mdblist_default", hide_when_empty: false, max_items: 0
   };
+  const sortOrder = rule.sort_order || "mdblist_default";
   const mediaLabel = l.mediatype === "movie" ? t("mediaMovie") : (l.mediatype === "show" ? t("mediaShow") : t("mediaMixed"));
   const totalItems = rule.last_total_count || l.items || 0;
   const matchedItems = rule.last_matched_count || 0;
@@ -1839,7 +1882,6 @@ function renderCard(l) {
   const customDesc = sanitizeRuleDesc(rule.description);
   const upstreamDesc = normalizeDesc(l.description || "");
   const descPlaceholder = upstreamDesc || t("customDescPlaceholder");
-  const over200OrderWarn = Boolean(rule.preserve_order) && matchedItems > 200;
 
   const safeListName = escapeHtml(isWatchlist ? t("badgeWatchlist") : l.name);
   const safeCustomTitle = escapeHtml(rule.custom_title || "");
@@ -1892,7 +1934,7 @@ function renderCard(l) {
     <div id="listCard-${Number(l.id)}" data-list-id="${Number(l.id)}" class="card list-card ${isWatchlist ? "pinned-watchlist " : ""}${rule.enabled ? "enabled" : ""} ${rule.deleted_in_silo ? "warn-border" : ""}">
       <div class="list-top">
         <div class="list-top-main">
-          ${renderCoverflow(l.preview_posters)}
+          <div id="listCoverflow-${Number(l.id)}" data-posters="${escapeHtml(JSON.stringify(l.preview_posters || []))}">${renderCoverflow(l.preview_posters)}</div>
           <div class="list-top-info">
             <div class="list-title-row">
               <span class="list-name">${safeListName}</span>
@@ -1910,9 +1952,18 @@ function renderCard(l) {
             ${keptNotice}
           </div>
         </div>
-        <div class="list-card-actions">
-          ${rule.enabled ? `<button id="syncNowBtn-${Number(l.id)}" class="sm" ${isCardSyncing ? "disabled" : ""} onclick="syncNow(${Number(l.id)})">${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}</button>` : ""}
-          <button type="button" role="switch" aria-checked="${Boolean(rule.enabled)}" class="silo-switch ${rule.enabled ? "on" : ""}" onclick="toggleEnable(${Number(l.id)})"></button>
+        <div class="list-top-right">
+          <div class="list-card-actions">
+            ${rule.enabled ? `<button id="syncNowBtn-${Number(l.id)}" class="sm" ${isCardSyncing ? "disabled" : ""} onclick="syncNow(${Number(l.id)})">${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}</button>` : ""}
+            <button type="button" role="switch" aria-checked="${Boolean(rule.enabled)}" class="silo-switch ${rule.enabled ? "on" : ""}" onclick="toggleEnable(${Number(l.id)})"></button>
+          </div>
+          ${rule.enabled ? `
+          <div class="list-sort-box">
+            <label class="list-sort-label" for="sortOrderSelect-${Number(l.id)}">${escapeHtml(t("sortOrderLabel"))}</label>
+            <select id="sortOrderSelect-${Number(l.id)}" class="list-sort-select" onchange="onSortOrderChange(${Number(l.id)}, this.value)">
+              ${renderSortOrderOptions(sortOrder)}
+            </select>
+          </div>` : ""}
         </div>
       </div>
       ${rule.enabled ? (() => {
@@ -1966,22 +2017,7 @@ function renderCard(l) {
               </div>
             </div>
             <div class="field">
-              <label>${escapeHtml(t("displayOrderLabel"))}</label>
               <div class="toggles">
-                <div class="toggle-row">
-                  <label><input type="checkbox" ${rule.preserve_order ? "checked" : ""} onchange="updateField(${Number(l.id)}, 'preserve_order', this.checked)" /> ${escapeHtml(t("preserveOrder"))}</label>
-                  <button type="button"
-                    class="info-icon-btn${over200OrderWarn ? " warn" : ""}"
-                    data-order-info="${Number(l.id)}"
-                    aria-label="${escapeHtml(t("orderInfoHeading"))}"
-                    aria-expanded="false"
-                    aria-controls="orderInfoPopover"
-                    onpointerenter="onOrderInfoEnter(event, this, ${Number(l.id)})"
-                    onpointerleave="onOrderInfoLeave(event)"
-                    onfocus="onOrderInfoFocus(this, ${Number(l.id)})"
-                    onblur="onOrderInfoBlur(event)"
-                    onclick="onOrderInfoClick(event, this, ${Number(l.id)})">i</button>
-                </div>
                 <label><input type="checkbox" ${rule.hide_when_empty ? "checked" : ""} onchange="updateField(${Number(l.id)}, 'hide_when_empty', this.checked)" /> ${escapeHtml(t("hideWhenEmpty"))}</label>
               </div>
             </div>
@@ -2099,6 +2135,18 @@ function patchVisibleCardsFromState() {
     if (thumbWrap) {
       thumbWrap.classList.toggle("disabled", !isPosterEnabled(rule));
     }
+    const cfWrap = document.getElementById(`listCoverflow-${l.id}`);
+    if (cfWrap) {
+      const nextPostersKey = JSON.stringify(l.preview_posters || []);
+      if (cfWrap.getAttribute("data-posters") !== nextPostersKey) {
+        cfWrap.setAttribute("data-posters", nextPostersKey);
+        cfWrap.innerHTML = renderCoverflow(l.preview_posters);
+      }
+    }
+    const sortSel = document.getElementById(`sortOrderSelect-${l.id}`);
+    if (sortSel && document.activeElement !== sortSel) {
+      sortSel.value = rule.sort_order || "mdblist_default";
+    }
     if (rule.enabled) {
       preloadAndSwapCardPoster(l.id, getCardPosterSrc(l.id, rule));
     }
@@ -2152,10 +2200,6 @@ function closeAllDropdowns(event) {
   document.querySelectorAll(".lib-menu.open").forEach(el => el.classList.remove("open"));
   if (event && event.target) {
     if (!event.target.isConnected) return;
-    const pop = document.getElementById("orderInfoPopover");
-    if (pop && !pop.contains(event.target) && !event.target.closest("[data-order-info]")) {
-      closeOrderPopover();
-    }
     const emPop = document.getElementById("emojiPickerPopover");
     if (emPop && !emPop.contains(event.target) && !event.target.closest(".emoji-trigger-btn")) {
       closeEmojiPickerPopover();
@@ -2167,110 +2211,8 @@ function closeAllDropdowns(event) {
       closeAllArtworkSearchPopovers();
     }
   } else {
-    closeOrderPopover();
     closeEmojiPickerPopover();
     closeAllArtworkSearchPopovers();
-  }
-}
-
-let activeOrderPopBtn = null;
-let activeOrderPopListId = null;
-let orderPopPinned = false;
-let orderPopCloseTimer = null;
-
-function cancelOrderInfoClose() {
-  if (orderPopCloseTimer) {
-    clearTimeout(orderPopCloseTimer);
-    orderPopCloseTimer = null;
-  }
-}
-
-function positionOrderPopover(btnEl, popEl) {
-  if (!btnEl || !popEl) return;
-  const btnRect = btnEl.getBoundingClientRect();
-  const popRect = popEl.getBoundingClientRect();
-  const pad = 12;
-  const gap = 8;
-
-  let top = btnRect.bottom + gap;
-  if (top + popRect.height > window.innerHeight - pad && btnRect.top - gap - popRect.height >= pad) {
-    top = btnRect.top - gap - popRect.height;
-  }
-  top = Math.max(pad, Math.min(top, window.innerHeight - popRect.height - pad));
-
-  let left = btnRect.right - popRect.width;
-  if (left < pad) left = btnRect.left;
-  left = Math.max(pad, Math.min(left, window.innerWidth - popRect.width - pad));
-
-  popEl.style.top = `${Math.round(top)}px`;
-  popEl.style.left = `${Math.round(left)}px`;
-}
-
-function openOrderPopover(btnEl, listId, pinned = false) {
-  cancelOrderInfoClose();
-  const pop = document.getElementById("orderInfoPopover");
-  if (!pop || !btnEl) return;
-  if (activeOrderPopBtn && activeOrderPopBtn !== btnEl) {
-    activeOrderPopBtn.setAttribute("aria-expanded", "false");
-  }
-  activeOrderPopBtn = btnEl;
-  activeOrderPopListId = listId;
-  if (pinned) orderPopPinned = true;
-  pop.classList.add("open");
-  pop.setAttribute("aria-hidden", "false");
-  btnEl.setAttribute("aria-expanded", "true");
-  positionOrderPopover(btnEl, pop);
-}
-
-function closeOrderPopover() {
-  cancelOrderInfoClose();
-  const pop = document.getElementById("orderInfoPopover");
-  if (pop) {
-    pop.classList.remove("open");
-    pop.setAttribute("aria-hidden", "true");
-  }
-  if (activeOrderPopBtn) {
-    activeOrderPopBtn.setAttribute("aria-expanded", "false");
-  }
-  activeOrderPopBtn = null;
-  activeOrderPopListId = null;
-  orderPopPinned = false;
-}
-
-function onOrderInfoEnter(ev, btnEl, listId) {
-  if (ev && ev.pointerType && ev.pointerType !== "mouse") return;
-  if (orderPopPinned && activeOrderPopListId !== listId) return;
-  openOrderPopover(btnEl, listId, false);
-}
-
-function onOrderInfoLeave(ev) {
-  if (ev && ev.pointerType && ev.pointerType !== "mouse") return;
-  if (orderPopPinned) return;
-  cancelOrderInfoClose();
-  orderPopCloseTimer = setTimeout(() => {
-    if (!orderPopPinned) closeOrderPopover();
-  }, 120);
-}
-
-function onOrderInfoFocus(btnEl, listId) {
-  if (orderPopPinned && activeOrderPopListId !== listId) return;
-  openOrderPopover(btnEl, listId, false);
-}
-
-function onOrderInfoBlur(ev) {
-  const pop = document.getElementById("orderInfoPopover");
-  if (ev && ev.relatedTarget && pop && pop.contains(ev.relatedTarget)) return;
-  if (!orderPopPinned) {
-    closeOrderPopover();
-  }
-}
-
-function onOrderInfoClick(ev, btnEl, listId) {
-  ev.stopPropagation();
-  if (orderPopPinned && activeOrderPopListId === listId) {
-    closeOrderPopover();
-  } else {
-    openOrderPopover(btnEl, listId, true);
   }
 }
 
@@ -2292,7 +2234,6 @@ document.addEventListener("keydown", ev => {
       closeReleaseNotesModal();
       return;
     }
-    closeOrderPopover();
     closeDiscoverPopover();
     closeMasterSettingsModal();
     closePosterModal();
@@ -2304,20 +2245,7 @@ document.addEventListener("keydown", ev => {
 window.addEventListener("scroll", () => {
   hideDescTooltip();
   hideAchTooltip();
-  if (activeOrderPopBtn && document.body.contains(activeOrderPopBtn)) {
-    positionOrderPopover(activeOrderPopBtn, document.getElementById("orderInfoPopover"));
-  } else if (activeOrderPopBtn) {
-    closeOrderPopover();
-  }
 }, { passive: true });
-
-window.addEventListener("resize", () => {
-  if (activeOrderPopBtn && document.body.contains(activeOrderPopBtn)) {
-    positionOrderPopover(activeOrderPopBtn, document.getElementById("orderInfoPopover"));
-  } else if (activeOrderPopBtn) {
-    closeOrderPopover();
-  }
-});
 
 function toggleLibMenu(listId) {
   const target = document.getElementById(`libMenu-${listId}`);
@@ -2349,8 +2277,34 @@ function saveRule(rule, opts = {}) {
 function getRule(listId) {
   return (state.rules && state.rules[listId]) || {
     list_id: listId, enabled: false, custom_title: "", description: "",
-    library_ids: (state.libraries || []).map(x => x.id), preserve_order: true, hide_when_empty: false, max_items: 0
+    library_ids: (state.libraries || []).map(x => x.id), sort_order: "mdblist_default", hide_when_empty: false, max_items: 0
   };
+}
+
+async function onSortOrderChange(listId, nextOrder) {
+  const r = getRule(listId);
+  r.sort_order = nextOrder || "mdblist_default";
+  await saveRule(r, { skipRender: true });
+  try {
+    const res = await apiFetch(`api/lists/preview-posters?list_id=${Number(listId)}&sort_order=${encodeURIComponent(r.sort_order)}`, {
+      method: "POST"
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.preview_posters)) {
+        const listItem = (state.lists || []).find(x => x.id === listId);
+        if (listItem) listItem.preview_posters = data.preview_posters;
+        const cfWrap = document.getElementById(`listCoverflow-${listId}`);
+        if (cfWrap) {
+          cfWrap.setAttribute("data-posters", JSON.stringify(data.preview_posters));
+          cfWrap.innerHTML = renderCoverflow(data.preview_posters);
+        }
+      }
+    }
+  } catch (_) {}
+  if (r.enabled) {
+    await syncNow(listId);
+  }
 }
 
 async function toggleEnable(listId) {
@@ -5354,7 +5308,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.4.0-beta.1").trim();
+  const rawVer = String(state.plugin_version || "1.4.0-beta.2").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }
