@@ -320,13 +320,22 @@ func (a *App) buildAutomateStatsOverviewLocked(now time.Time) AutomateStatsOverv
 		if !active && !hasAnyAllTime {
 			continue
 		}
+		var lastJobDur float64
+		var lastJobTitles int
+		if lt := a.state.AutomateTimingArchive.Lists[lid]; lt != nil {
+			lastJobDur = lt.LastJobDurationSeconds
+			lastJobTitles = lt.LastJobTitles
+		}
 		listsOut = append(listsOut, AutomateListStatsSummary{
-			ListID:       lid,
-			ListName:     name,
-			AutomateID:   autoID,
-			Active:       active,
-			Windows:      winMap,
-			LastActiveAt: perListLastActive[lid],
+			ListID:                   lid,
+			ListName:                 name,
+			AutomateID:               autoID,
+			Active:                   active,
+			Windows:                  winMap,
+			LastActiveAt:             perListLastActive[lid],
+			EstimatedSecondsPerTitle: a.blendedSecondsPerTitleLocked(lid),
+			LastJobDurationSeconds:   lastJobDur,
+			LastJobTitles:            lastJobTitles,
 		})
 	}
 	sort.Slice(listsOut, func(i, j int) bool {
@@ -357,10 +366,28 @@ func (a *App) buildAutomateStatsOverviewLocked(now time.Time) AutomateStatsOverv
 		}
 	}
 
+	globalAvgSec := a.state.AutomateTimingArchive.GlobalAvgSecondsPerTitle
+	if globalAvgSec <= 0 {
+		globalAvgSec = float64(ColdStartSecondsPerTitle)
+	}
+	var tiersCopy map[string]*AutomateQualityTierTiming
+	if len(a.state.AutomateTimingArchive.QualityTiers) > 0 {
+		tiersCopy = make(map[string]*AutomateQualityTierTiming, len(a.state.AutomateTimingArchive.QualityTiers))
+		for k, v := range a.state.AutomateTimingArchive.QualityTiers {
+			if v != nil {
+				cp := *v
+				tiersCopy[k] = &cp
+			}
+		}
+	}
+
 	return AutomateStatsOverview{
-		ShowFrontCard: showFront,
-		LastActiveAt:  a.state.AutomateStats.LastActiveAt,
-		Windows:       winSummary,
-		Lists:         listsOut,
+		ShowFrontCard:            showFront,
+		LastActiveAt:             a.state.AutomateStats.LastActiveAt,
+		Windows:                  winSummary,
+		Lists:                    listsOut,
+		GlobalAvgSecondsPerTitle: globalAvgSec,
+		TimingSampleCount:        a.state.AutomateTimingArchive.SampleCount,
+		QualityTiers:             tiersCopy,
 	}
 }

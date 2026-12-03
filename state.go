@@ -193,11 +193,19 @@ func (a *App) loadState() {
 	if a.state.AutomatePacer.ActiveCycleReplacements == nil {
 		a.state.AutomatePacer.ActiveCycleReplacements = make(map[string]int)
 	}
+	if a.state.PendingCarryOver == nil {
+		a.state.PendingCarryOver = make(map[int]bool)
+	}
+	a.ensureTimingArchiveMapsLocked()
 	normCfg := normalizeAutomateGlobalConfig(a.state.AutomateConfig)
 	if normCfg.SettleMinutes != a.state.AutomateConfig.SettleMinutes ||
 		normCfg.PauseEnabled != a.state.AutomateConfig.PauseEnabled ||
 		normCfg.PauseStartLocal != a.state.AutomateConfig.PauseStartLocal ||
 		normCfg.PauseEndLocal != a.state.AutomateConfig.PauseEndLocal ||
+		normCfg.StartHour != a.state.AutomateConfig.StartHour ||
+		normCfg.DurationHours != a.state.AutomateConfig.DurationHours ||
+		normCfg.MinKeepDays != a.state.AutomateConfig.MinKeepDays ||
+		normCfg.UnwatchedExpireDays != a.state.AutomateConfig.UnwatchedExpireDays ||
 		a.state.AutomateConfig.MinFreeDiskGB == nil {
 		a.state.AutomateConfig = normCfg
 		migrated = true

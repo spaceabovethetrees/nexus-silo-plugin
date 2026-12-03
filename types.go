@@ -108,6 +108,7 @@ const (
 	MaxAutomateHistoryEntries       = 250
 	MaxRecentAutomateRuns           = 25
 	AutomateTagLabel                = "nexus-automate"
+	ColdStartSecondsPerTitle        = 12 * 60 // 720s (12m/title) empirical baseline
 
 	AutomateQuarantineReasonNotFound     = "not_found"
 	AutomateQuarantineReasonImportFailed = "import_failed"
@@ -264,6 +265,12 @@ type AutomateOrderRecord struct {
 	ImportingSince      string  `json:"importing_since,omitempty"`
 	IndexingSince       string  `json:"indexing_since,omitempty"`
 	SiloScanSent        bool    `json:"silo_scan_sent,omitempty"`
+	DeliveredAt         string  `json:"delivered_at,omitempty"`
+	BaselineSnapshotted bool    `json:"baseline_snapshotted,omitempty"`
+	BaselineWatched     bool    `json:"baseline_watched,omitempty"`
+	BaselineWatchedAt   string  `json:"baseline_watched_at,omitempty"`
+	QualityName         string  `json:"quality_name,omitempty"`
+	QualityTier         string  `json:"quality_tier,omitempty"`
 	WatchedSatisfiedAt  string  `json:"watched_satisfied_at,omitempty"`
 	DeleteEligibleAt    string  `json:"delete_eligible_at,omitempty"`
 	Simulated           bool    `json:"simulated,omitempty"`
@@ -272,44 +279,81 @@ type AutomateOrderRecord struct {
 	CompletedAt         string  `json:"completed_at,omitempty"`
 }
 
-// AutomateListRuntimeInfo exposes live quota, completion, and status details per Automate list.
+// AutomateQualityTierTiming stores compact EMA delivery metrics for a quality tier.
+type AutomateQualityTierTiming struct {
+	SampleCount        int     `json:"sample_count"`
+	EMASecondsPerTitle float64 `json:"ema_seconds_per_title"`
+	AvgSizeBytes       int64   `json:"avg_size_bytes,omitempty"`
+}
+
+// AutomateListTimingRollup stores compact per-list delivery timing metrics.
+type AutomateListTimingRollup struct {
+	ListID                 int     `json:"list_id"`
+	LastJobDurationSeconds float64 `json:"last_job_duration_seconds"`
+	LastJobTitles          int     `json:"last_job_titles"`
+	EMASecondsPerTitle     float64 `json:"ema_seconds_per_title"`
+	CompletedJobs          int     `json:"completed_jobs"`
+	SampleCount            int     `json:"sample_count"`
+	UpdatedAt              string  `json:"updated_at,omitempty"`
+}
+
+// AutomateTimingArchive persists compact EMA delivery timing metrics across restarts.
+type AutomateTimingArchive struct {
+	GlobalAvgSecondsPerTitle float64                              `json:"global_avg_seconds_per_title"`
+	SampleCount              int                                  `json:"sample_count"`
+	Lists                    map[int]*AutomateListTimingRollup    `json:"lists,omitempty"`
+	QualityTiers             map[string]*AutomateQualityTierTiming `json:"quality_tiers,omitempty"`
+}
+
+// AutomateListRuntimeInfo exposes live quota, completion, timing, and status details per Automate list.
 type AutomateListRuntimeInfo struct {
-	QuotaUsed24h        int                   `json:"quota_used_24h"`
-	DailyLimit          int                   `json:"daily_limit"`
-	CompleteTodayCount  int                   `json:"complete_today_count"`
-	ActiveCount         int                   `json:"active_count"`
-	PendingDeleteCount  int                   `json:"pending_delete_count,omitempty"`
-	ReplacementsCount   int                   `json:"replacements_count,omitempty"`
-	NextQuotaResetAt    string                `json:"next_quota_reset_at,omitempty"`
-	ExhaustedCandidates bool                  `json:"exhausted_candidates,omitempty"`
-	LatestStatusMessage string                `json:"latest_status_message,omitempty"`
-	BannerStatus        string                `json:"banner_status,omitempty"`
-	BannerProgressPct   float64               `json:"banner_progress_pct,omitempty"`
-	IsCurrentPacerList  bool                  `json:"is_current_pacer_list,omitempty"`
-	NextPacerAt         string                `json:"next_pacer_at,omitempty"`
-	Orders              []AutomateOrderRecord `json:"orders,omitempty"`
+	QuotaUsed24h             int                   `json:"quota_used_24h"`
+	DailyLimit               int                   `json:"daily_limit"`
+	CompleteTodayCount       int                   `json:"complete_today_count"`
+	ActiveCount              int                   `json:"active_count"`
+	PendingDeleteCount       int                   `json:"pending_delete_count,omitempty"`
+	ReplacementsCount        int                   `json:"replacements_count,omitempty"`
+	NextQuotaResetAt         string                `json:"next_quota_reset_at,omitempty"`
+	ExhaustedCandidates      bool                  `json:"exhausted_candidates,omitempty"`
+	LatestStatusMessage      string                `json:"latest_status_message,omitempty"`
+	BannerStatus             string                `json:"banner_status,omitempty"`
+	BannerProgressPct        float64               `json:"banner_progress_pct,omitempty"`
+	IsCurrentPacerList       bool                  `json:"is_current_pacer_list,omitempty"`
+	NextPacerAt              string                `json:"next_pacer_at,omitempty"`
+	EstimatedSecondsPerTitle float64               `json:"estimated_seconds_per_title,omitempty"`
+	LastJobDurationSeconds   float64               `json:"last_job_duration_seconds,omitempty"`
+	LastJobTitles            int                   `json:"last_job_titles,omitempty"`
+	PendingCarryOver         bool                  `json:"pending_carry_over,omitempty"`
+	Orders                   []AutomateOrderRecord `json:"orders,omitempty"`
 }
 
-// AutomateGlobalConfig stores global Automate pacing, Quiet Hours, and disk-space safety settings.
+// AutomateGlobalConfig stores global Automate pacing, Quiet Hours, Keep & Expire, and disk-space safety settings.
 type AutomateGlobalConfig struct {
-	PauseEnabled    bool   `json:"pause_enabled"`
-	PauseStartLocal string `json:"pause_start_local,omitempty"` // "HH:MM"
-	PauseEndLocal   string `json:"pause_end_local,omitempty"`   // "HH:MM"
-	SettleMinutes   int    `json:"settle_minutes,omitempty"`    // 15..40, default 25
-	MinFreeDiskGB   *int   `json:"min_free_disk_gb,omitempty"`  // default 100, 0 = disabled
+	PauseEnabled        bool   `json:"pause_enabled"`
+	PauseStartLocal     string `json:"pause_start_local,omitempty"`     // "HH:MM"
+	PauseEndLocal       string `json:"pause_end_local,omitempty"`       // "HH:MM"
+	StartHour           int    `json:"start_hour"`                      // 0..23
+	DurationHours       int    `json:"duration_hours"`                  // 3..9
+	SettleMinutes       int    `json:"settle_minutes,omitempty"`        // legacy backward-compat
+	MinFreeDiskGB       *int   `json:"min_free_disk_gb,omitempty"`      // default 100, 0 = disabled
+	MinKeepDays         int    `json:"min_keep_days"`                   // 0 = Off, 1..7 days
+	UnwatchedExpireDays int    `json:"unwatched_expire_days"`           // 0 = Off, 7, 14, 21, 30 days
 }
 
-// AutomatePacerState persists multi-list sequential pacing state across restarts.
+// AutomatePacerState persists multi-list sequential adaptive pacing state across restarts.
 type AutomatePacerState struct {
-	CurrentListID           int            `json:"current_list_id,omitempty"`
-	CurrentCycleID          string         `json:"current_cycle_id,omitempty"`
-	ListStartedAt           string         `json:"list_started_at,omitempty"`
-	SettleDeadlineAt        string         `json:"settle_deadline_at,omitempty"`
-	NextListEligibleAt      string         `json:"next_list_eligible_at,omitempty"`
-	LastRunListID           int            `json:"last_run_list_id,omitempty"`
-	DiskGuardBlocked        bool           `json:"disk_guard_blocked,omitempty"`
-	DiskGuardDetail         string         `json:"disk_guard_detail,omitempty"`
-	ActiveCycleReplacements map[string]int `json:"active_cycle_replacements,omitempty"`
+	CurrentListID               int            `json:"current_list_id,omitempty"`
+	CurrentCycleID              string         `json:"current_cycle_id,omitempty"`
+	ListStartedAt               string         `json:"list_started_at,omitempty"`
+	SettleDeadlineAt            string         `json:"settle_deadline_at,omitempty"`
+	NextListEligibleAt          string         `json:"next_list_eligible_at,omitempty"`
+	LastRunListID               int            `json:"last_run_list_id,omitempty"`
+	DiskGuardBlocked            bool           `json:"disk_guard_blocked,omitempty"`
+	DiskGuardDetail             string         `json:"disk_guard_detail,omitempty"`
+	ActiveCycleReplacements     map[string]int `json:"active_cycle_replacements,omitempty"`
+	LastAdaptiveEstimateSec     float64        `json:"last_adaptive_estimate_sec,omitempty"`
+	ActiveEstimatedRemainingSec float64        `json:"active_estimated_remaining_sec,omitempty"`
+	LastActiveWindowDay         string         `json:"last_active_window_day,omitempty"`
 }
 
 // SiloProfileRef describes a discovered Silo user profile for watched-status cleanup.
@@ -847,7 +891,9 @@ type PluginState struct {
 	AutomateUnavailableCooldowns map[int]string                      `json:"automate_unavailable_cooldowns,omitempty"`
 	AutomateQuarantine           map[string]AutomateQuarantineEntry  `json:"automate_quarantine,omitempty"`
 	AutomateListExhausted        map[int]bool                        `json:"automate_list_exhausted,omitempty"`
-	LastAutomateRun              *AutomateRunSummary          `json:"last_automate_run,omitempty"`
+	PendingCarryOver             map[int]bool                        `json:"pending_carry_over,omitempty"`
+	AutomateTimingArchive        AutomateTimingArchive               `json:"automate_timing_archive,omitempty"`
+	LastAutomateRun              *AutomateRunSummary                 `json:"last_automate_run,omitempty"`
 	RecentAutomateRuns           []AutomateRunSummary         `json:"recent_automate_runs,omitempty"`
 	AutomateStats                AutomateStatsState           `json:"automate_stats,omitempty"`
 	LastWatchdogReport           *WatchdogReport              `json:"last_watchdog_report,omitempty"`
@@ -1058,22 +1104,28 @@ type AutomateStatsWindowSummary struct {
 	WatchThroughPct float64 `json:"watch_through_pct"`
 }
 
-// AutomateListStatsSummary exposes rolling statistics for a single MDBList automated by Nexus.
+// AutomateListStatsSummary exposes rolling statistics and delivery timing for a single MDBList automated by Nexus.
 type AutomateListStatsSummary struct {
-	ListID       int                                   `json:"list_id"`
-	ListName     string                                `json:"list_name"`
-	AutomateID   int                                   `json:"automate_id,omitempty"`
-	Active       bool                                  `json:"active"`
-	Windows      map[string]AutomateStatsWindowSummary `json:"windows"`
-	LastActiveAt string                                `json:"last_active_at,omitempty"`
+	ListID                   int                                   `json:"list_id"`
+	ListName                 string                                `json:"list_name"`
+	AutomateID               int                                   `json:"automate_id,omitempty"`
+	Active                   bool                                  `json:"active"`
+	Windows                  map[string]AutomateStatsWindowSummary `json:"windows"`
+	LastActiveAt             string                                `json:"last_active_at,omitempty"`
+	EstimatedSecondsPerTitle float64                               `json:"estimated_seconds_per_title,omitempty"`
+	LastJobDurationSeconds   float64                               `json:"last_job_duration_seconds,omitempty"`
+	LastJobTitles            int                                   `json:"last_job_titles,omitempty"`
 }
 
 // AutomateStatsOverview aggregates all rolling windows and per-list Automate breakdowns for UI and API responses.
 type AutomateStatsOverview struct {
-	ShowFrontCard bool                                  `json:"show_front_card"`
-	LastActiveAt  string                                `json:"last_active_at,omitempty"`
-	Windows       map[string]AutomateStatsWindowSummary `json:"windows"`
-	Lists         []AutomateListStatsSummary            `json:"lists"`
+	ShowFrontCard            bool                                  `json:"show_front_card"`
+	LastActiveAt             string                                `json:"last_active_at,omitempty"`
+	Windows                  map[string]AutomateStatsWindowSummary `json:"windows"`
+	Lists                    []AutomateListStatsSummary            `json:"lists"`
+	GlobalAvgSecondsPerTitle float64                               `json:"global_avg_seconds_per_title,omitempty"`
+	TimingSampleCount        int                                   `json:"timing_sample_count,omitempty"`
+	QualityTiers             map[string]*AutomateQualityTierTiming `json:"quality_tiers,omitempty"`
 }
 
 type siloCatalogItem struct {

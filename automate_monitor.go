@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -440,6 +441,12 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 
 	a.mu.RLock()
 	ordersSnapshot := append([]AutomateOrderRecord(nil), a.state.AutomateOrders...)
+	watchedCfg := normalizeAutomateWatchedSettings(a.state.AutomateWatched)
+	profiles := append([]SiloProfileRef(nil), a.cachedSiloProfiles...)
+	currentPacerListID := a.state.AutomatePacer.CurrentListID
+	prevActiveEstRemaining := a.state.AutomatePacer.ActiveEstimatedRemainingSec
+	pacerFallbackPerTitle := a.blendedSecondsPerTitleLocked(currentPacerListID)
+	timingArchSnap := a.state.AutomateTimingArchive
 	listNames := make(map[int]string, len(a.state.Rules))
 	unmonitorLists := make(map[int]bool, len(a.state.Rules))
 	metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
@@ -514,6 +521,81 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	)
 
 	nowStr := now.UTC().Format(time.RFC3339)
+	profilesLoaded := len(profiles) > 0
+	var deliveredOrders []AutomateOrderRecord
+
+	finalizeDeliveredOrder := func(ord *AutomateOrderRecord, ci siloCatalogItem, isUnmatched bool, radMov *radarrMovieRecord, note string) {
+		label := formatMovieTitleYear(ord.Title, ord.Year)
+		ord.SiloContentID = ci.ContentID
+		ord.ProgressPct = 100
+		ord.TimeLeft = ""
+		ord.DeliveredAt = nowStr
+		ord.CompletedAt = nowStr
+		ord.UpdatedAt = nowStr
+		if radMov != nil {
+			if radMov.SizeOnDisk > 0 && ord.SizeBytes == 0 {
+				ord.SizeBytes = radMov.SizeOnDisk
+			}
+			if radMov.MovieFile != nil {
+				if radMov.MovieFile.Size > 0 && ord.SizeBytes == 0 {
+					ord.SizeBytes = radMov.MovieFile.Size
+				}
+				if radMov.MovieFile.Quality != nil && strings.TrimSpace(radMov.MovieFile.Quality.Quality.Name) != "" {
+					ord.QualityName = strings.TrimSpace(radMov.MovieFile.Quality.Quality.Name)
+				}
+				if tier := classifyQualityTier(ord.QualityName, radMov.MovieFile.RelativePath, ord.SizeBytes); tier != "" {
+					ord.QualityTier = tier
+				}
+			} else if ord.QualityTier == "" && ord.SizeBytes > 0 {
+				if tier := classifyQualityTier(ord.QualityName, "", ord.SizeBytes); tier != "" {
+					ord.QualityTier = tier
+				}
+			}
+		}
+		if hasSiloKey && !ord.Simulated {
+			if !profilesLoaded {
+				profilesLoaded = true
+				if fetched, pErr := a.FetchAllSiloProfiles(ctx, trace); pErr == nil {
+					profiles = fetched
+				}
+			}
+			a.snapshotOrderDeliveryBaseline(ctx, trace, ord, watchedCfg, profiles)
+		}
+		changed = true
+		completedListsMap[ord.ListID] = true
+		if ord.TMDBID > 0 {
+			quarantineClears = append(quarantineClears, ord.TMDBID)
+		}
+		if !ord.Simulated {
+			a.mu.Lock()
+			a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
+			a.mu.Unlock()
+			deliveredOrders = append(deliveredOrders, *ord)
+		}
+		if isUnmatched {
+			ord.Status = AutomateOrderStatusCompleteUnmatched
+			ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file)", label)
+			outcomeUpdates = append(outcomeUpdates, struct {
+				listID  int
+				tmdbID  int
+				cycleID string
+				outcome string
+			}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusCompleteUnmatched})
+			historyEvents = append(historyEvents, automateHistoryPending{"completed_unmatched", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+			trace.Warn(fmt.Sprintf("Order complete (unmatched in Silo): %s (list #%d, content_id=%s)", label, ord.ListID, ci.ContentID), note)
+		} else {
+			ord.Status = AutomateOrderStatusComplete
+			ord.StatusDetail = fmt.Sprintf("%s is ready in Silo", label)
+			outcomeUpdates = append(outcomeUpdates, struct {
+				listID  int
+				tmdbID  int
+				cycleID string
+				outcome string
+			}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusComplete})
+			historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, note})
+			trace.Step(fmt.Sprintf("Order complete: %s (list #%d, tmdb=%d)", label, ord.ListID, ord.TMDBID), note)
+		}
+	}
 
 	markRemovedFromRadarr := func(ord *AutomateOrderRecord, radMov radarrMovieRecord, isUnavailable bool, reason string) bool {
 		if tagErr != nil {
@@ -624,47 +706,12 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 						continue
 					}
 				}
-				ord.SiloContentID = ci.ContentID
-				ord.ProgressPct = 100
-				ord.TimeLeft = ""
-				ord.CompletedAt = nowStr
-				ord.UpdatedAt = nowStr
-				if radMov.SizeOnDisk > 0 && ord.SizeBytes == 0 {
-					ord.SizeBytes = radMov.SizeOnDisk
-				}
-				changed = true
-				completedListsMap[ord.ListID] = true
-				if ord.TMDBID > 0 {
-					quarantineClears = append(quarantineClears, ord.TMDBID)
-				}
-				if !ord.Simulated {
-					a.mu.Lock()
-					a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
-					a.mu.Unlock()
-				}
-				if isUnmatched {
-					ord.Status = AutomateOrderStatusCompleteUnmatched
-					ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file)", label)
-					outcomeUpdates = append(outcomeUpdates, struct {
-						listID  int
-						tmdbID  int
-						cycleID string
-						outcome string
-					}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusCompleteUnmatched})
-					historyEvents = append(historyEvents, automateHistoryPending{"completed_unmatched", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
-					trace.Warn(fmt.Sprintf("Order complete (unmatched in Silo): %s (list #%d, content_id=%s)", label, ord.ListID, ci.ContentID), "matched via title+year fallback")
-				} else {
-					ord.Status = AutomateOrderStatusComplete
-					ord.StatusDetail = fmt.Sprintf("%s is ready in Silo", label)
-					outcomeUpdates = append(outcomeUpdates, struct {
-						listID  int
-						tmdbID  int
-						cycleID string
-						outcome string
-					}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusComplete})
-					historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, "Downloaded and indexed in Silo"})
-					trace.Step(fmt.Sprintf("Order complete: %s (list #%d, tmdb=%d)", label, ord.ListID, ord.TMDBID), "downloaded and indexed in Silo")
-				}
+				finalizeDeliveredOrder(ord, ci, isUnmatched, &radMov, func() string {
+					if isUnmatched {
+						return "matched via title+year fallback"
+					}
+					return "Downloaded and indexed in Silo"
+				}())
 				if unmonitorLists[ord.ListID] && radMov.Monitored && tagErr == nil && nexusTagID > 0 && hasArrTag(radMov.Tags, nexusTagID) {
 					if uErr := a.unmonitorRadarrMovie(ctx, trace, radarrCfg, radMov.ID, nexusTagID); uErr != nil {
 						trace.Warn(fmt.Sprintf("Failed unmonitoring completed movie %s in Radarr", label), uErr.Error())
@@ -732,31 +779,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			if ci, inSilo := findMovieInSiloLookup(siloLookup, ord.TMDBID, ord.IMDBID, ord.Title, ord.Year); inSilo {
 				isUnmatched := strings.EqualFold(strings.TrimSpace(ci.Status), "unmatched") || strings.HasPrefix(ci.ContentID, "local-")
 				if !isUnmatched {
-					ord.SiloContentID = ci.ContentID
-					ord.ProgressPct = 100
-					ord.TimeLeft = ""
-					ord.Status = AutomateOrderStatusComplete
-					ord.StatusDetail = fmt.Sprintf("%s is ready in Silo", label)
-					ord.CompletedAt = nowStr
-					ord.UpdatedAt = nowStr
-					changed = true
-					completedListsMap[ord.ListID] = true
-					if ord.TMDBID > 0 {
-						quarantineClears = append(quarantineClears, ord.TMDBID)
-					}
-					if !ord.Simulated {
-						a.mu.Lock()
-						a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
-						a.mu.Unlock()
-					}
-					outcomeUpdates = append(outcomeUpdates, struct {
-						listID  int
-						tmdbID  int
-						cycleID string
-						outcome string
-					}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusComplete})
-					historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, "Ready in Silo"})
-					trace.Step(fmt.Sprintf("Order reconciled complete from Silo library: %s (list #%d, tmdb=%d)", label, ord.ListID, ord.TMDBID), "exists in Silo catalog")
+					finalizeDeliveredOrder(ord, ci, false, &radMov, "Ready in Silo")
 					continue
 				}
 			}
@@ -895,6 +918,19 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				}
 
 				timeLeft := strings.TrimSpace(qi.TimeLeft)
+				qName := ""
+				if qi.Quality != nil {
+					qName = strings.TrimSpace(qi.Quality.Quality.Name)
+				}
+				qTier := classifyQualityTier(qName, qi.Title, sizeBytes)
+				if qName != "" && ord.QualityName != qName {
+					ord.QualityName = qName
+					changed = true
+				}
+				if qTier != "" && ord.QualityTier != qTier {
+					ord.QualityTier = qTier
+					changed = true
+				}
 				newDetail := fmt.Sprintf("Currently downloading %s (%.0f%%)", label, pct)
 				if ord.Status != AutomateOrderStatusDownloading || ord.StatusDetail != newDetail || int(ord.ProgressPct) != int(pct) || ord.TimeLeft != timeLeft {
 					ord.Status = AutomateOrderStatusDownloading
@@ -1015,42 +1051,12 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					continue
 				}
 			}
-			ord.SiloContentID = ci.ContentID
-			ord.ProgressPct = 100
-			ord.TimeLeft = ""
-			ord.CompletedAt = nowStr
-			ord.UpdatedAt = nowStr
-			changed = true
-			completedListsMap[ord.ListID] = true
-			if ord.TMDBID > 0 {
-				quarantineClears = append(quarantineClears, ord.TMDBID)
-			}
-			if !ord.Simulated {
-				a.mu.Lock()
-				a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
-				a.mu.Unlock()
-			}
-			if isUnmatched {
-				ord.Status = AutomateOrderStatusCompleteUnmatched
-				ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file)", label)
-				outcomeUpdates = append(outcomeUpdates, struct {
-					listID  int
-					tmdbID  int
-					cycleID string
-					outcome string
-				}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusCompleteUnmatched})
-				historyEvents = append(historyEvents, automateHistoryPending{"completed_unmatched", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
-			} else {
-				ord.Status = AutomateOrderStatusComplete
-				ord.StatusDetail = fmt.Sprintf("%s is ready in Silo", label)
-				outcomeUpdates = append(outcomeUpdates, struct {
-					listID  int
-					tmdbID  int
-					cycleID string
-					outcome string
-				}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusComplete})
-				historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, "Ready in Silo"})
-			}
+			finalizeDeliveredOrder(ord, ci, isUnmatched, nil, func() string {
+				if isUnmatched {
+					return "matched via title+year fallback"
+				}
+				return "Ready in Silo"
+			}())
 		} else if now.UTC().Sub(orderedAt) >= 15*time.Second {
 			ord.Status = AutomateOrderStatusUnavailable
 			ord.StatusDetail = fmt.Sprintf("Title %s was not available — removed from Radarr", label)
@@ -1078,9 +1084,40 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		}
 	}
 
-	if changed {
+	// Stage 2: In-flight live queue refinement for active Automate jobs.
+	refinedRemSec, refinedActiveCnt := refineInFlightJobRemainingSeconds(ordersSnapshot, queueByMovieID, timingArchSnap, currentPacerListID, pacerFallbackPerTitle)
+	estChanged := (refinedActiveCnt == 0 && prevActiveEstRemaining > 0) ||
+		(refinedActiveCnt > 0 && math.Abs(refinedRemSec-prevActiveEstRemaining) >= 30)
+	if refinedActiveCnt > 0 && estChanged {
+		trace.DebugVar("automate_stage2_inflight_refinement", map[string]any{
+			"current_list_id":       currentPacerListID,
+			"active_orders":         refinedActiveCnt,
+			"estimated_remaining_s": int(refinedRemSec),
+			"estimated_compact":     formatCompactDurationSeconds(refinedRemSec),
+		}, "refined in-flight job duration from live Radarr queue")
+	}
+
+	if changed || len(deliveredOrders) > 0 || estChanged {
 		a.mu.Lock()
 		a.state.AutomateOrders = ordersSnapshot
+		for _, delOrd := range deliveredOrders {
+			a.recordOrderDeliveryTimingLocked(delOrd, ordersSnapshot, now)
+		}
+		if refinedActiveCnt > 0 {
+			a.state.AutomatePacer.ActiveEstimatedRemainingSec = refinedRemSec
+			// Adapt settle deadline dynamically from live queue remaining time (clamped 15m..120m).
+			if a.state.AutomatePacer.CurrentListID > 0 {
+				dynDur := time.Duration(refinedRemSec+180) * time.Second
+				if dynDur < 15*time.Minute {
+					dynDur = 15 * time.Minute
+				} else if dynDur > 120*time.Minute {
+					dynDur = 120 * time.Minute
+				}
+				a.state.AutomatePacer.SettleDeadlineAt = now.UTC().Add(dynDur).Format(time.RFC3339)
+			}
+		} else {
+			a.state.AutomatePacer.ActiveEstimatedRemainingSec = 0
+		}
 		for _, tid := range quarantineClears {
 			a.clearAutomateQuarantineLocked("movie", tid)
 		}
@@ -1092,6 +1129,11 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		}
 		for _, he := range historyEvents {
 			a.appendAutomateHistoryLocked(now, he.Kind, he.ListID, listNames[he.ListID], he.Title, he.Year, he.TMDBID, he.Detail, false)
+		}
+		for listID := range completedListsMap {
+			if r := a.state.Rules[listID]; r != nil && a.CountEffectiveOrdersLocked(listID, now) >= normalizeListDailyLimit(r.AutomateDailyLimit) {
+				delete(a.state.PendingCarryOver, listID)
+			}
 		}
 		a.refreshRecentAutomateRunStatsLocked(now)
 		a.pruneAutomateLifecycleLocked(now)

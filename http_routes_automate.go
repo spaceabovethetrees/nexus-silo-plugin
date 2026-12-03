@@ -78,11 +78,19 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			return
 		}
 		type globalConfigPatch struct {
-			PauseEnabled    *bool   `json:"pause_enabled"`
-			PauseStartLocal *string `json:"pause_start_local"`
-			PauseEndLocal   *string `json:"pause_end_local"`
-			SettleMinutes   *int    `json:"settle_minutes"`
-			MinFreeDiskGB   *int    `json:"min_free_disk_gb"`
+			PauseEnabled        *bool   `json:"pause_enabled"`
+			PauseStartLocal     *string `json:"pause_start_local"`
+			PauseEndLocal       *string `json:"pause_end_local"`
+			Start               *string `json:"start"`
+			End                 *string `json:"end"`
+			StartHour           *int    `json:"start_hour"`
+			DurationHours       *int    `json:"duration_hours"`
+			PauseStartHour      *int    `json:"pause_start_hour"`
+			PauseDurationHours  *int    `json:"pause_duration_hours"`
+			SettleMinutes       *int    `json:"settle_minutes"`
+			MinFreeDiskGB       *int    `json:"min_free_disk_gb"`
+			MinKeepDays         *int    `json:"min_keep_days"`
+			UnwatchedExpireDays *int    `json:"unwatched_expire_days"`
 		}
 		type watchedConfigPatch struct {
 			Mode               *string `json:"mode"`
@@ -113,11 +121,48 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			if body.AutomateConfig.PauseEnabled != nil {
 				cfg.PauseEnabled = *body.AutomateConfig.PauseEnabled
 			}
-			if body.AutomateConfig.PauseStartLocal != nil {
-				cfg.PauseStartLocal = strings.TrimSpace(*body.AutomateConfig.PauseStartLocal)
+			shPtr := body.AutomateConfig.StartHour
+			if shPtr == nil {
+				shPtr = body.AutomateConfig.PauseStartHour
 			}
-			if body.AutomateConfig.PauseEndLocal != nil {
-				cfg.PauseEndLocal = strings.TrimSpace(*body.AutomateConfig.PauseEndLocal)
+			dhPtr := body.AutomateConfig.DurationHours
+			if dhPtr == nil {
+				dhPtr = body.AutomateConfig.PauseDurationHours
+			}
+			if shPtr != nil || dhPtr != nil {
+				sh := cfg.StartHour
+				if shPtr != nil {
+					sh = *shPtr
+				}
+				dh := cfg.DurationHours
+				if dhPtr != nil {
+					dh = *dhPtr
+				}
+				if sh < 0 || sh > 23 {
+					a.mu.Unlock()
+					http.Error(w, "quiet hours start_hour must be between 0 and 23", http.StatusBadRequest)
+					return
+				}
+				if dh < 3 || dh > 9 {
+					a.mu.Unlock()
+					http.Error(w, "quiet hours duration_hours must be between 3 and 9", http.StatusBadRequest)
+					return
+				}
+				cfg.StartHour = sh
+				cfg.DurationHours = dh
+				cfg.PauseStartLocal = fmt.Sprintf("%02d:00", sh)
+				cfg.PauseEndLocal = fmt.Sprintf("%02d:00", (sh+dh)%24)
+			} else {
+				if body.AutomateConfig.PauseStartLocal != nil {
+					cfg.PauseStartLocal = strings.TrimSpace(*body.AutomateConfig.PauseStartLocal)
+				} else if body.AutomateConfig.Start != nil {
+					cfg.PauseStartLocal = strings.TrimSpace(*body.AutomateConfig.Start)
+				}
+				if body.AutomateConfig.PauseEndLocal != nil {
+					cfg.PauseEndLocal = strings.TrimSpace(*body.AutomateConfig.PauseEndLocal)
+				} else if body.AutomateConfig.End != nil {
+					cfg.PauseEndLocal = strings.TrimSpace(*body.AutomateConfig.End)
+				}
 			}
 			sNorm, eNorm, _, wErr := validatePauseWindow(cfg.PauseStartLocal, cfg.PauseEndLocal)
 			if wErr != nil {
@@ -136,6 +181,12 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 					val = 0
 				}
 				cfg.MinFreeDiskGB = intPtr(val)
+			}
+			if body.AutomateConfig.MinKeepDays != nil {
+				cfg.MinKeepDays = *body.AutomateConfig.MinKeepDays
+			}
+			if body.AutomateConfig.UnwatchedExpireDays != nil {
+				cfg.UnwatchedExpireDays = *body.AutomateConfig.UnwatchedExpireDays
 			}
 			a.state.AutomateConfig = normalizeAutomateGlobalConfig(cfg)
 		}
@@ -185,6 +236,9 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			a.resetArrProbeState("sonarr")
 		}
 		a.wakeAutomatePacer()
+		if body.AutomateWatched != nil || (body.AutomateConfig != nil && (body.AutomateConfig.MinKeepDays != nil || body.AutomateConfig.UnwatchedExpireDays != nil)) {
+			a.wakeWatchedMonitor()
+		}
 		if prevAutoDryRun != autoDryRunVal {
 			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Dry Run set to %v", autoDryRunVal), "")
 		}

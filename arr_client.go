@@ -476,15 +476,31 @@ type arrTagRecord struct {
 	Label string `json:"label"`
 }
 
+type radarrQualityWrapper struct {
+	Quality struct {
+		ID         int    `json:"id"`
+		Name       string `json:"name"`
+		Resolution int    `json:"resolution,omitempty"`
+	} `json:"quality"`
+}
+
+type radarrMovieFileRecord struct {
+	ID           int                   `json:"id"`
+	Size         int64                 `json:"size,omitempty"`
+	RelativePath string                `json:"relativePath,omitempty"`
+	Quality      *radarrQualityWrapper `json:"quality,omitempty"`
+}
+
 type radarrMovieRecord struct {
-	ID         int    `json:"id"`
-	Title      string `json:"title"`
-	Year       int    `json:"year"`
-	TMDBID     int    `json:"tmdbId"`
-	Monitored  bool   `json:"monitored"`
-	HasFile    bool   `json:"hasFile"`
-	SizeOnDisk int64  `json:"sizeOnDisk,omitempty"`
-	Tags       []int  `json:"tags,omitempty"`
+	ID         int                    `json:"id"`
+	Title      string                 `json:"title"`
+	Year       int                    `json:"year"`
+	TMDBID     int                    `json:"tmdbId"`
+	Monitored  bool                   `json:"monitored"`
+	HasFile    bool                   `json:"hasFile"`
+	SizeOnDisk int64                  `json:"sizeOnDisk,omitempty"`
+	MovieFile  *radarrMovieFileRecord `json:"movieFile,omitempty"`
+	Tags       []int                  `json:"tags,omitempty"`
 }
 
 type radarrLookupMovie struct {
@@ -520,6 +536,7 @@ type radarrQueueRecord struct {
 	TrackedDownloadState  string                     `json:"trackedDownloadState"`
 	TimeLeft              string                     `json:"timeleft"`
 	ErrorMessage          string                     `json:"errorMessage"`
+	Quality               *radarrQualityWrapper      `json:"quality,omitempty"`
 	StatusMessages        []radarrQueueStatusMessage `json:"statusMessages,omitempty"`
 }
 

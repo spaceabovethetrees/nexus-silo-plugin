@@ -4200,3 +4200,371 @@ func TestMDBListOpenRedirectAndFreeTierSoftLock(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomateTimingArchiveAndStage2Refinement(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+	app.mu.Lock()
+	est0, per0 := app.estimateListJobSecondsLocked(101, 2)
+	if per0 != float64(ColdStartSecondsPerTitle) || est0 != float64(2*ColdStartSecondsPerTitle) {
+		app.mu.Unlock()
+		t.Fatalf("expected cold-start baseline 720s/title (1440s for 2 titles), got per=%.1f est=%.1f", per0, est0)
+	}
+
+	// Record completed deliveries for List 101 (4K Remux, 30m each) and List 102 (1080p Web, 5m each).
+	o1 := AutomateOrderRecord{
+		ID: "ord-t1", ListID: 101, TMDBID: 1, RadarrMovieID: 11,
+		Status: AutomateOrderStatusComplete, QualityTier: timingQuality2160pRemux,
+		OrderedAt: now.Add(-30 * time.Minute).Format(time.RFC3339), DeliveredAt: now.Format(time.RFC3339),
+	}
+	o2 := AutomateOrderRecord{
+		ID: "ord-t2", ListID: 101, TMDBID: 2, RadarrMovieID: 12,
+		Status: AutomateOrderStatusComplete, QualityTier: timingQuality2160pRemux,
+		OrderedAt: now.Add(-60 * time.Minute).Format(time.RFC3339), DeliveredAt: now.Add(-30 * time.Minute).Format(time.RFC3339),
+	}
+	app.recordOrderDeliveryTimingLocked(o1, []AutomateOrderRecord{o1, o2}, now)
+	app.recordOrderDeliveryTimingLocked(AutomateOrderRecord{
+		ID: "ord-t3", ListID: 102, TMDBID: 3, RadarrMovieID: 13,
+		Status: AutomateOrderStatusComplete, QualityTier: timingQuality1080pWeb,
+		OrderedAt: now.Add(-5 * time.Minute).Format(time.RFC3339), DeliveredAt: now.Format(time.RFC3339),
+	}, nil, now)
+
+	arch := app.state.AutomateTimingArchive
+	if arch.SampleCount != 2 {
+		app.mu.Unlock()
+		t.Fatalf("expected 2 timing samples, got %d", arch.SampleCount)
+	}
+	if _, ok := arch.QualityTiers[timingQuality2160pRemux]; !ok {
+		app.mu.Unlock()
+		t.Fatalf("expected quality tier %s recorded", timingQuality2160pRemux)
+	}
+	if _, ok := arch.QualityTiers[timingQuality1080pWeb]; !ok {
+		app.mu.Unlock()
+		t.Fatalf("expected quality tier %s recorded", timingQuality1080pWeb)
+	}
+	blended101 := app.blendedSecondsPerTitleLocked(101)
+	blended102 := app.blendedSecondsPerTitleLocked(102)
+	if blended101 <= blended102 {
+		app.mu.Unlock()
+		t.Fatalf("expected 4K Remux list 101 blended duration (%.1fs) > 1080p Web list 102 (%.1fs)", blended101, blended102)
+	}
+	archCopy := app.state.AutomateTimingArchive
+	app.mu.Unlock()
+
+	// Stage 2: Queue timeleft refines active remaining seconds accurately.
+	if sec, ok := parseRadarrTimeLeftSeconds("01:02:03"); !ok || sec != 3723 {
+		t.Fatalf("parseRadarrTimeLeftSeconds failed: ok=%v sec=%.1f", ok, sec)
+	}
+	if got := classifyQualityTier("Bluray-2160p Remux", "", 0); got != timingQuality2160pRemux {
+		t.Fatalf("classifyQualityTier 2160p Remux=%q", got)
+	}
+	if got := classifyQualityTier("WEBDL-1080p", "", 0); got != timingQuality1080pWeb {
+		t.Fatalf("classifyQualityTier 1080p Web=%q", got)
+	}
+	remSec, activeCnt := refineInFlightJobRemainingSeconds(
+		[]AutomateOrderRecord{{ID: "ord-q1", ListID: 101, RadarrMovieID: 11, Status: AutomateOrderStatusDownloading}},
+		map[int]radarrQueueRecord{11: {MovieID: 11, TimeLeft: "00:15:00", SizeLeft: 1024}},
+		archCopy,
+		101,
+		blended101,
+	)
+	// Expected: 900s download + ~90s unpack/import/index buffer = ~990s.
+	if activeCnt != 1 || remSec < 950 || remSec > 1050 {
+		t.Fatalf("expected refined remaining ~990s for 15m queue timeleft, got active=%d rem=%.1fs", activeCnt, remSec)
+	}
+}
+
+func TestAdaptiveSchedulerWindowCarryOverAndCutoff(t *testing.T) {
+	// 1. Adaptive spacing across Quiet Hours OFF (24h) vs Quiet Hours ON (16h active window).
+	now := time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
+	cfg24h := AutomateGlobalConfig{PauseEnabled: false}
+	gap24h := computeAdaptivePacerGapInTZ(now, cfg24h, 14, 0, "UTC")
+	cfgQuiet := AutomateGlobalConfig{PauseEnabled: true, StartHour: 17, DurationHours: 8, PauseStartLocal: "17:00", PauseEndLocal: "01:00"}
+	gapQuiet := computeAdaptivePacerGapInTZ(now, cfgQuiet, 14, 0, "UTC")
+	if gapQuiet >= gap24h {
+		t.Fatalf("expected tighter active-window gap with Quiet Hours ON (%s) vs 24h OFF (%s)", gapQuiet, gap24h)
+	}
+
+	// 2. Carry-over promotion + Quiet Hours cut-off guard (heavy carry-over deferred when < est, shorter list runs).
+	app := newTestAppForAutomate(t)
+	app.mu.Lock()
+	app.state.DateTimeSettings = &DateTimeSettings{Timezone: "UTC"}
+	app.state.AutomateConfig = cfgQuiet
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://mock.local", APIKey: "k", GlobalDailyMovieLimit: 10}
+	app.state.Rules = map[int]*ListSyncRule{
+		1: {ListID: 1, Enabled: true, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 3, AutomatePriority: 3},
+		2: {ListID: 2, Enabled: true, AutomateID: 2, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 1, AutomatePriority: 3},
+	}
+	app.state.CachedLists = []MDBListMeta{
+		{ID: 1, Name: "Heavy List", Category: "own"},
+		{ID: 2, Name: "Fast List", Category: "own"},
+	}
+	app.state.AutomateTimingArchive = AutomateTimingArchive{
+		GlobalAvgSecondsPerTitle: 1800,
+		SampleCount:              10,
+		Lists: map[int]*AutomateListTimingRollup{
+			1: {ListID: 1, EMASecondsPerTitle: 1800, SampleCount: 10, CompletedJobs: 3}, // 3 * 1800s = 90m needed
+			2: {ListID: 2, EMASecondsPerTitle: 300, SampleCount: 10, CompletedJobs: 3},  // 1 * 300s = 5m needed
+		},
+		QualityTiers: map[string]*AutomateQualityTierTiming{},
+	}
+	// Simulate day transition promoting incomplete active list #1 to carry-over.
+	app.state.AutomatePacer.LastActiveWindowDay = "2026-12-03"
+	promoted := app.promoteYesterdayCarryOverLocked(now, time.UTC)
+	if len(promoted) == 0 || !app.state.PendingCarryOver[1] {
+		app.mu.Unlock()
+		t.Fatalf("expected yesterday uncompleted list #1 promoted to PendingCarryOver, promoted=%v", promoted)
+	}
+	app.mu.Unlock()
+
+	// At 16:40 UTC (20m before 17:00 Quiet Hours), Heavy List #1 (90m) cannot fit -> Fast List #2 (5m) should fit/run OR be selected instead, and List #1 remains in PendingCarryOver.
+	nearQuiet := time.Date(2026, 12, 4, 16, 40, 0, 0, time.UTC)
+	// Use DryRun or observe pacer selection without external Arr calls by checking cutoff branch before ExecuteAutomateListRun.
+	// Since ExecuteAutomateListRun will run asynchronously against unconfigured httpCli on List #2, stub app.httpCli cleanly.
+	app.httpCli = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		rec.WriteHeader(http.StatusOK)
+		_, _ = rec.WriteString(`[]`)
+		return rec.Result(), nil
+	})}
+
+	app.runPacerTick(context.Background(), nearQuiet)
+
+	app.mu.RLock()
+	carry1 := app.state.PendingCarryOver[1]
+	lastRunID := app.state.AutomatePacer.LastRunListID
+	app.mu.RUnlock()
+	if !carry1 {
+		t.Fatalf("expected Heavy List #1 to remain flagged in PendingCarryOver when too close to Quiet Hours")
+	}
+	if lastRunID != 2 {
+		t.Fatalf("expected shorter Fast List #2 to be picked before Quiet Hours cut-off, got LastRunListID=%d", lastRunID)
+	}
+}
+
+func TestFoolproofQuietHoursAndKeepExpireConfigAPI(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.loadState()
+	mux := app.buildHTTPMux()
+
+	// Update Quiet Hours using dropdown fields (start_hour=22, duration_hours=6 -> 22:00..04:00) + Keep & Expire.
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{
+		"automate_config": {
+			"pause_enabled": true,
+			"start_hour": 22,
+			"duration_hours": 6,
+			"min_keep_days": 3,
+			"unwatched_expire_days": 14
+		}
+	}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/automate/config failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		AutomateConfig AutomateGlobalConfig `json:"automate_config"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	cfg := resp.AutomateConfig
+	if !cfg.PauseEnabled || cfg.StartHour != 22 || cfg.DurationHours != 6 ||
+		cfg.PauseStartLocal != "22:00" || cfg.PauseEndLocal != "04:00" ||
+		cfg.MinKeepDays != 3 || cfg.UnwatchedExpireDays != 14 {
+		t.Fatalf("unexpected normalized config: %+v", cfg)
+	}
+
+	// Out-of-range duration (e.g. 2h or 10h) is rejected cleanly by API.
+	badRec := httptest.NewRecorder()
+	mux.ServeHTTP(badRec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{
+		"automate_config": { "start_hour": 10, "duration_hours": 2 }
+	}`)))
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on 2h duration, got %d %s", badRec.Code, badRec.Body.String())
+	}
+}
+
+func TestWatchedBaselineProtectionAndKeepExpireSweep(t *testing.T) {
+	var mu sync.Mutex
+	var deletedMovieIDs []int
+	now := time.Now().UTC()
+
+	// Tags & movies in Radarr:
+	// - Movie 401 (tagged nexus-automate): Rewatched movie (watched BEFORE delivery in Silo) -> MUST NOT trigger watched cleanup!
+	// - Movie 402 (tagged nexus-automate): Watched AFTER delivery, min_keep_days=3 blocks deletion until >3d!
+	// - Movie 403 (tagged nexus-automate): Unwatched > 7d -> deleted by unwatched_expire_days=7!
+	// - Movie 404 (NO nexus-automate tag): Unwatched > 7d -> MUST NEVER be deleted!
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":9,"label":"nexus-automate"}]`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v3/movie/"):
+			idStr := strings.TrimPrefix(r.URL.Path, "/api/v3/movie/")
+			switch idStr {
+			case "401":
+				_, _ = w.Write([]byte(`{"id":401,"title":"Old Rewatch","tmdbId":9401,"tags":[9],"hasFile":true,"sizeOnDisk":1000}`))
+			case "402":
+				_, _ = w.Write([]byte(`{"id":402,"title":"Fresh Watch","tmdbId":9402,"tags":[9],"hasFile":true,"sizeOnDisk":2000}`))
+			case "403":
+				_, _ = w.Write([]byte(`{"id":403,"title":"Stale Unwatched","tmdbId":9403,"tags":[9],"hasFile":true,"sizeOnDisk":3000}`))
+			case "404":
+				_, _ = w.Write([]byte(`{"id":404,"title":"Untagged Manual","tmdbId":9404,"tags":[],"hasFile":true,"sizeOnDisk":4000}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
+			_, _ = w.Write([]byte(`[
+				{"id":401,"title":"Old Rewatch","tmdbId":9401,"tags":[9],"hasFile":true,"sizeOnDisk":1000},
+				{"id":402,"title":"Fresh Watch","tmdbId":9402,"tags":[9],"hasFile":true,"sizeOnDisk":2000},
+				{"id":403,"title":"Stale Unwatched","tmdbId":9403,"tags":[9],"hasFile":true,"sizeOnDisk":3000},
+				{"id":404,"title":"Untagged Manual","tmdbId":9404,"tags":[],"hasFile":true,"sizeOnDisk":4000}
+			]`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/movie/"):
+			idStr := strings.TrimPrefix(r.URL.Path, "/api/v3/movie/")
+			mu.Lock()
+			var id int
+			for _, ch := range idStr {
+				if ch >= '0' && ch <= '9' {
+					id = id*10 + int(ch-'0')
+				}
+			}
+			deletedMovieIDs = append(deletedMovieIDs, id)
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/catalog/items/movie-tmdb-9401":
+			// Trakt/MDBList synced historical watch BEFORE delivery!
+			_, _ = w.Write([]byte(`{"user_state":{"played":true},"watch":{"completed":true,"watched_at":"` + now.Add(-720*time.Hour).Format(time.RFC3339) + `"}}`))
+		case "/api/v2/catalog/items/movie-tmdb-9402":
+			// Watched STRICTLY AFTER delivery (now - 6h when delivered at now - 24h)
+			_, _ = w.Write([]byte(`{"user_state":{"played":true},"watch":{"completed":true,"watched_at":"` + now.Add(-6*time.Hour).Format(time.RFC3339) + `"}}`))
+		case "/api/v2/catalog/items/movie-tmdb-9403":
+			_, _ = w.Write([]byte(`{"user_state":{"played":false},"watch":{"completed":false}}`))
+		case "/api/v2/catalog/items/movie-tmdb-9404":
+			_, _ = w.Write([]byte(`{"user_state":{"played":false},"watch":{"completed":false}}`))
+		case "/api/v2/playback/history":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}
+	})
+
+	app := newTestAppForAutomate(t)
+	cli := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		if r.URL.Host == "radarr.mock.local" {
+			radarrHandler.ServeHTTP(rec, r)
+		} else {
+			siloHandler.ServeHTTP(rec, r)
+		}
+		return rec.Result(), nil
+	})}
+	app.httpCli = cli
+	app.siloCli = cli
+
+	app.mu.Lock()
+	app.state.SiloBaseURL = "https://mock.silo.local"
+	app.state.SiloAPIKey = "silo-key"
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key"}
+	app.state.AutomateConfig = AutomateGlobalConfig{
+		MinKeepDays:         3,
+		UnwatchedExpireDays: 7,
+	}
+	app.state.AutomateWatched = AutomateWatchedSettings{
+		Mode:               AutomateWatchedModeAdminOnly,
+		GracePeriodMinutes: 5, // 5m grace so fresh watch would delete right away unless MinKeepDays holds it!
+	}
+	app.state.Rules[950] = &ListSyncRule{ListID: 950, Enabled: true, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDeleteWatched: true}
+	app.cachedSiloProfiles = []SiloProfileRef{{UserID: "u1", Username: "owner", ProfileID: "p-owner", IsPrimary: true, SameAccount: true}}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{
+			ID: "ord-401", ListID: 950, AutomateID: 1, Title: "Old Rewatch", TMDBID: 9401, RadarrMovieID: 401, SiloContentID: "movie-tmdb-9401",
+			Status: AutomateOrderStatusComplete, OrderedAt: now.Add(-25 * time.Hour).Format(time.RFC3339), DeliveredAt: now.Add(-24 * time.Hour).Format(time.RFC3339),
+			BaselineSnapshotted: true, BaselineWatched: true, BaselineWatchedAt: now.Add(-720 * time.Hour).Format(time.RFC3339),
+		},
+		{
+			ID: "ord-402", ListID: 950, AutomateID: 1, Title: "Fresh Watch", TMDBID: 9402, RadarrMovieID: 402, SiloContentID: "movie-tmdb-9402",
+			Status: AutomateOrderStatusComplete, OrderedAt: now.Add(-25 * time.Hour).Format(time.RFC3339), DeliveredAt: now.Add(-24 * time.Hour).Format(time.RFC3339),
+			BaselineSnapshotted: true, BaselineWatched: false,
+		},
+		{
+			ID: "ord-403", ListID: 950, AutomateID: 1, Title: "Stale Unwatched", TMDBID: 9403, RadarrMovieID: 403, SiloContentID: "movie-tmdb-9403",
+			Status: AutomateOrderStatusComplete, OrderedAt: now.Add(-9 * 24 * time.Hour).Format(time.RFC3339), DeliveredAt: now.Add(-8 * 24 * time.Hour).Format(time.RFC3339),
+			BaselineSnapshotted: true, BaselineWatched: false,
+		},
+		{
+			ID: "ord-404", ListID: 950, AutomateID: 1, Title: "Untagged Manual", TMDBID: 9404, RadarrMovieID: 404, SiloContentID: "movie-tmdb-9404",
+			Status: AutomateOrderStatusComplete, OrderedAt: now.Add(-9 * 24 * time.Hour).Format(time.RFC3339), DeliveredAt: now.Add(-8 * 24 * time.Hour).Format(time.RFC3339),
+			BaselineSnapshotted: true, BaselineWatched: false,
+		},
+	}
+	app.mu.Unlock()
+
+	if err := app.RunAutomateWatchedSweep(context.Background(), "sweep1"); err != nil {
+		t.Fatalf("RunAutomateWatchedSweep sweep1 failed: %v", err)
+	}
+
+	app.mu.RLock()
+	o401 := app.state.AutomateOrders[0]
+	o402 := app.state.AutomateOrders[1]
+	o403 := app.state.AutomateOrders[2]
+	o404 := app.state.AutomateOrders[3]
+	app.mu.RUnlock()
+
+	if o401.Status != AutomateOrderStatusComplete || o401.WatchedSatisfiedAt != "" {
+		t.Fatalf("expected Old Rewatch 401 baseline-protected & NOT marked pending_delete, got status=%s watchedSatisfiedAt=%q", o401.Status, o401.WatchedSatisfiedAt)
+	}
+	if o402.Status != AutomateOrderStatusPendingDelete {
+		t.Fatalf("expected Fresh Watch 402 in PendingDelete (waiting on grace & 3d min_keep), got %s", o402.Status)
+	}
+	if o403.Status != AutomateOrderStatusDeleted {
+		t.Fatalf("expected Stale Unwatched tagged movie 403 Deleted after 8d > 7d expire, got %s", o403.Status)
+	}
+	if o404.Status == AutomateOrderStatusDeleted {
+		t.Fatalf("expected Untagged Manual movie 404 NEVER to be deleted")
+	}
+
+	// Advance +10m: 5m watched grace has passed, but 402 is only 24h old vs MinKeepDays=3 -> MUST STILL BE KEPT!
+	app.mu.Lock()
+	app.state.DebugAndSimulate = true
+	app.state.LabClockOffsetSec = 10 * 60
+	app.mu.Unlock()
+	if err := app.RunAutomateWatchedSweep(context.Background(), "sweep2"); err != nil {
+		t.Fatalf("RunAutomateWatchedSweep sweep2 failed: %v", err)
+	}
+	app.mu.RLock()
+	st402At24h := app.state.AutomateOrders[1].Status
+	app.mu.RUnlock()
+	if st402At24h == AutomateOrderStatusDeleted {
+		t.Fatalf("expected Fresh Watch 402 protected by min_keep_days=3 at 24h")
+	}
+
+	// Advance +72h: past MinKeepDays=3 -> Fresh Watch 402 deletes cleanly!
+	app.mu.Lock()
+	app.state.LabClockOffsetSec = 72 * 3600
+	app.mu.Unlock()
+	if err := app.RunAutomateWatchedSweep(context.Background(), "sweep3"); err != nil {
+		t.Fatalf("RunAutomateWatchedSweep sweep3 failed: %v", err)
+	}
+	app.mu.RLock()
+	st402At96h := app.state.AutomateOrders[1].Status
+	app.mu.RUnlock()
+	if st402At96h != AutomateOrderStatusDeleted {
+		t.Fatalf("expected Fresh Watch 402 Deleted once 3d min_keep_days elapsed, got %s", st402At96h)
+	}
+
+	mu.Lock()
+	deletedCopy := append([]int(nil), deletedMovieIDs...)
+	mu.Unlock()
+	if len(deletedCopy) != 2 || deletedCopy[0] != 403 || deletedCopy[1] != 402 {
+		t.Fatalf("expected exactly movies [403, 402] deleted in order, got %v", deletedCopy)
+	}
+}

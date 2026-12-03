@@ -590,7 +590,7 @@
                   </label>
                 </div>
               </div>
-              <p id="dtTimezoneNote" class="automate-inline-note">Backend Quiet Hours and Smart Pacer schedules automatically use the selected IANA timezone.</p>
+              <p id="dtTimezoneNote" class="automate-inline-note">Backend Quiet Hours and adaptive schedules automatically use the selected IANA timezone.</p>
             </div>
           </div>
 
@@ -991,10 +991,11 @@
             <div class="automate-panel-header">
               <div class="master-panel-head">
                 <h3 id="automatePanelTitle">Nexus Automate</h3>
-                <p id="automatePanelSub" class="master-panel-sub">Configure Radarr &amp; Sonarr connections, pacing, household cleanup, and per-list automation rules.</p>
+                <p id="automatePanelSub" class="master-panel-sub">Configure Radarr &amp; Sonarr connections, Quiet Hours, Watched Cleanup, Keep &amp; Expire, and per-list automation rules.</p>
               </div>
               <div class="automate-subnav" role="tablist">
                 <button type="button" id="automateSubTabLists" class="automate-subtab active" role="tab" aria-selected="true" onclick="switchAutomateSubTab('lists')">Lists</button>
+                <button type="button" id="automateSubTabServers" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('servers')">Servers</button>
                 <button type="button" id="automateSubTabConfig" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('config')">Config</button>
                 <button type="button" id="automateSubTabHistory" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('history')">History</button>
                 <button type="button" id="automateSubTabLab" class="automate-subtab hidden" role="tab" aria-selected="false" onclick="switchAutomateSubTab('lab')">Test Lab</button>
@@ -1007,7 +1008,7 @@
                   <span id="automateSlotsSummary" class="badge">0 / 15 Automate slots active</span>
                   <span id="automateGlobalQuotaBadge" class="badge automate-global-quota-badge">Global 24h movie quota: 0 / 10</span>
                   <span id="automateQuietHoursBadge" class="badge automate-quiet-badge hidden">Quiet Hours active</span>
-                  <span id="automatePacerStatusBadge" class="badge automate-pacer-badge">Smart Pacer: Idle</span>
+                  <span id="automatePacerStatusBadge" class="badge automate-pacer-badge">Scheduler: Ready</span>
                   <span id="automateWatchdogBadge" class="badge automate-watchdog-badge">Watchdog: 24/7</span>
                   <span id="automateSonarrPausedNote" class="badge automate-sonarr-note">Movies only (Sonarr paused)</span>
                 </div>
@@ -1023,7 +1024,7 @@
               <div id="automateListsContainer" class="automate-lists-grid"></div>
             </div>
 
-            <div id="automateConfigPane" class="automate-subpane hidden">
+            <div id="automateServersPane" class="automate-subpane hidden">
               <div id="automateTagNotice" class="automate-info-banner">
                 Nexus Automate automatically applies the internal <code>nexus-automate</code> tag to all automated requests.
               </div>
@@ -1182,45 +1183,41 @@
                   </div>
                 </div>
               </div>
+            </div>
 
+            <div id="automateConfigPane" class="automate-subpane hidden">
               <div class="automate-config-subgrid">
-                <div class="studio-section automate-server-card">
-                  <h4 id="pacerCardTitle" class="automate-server-title">Smart Pacer &amp; Quiet Hours</h4>
-                  <p id="pacerCardSub" class="automate-server-sub">Processes one Automate list at a time across active hours, pausing orders and cleanup during Quiet Hours.</p>
-
-                  <div class="field">
-                    <label id="lblPacerSettleMinutes" for="pacerSettleMinutesSelect">Per-list settle window</label>
-                    <select id="pacerSettleMinutesSelect" class="full-width" onchange="onPacerControlChange()">
-                      <option value="15">15 min</option>
-                      <option value="20">20 min</option>
-                      <option value="25">25 min</option>
-                      <option value="30">30 min</option>
-                      <option value="35">35 min</option>
-                      <option value="40">40 min</option>
-                    </select>
+                <div class="studio-section automate-server-card automate-config-card">
+                  <div class="automate-card-title-row">
+                    <h4 id="quietHoursCardTitle" class="automate-server-title">Quiet Hours</h4>
+                    <span class="status-info-wrap automate-info-wrap">
+                      <button type="button" id="quietHoursInfoBtn" class="status-info-btn automate-info-btn" aria-label="Quiet Hours recommendation" aria-describedby="quietHoursInfoTooltip">i</button>
+                      <span id="quietHoursInfoTooltip" class="status-info-tooltip automate-info-tooltip" role="tooltip">Nexus recommends keeping Quiet Hours OFF so Automate has the full 24 hours to space list runs as evenly and gently as possible.</span>
+                    </span>
                   </div>
+                  <p id="quietHoursCardSub" class="automate-server-sub">Pause new Automate orders and media deletions during a fixed local window (3–9 hours).</p>
 
                   <label class="chk-row">
-                    <input type="checkbox" id="quietHoursEnabledChk" onchange="onPacerControlChange()" />
-                    <span id="lblQuietHoursEnabled">Enable Quiet Hours / Pause Window (3h–9h)</span>
+                    <input type="checkbox" id="quietHoursEnabledChk" onchange="onQuietHoursControlChange()" />
+                    <span id="lblQuietHoursEnabled">Enable Quiet Hours</span>
                   </label>
 
                   <div class="studio-grid-2">
                     <div class="field">
-                      <label id="lblQuietHoursStart" for="quietHoursStartInput">Pause start (local)</label>
-                      <input type="time" id="quietHoursStartInput" value="15:00" oninput="onQuietHoursInput()" onchange="onQuietHoursInput()" />
+                      <label id="lblQuietHoursStart" for="quietHoursStartHourSelect">Start time (local)</label>
+                      <select id="quietHoursStartHourSelect" class="full-width" onchange="onQuietHoursControlChange()"></select>
                     </div>
                     <div class="field">
-                      <label id="lblQuietHoursEnd" for="quietHoursEndInput">Resume time (local)</label>
-                      <input type="time" id="quietHoursEndInput" value="00:00" oninput="onQuietHoursInput()" onchange="onQuietHoursInput()" />
+                      <label id="lblQuietHoursDuration" for="quietHoursDurationSelect">Pause duration</label>
+                      <select id="quietHoursDurationSelect" class="full-width" onchange="onQuietHoursControlChange()"></select>
                     </div>
                   </div>
-                  <p id="quietHoursValidationHint" class="automate-inline-note"></p>
+                  <p id="quietHoursResumeText" class="automate-inline-note"></p>
                 </div>
 
-                <div class="studio-section automate-server-card">
-                  <h4 id="watchedCardTitle" class="automate-server-title">Household Watched Cleanup</h4>
-                  <p id="watchedCardSub" class="automate-server-sub">Choose which Silo profiles must finish a movie before its grace countdown begins (for lists with Delete When Watched enabled).</p>
+                <div class="studio-section automate-server-card automate-config-card">
+                  <h4 id="watchedCardTitle" class="automate-server-title">Watched Cleanup</h4>
+                  <p id="watchedCardSub" class="automate-server-sub">Choose which Silo profiles must finish a movie before its grace countdown begins (for lists with Remove watched items enabled).</p>
 
                   <div class="field">
                     <label id="lblWatchedMode" for="watchedModeSelect">Watched detection scope</label>
@@ -1260,6 +1257,23 @@
                     </select>
                   </div>
                   <p id="watchedProfileNote" class="automate-inline-note"></p>
+                </div>
+
+                <div class="studio-section automate-server-card automate-config-card">
+                  <h4 id="keepExpireCardTitle" class="automate-server-title">Keep &amp; Expire</h4>
+                  <p id="keepExpireCardSub" class="automate-server-sub">Protect newly delivered titles from immediate deletion and rotate out titles that remain unwatched.</p>
+
+                  <div class="field">
+                    <label id="lblKeepMinDays" for="keepMinDaysSelect">Minimum keep after download</label>
+                    <select id="keepMinDaysSelect" class="full-width" onchange="onKeepExpireControlChange()"></select>
+                  </div>
+
+                  <div class="field">
+                    <label id="lblExpireUnwatchedDays" for="expireUnwatchedDaysSelect">Auto-expire unwatched titles</label>
+                    <select id="expireUnwatchedDaysSelect" class="full-width" onchange="onKeepExpireControlChange()"></select>
+                  </div>
+
+                  <p id="keepExpireNote" class="automate-inline-note">Only titles tagged with <code>nexus-automate</code> are eligible for automated cleanup, respecting Quiet Hours.</p>
                 </div>
               </div>
             </div>
@@ -1481,7 +1495,7 @@
             <div class="master-panel-head whatsnew-panel-head">
               <div class="release-notes-title-row">
                 <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.6</span>
+                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.7</span>
               </div>
               <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
@@ -1543,7 +1557,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.6</span>
+                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.7</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

@@ -471,6 +471,7 @@ function refreshAllVisibleTimestamps() {
   renderPersonalOverview();
   renderSchedulerPanel();
   renderStatusPanel();
+  populateQuietHoursDropdowns();
   renderAutomateToolbarStatusBadges();
   renderAutomateLastRunSummary();
   if (activeAutomateSubTab === "history") renderAutomateHistoryTab();
@@ -572,6 +573,7 @@ function applyMasterSettingsTranslations() {
   setTextById("automatePanelTitle", t("automatePanelTitle"));
   setTextById("automatePanelSub", t("automatePanelSub"));
   setTextById("automateSubTabLists", t("automateSubTabLists"));
+  setTextById("automateSubTabServers", t("automateSubTabServers"));
   setTextById("automateSubTabConfig", t("automateSubTabConfig"));
   setTextById("automateSubTabHistory", t("automateSubTabHistory"));
   setTextById("automateSubTabLab", t("automateSubTabLab"));
@@ -614,12 +616,15 @@ function applyMasterSettingsTranslations() {
   setTextById("lblSonarrGlobalLimit", t("arrGlobalShowLimitLbl"));
   setTextById("btnSonarrTest", t("arrTestConnBtn"));
 
-  setTextById("pacerCardTitle", t("automatePacerTitle"));
-  setTextById("pacerCardSub", t("automatePacerSub"));
-  setTextById("lblPacerSettleMinutes", t("automatePacerSettleLbl"));
+  setTextById("quietHoursCardTitle", t("automateQuietCardTitle"));
+  setTextById("quietHoursCardSub", t("automateQuietCardSub"));
+  setTextById("quietHoursInfoTooltip", t("automateQuietInfoTooltip"));
+  const qInfoBtn = document.getElementById("quietHoursInfoBtn");
+  if (qInfoBtn) qInfoBtn.setAttribute("aria-label", t("automateQuietCardTitle"));
   setTextById("lblQuietHoursEnabled", t("automateQuietEnabledLbl"));
   setTextById("lblQuietHoursStart", t("automateQuietStartLbl"));
-  setTextById("lblQuietHoursEnd", t("automateQuietEndLbl"));
+  setTextById("lblQuietHoursDuration", t("automateQuietDurationLbl"));
+  if (typeof populateQuietHoursDropdowns === "function") populateQuietHoursDropdowns();
 
   setTextById("watchedCardTitle", t("automateWatchedTitle"));
   setTextById("watchedCardSub", t("automateWatchedSub"));
@@ -627,6 +632,14 @@ function applyMasterSettingsTranslations() {
   setTextById("lblWatchedProfile", t("automateWatchedProfileLbl"));
   setTextById("btnRefreshSiloProfiles", t("automateRefreshProfilesBtn"));
   setTextById("lblWatchedGrace", t("automateWatchedGraceLbl"));
+
+  setTextById("keepExpireCardTitle", t("automateKeepExpireTitle"));
+  setTextById("keepExpireCardSub", t("automateKeepExpireSub"));
+  setTextById("lblKeepMinDays", t("automateKeepMinDaysLbl"));
+  setTextById("lblExpireUnwatchedDays", t("automateExpireUnwatchedDaysLbl"));
+  const keNote = document.getElementById("keepExpireNote");
+  if (keNote) keNote.innerHTML = t("automateKeepExpireNote");
+  if (typeof populateKeepExpireSelects === "function") populateKeepExpireSelects();
 
   setTextById("histFilterAll", t("automateHistFilterAll"));
   setTextById("histFilterOrdered", t("automateHistFilterOrdered"));
@@ -974,7 +987,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.5.0-beta.6").trim();
+  const rawVer = String(state.plugin_version || "1.5.0-beta.7").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const mdbLink = document.getElementById("aboutMdblistAckLink");

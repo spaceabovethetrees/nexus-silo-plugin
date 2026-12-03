@@ -20,12 +20,13 @@ function updateAutomateLabTabVisibility() {
 
 function switchAutomateSubTab(subTab) {
   const debugSim = isDebugSimulateEnabled();
-  const allowed = debugSim ? ["lists", "config", "history", "lab"] : ["lists", "config", "history"];
+  const allowed = debugSim ? ["lists", "servers", "config", "history", "lab"] : ["lists", "servers", "config", "history"];
   activeAutomateSubTab = allowed.includes(subTab) ? subTab : "lists";
   updateAutomateLabTabVisibility();
 
   const tabPairs = [
     ["lists", "automateSubTabLists", "automateListsPane"],
+    ["servers", "automateSubTabServers", "automateServersPane"],
     ["config", "automateSubTabConfig", "automateConfigPane"],
     ["history", "automateSubTabHistory", "automateHistoryPane"],
     ["lab", "automateSubTabLab", "automateLabPane"]
@@ -39,7 +40,7 @@ function switchAutomateSubTab(subTab) {
 
   if (activeAutomateSubTab === "lists") {
     renderAutomateListsTab();
-  } else if (activeAutomateSubTab === "config") {
+  } else if (activeAutomateSubTab === "servers" || activeAutomateSubTab === "config") {
     populateArrConfigUI();
   } else if (activeAutomateSubTab === "history") {
     renderAutomateHistoryTab();
@@ -203,36 +204,119 @@ function populateGlobalLimitSelect(selectId, selectedVal) {
   sel.innerHTML = opts.join("");
 }
 
-function parseHHMMToMinutes(raw) {
-  const m = /^(\d{2}):(\d{2})$/.exec(String(raw || "").trim());
-  if (!m) return null;
-  const hh = Number(m[1]);
-  const mm = Number(m[2]);
-  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
-  return hh * 60 + mm;
+function formatLocalHourLabel(hourInt) {
+  const h = ((Math.trunc(Number(hourInt)) % 24) + 24) % 24;
+  if (getDateTimeSettings().time_format === "12h") {
+    const suffix = h < 12 ? "AM" : "PM";
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12}:00 ${suffix}`;
+  }
+  return `${String(h).padStart(2, "0")}:00`;
 }
 
-function updateQuietHoursHint() {
-  const startVal = document.getElementById("quietHoursStartInput")?.value || "15:00";
-  const endVal = document.getElementById("quietHoursEndInput")?.value || "00:00";
-  const hintEl = document.getElementById("quietHoursValidationHint");
-  if (!hintEl) return;
-  const s = parseHHMMToMinutes(startVal);
-  const e = parseHHMMToMinutes(endVal);
-  if (s === null || e === null) {
-    hintEl.classList.add("err");
-    hintEl.textContent = t("automateQuietInvalidFmt");
-    return;
+function resolveQuietHoursParams(cfg) {
+  const c = cfg || {};
+  let startHour = Number.isInteger(Number(c.start_hour)) ? Number(c.start_hour) : NaN;
+  let durationHours = Number.isInteger(Number(c.duration_hours)) ? Number(c.duration_hours) : NaN;
+  if (isNaN(startHour) && typeof c.pause_start_local === "string") {
+    const m = /^(\d{1,2}):\d{2}$/.exec(c.pause_start_local.trim());
+    if (m) startHour = Number(m[1]);
   }
-  const mins = (e - s + 1440) % 1440;
-  const hrs = (mins / 60).toFixed(mins % 60 === 0 ? 0 : 1);
-  if (mins < 180 || mins > 540) {
-    hintEl.classList.add("err");
-    hintEl.textContent = t("automateQuietInvalidDur", { hours: hrs });
-  } else {
-    hintEl.classList.remove("err");
-    hintEl.textContent = t("automateQuietValidDur", { hours: hrs });
+  if ((isNaN(durationHours) || durationHours < 3 || durationHours > 9) && typeof c.pause_end_local === "string" && !isNaN(startHour)) {
+    const m = /^(\d{1,2}):\d{2}$/.exec(c.pause_end_local.trim());
+    if (m) {
+      const endHour = Number(m[1]);
+      durationHours = (endHour - startHour + 24) % 24;
+    }
   }
+  if (isNaN(startHour) || startHour < 0 || startHour > 23) startHour = 17;
+  if (isNaN(durationHours) || durationHours < 3 || durationHours > 9) durationHours = 8;
+  return { startHour, durationHours };
+}
+
+function populateQuietHoursDropdowns(startHourVal, durationHoursVal) {
+  const startSel = document.getElementById("quietHoursStartHourSelect");
+  const durSel = document.getElementById("quietHoursDurationSelect");
+  const resolved = resolveQuietHoursParams(state?.automate_config);
+  const targetStart = startHourVal !== undefined ? Number(startHourVal) : resolved.startHour;
+  const targetDur = durationHoursVal !== undefined ? Number(durationHoursVal) : resolved.durationHours;
+
+  if (startSel) {
+    startSel.innerHTML = Array.from({ length: 24 }, (_, h) =>
+      `<option value="${h}">${escapeHtml(formatLocalHourLabel(h))}</option>`
+    ).join("");
+    startSel.value = String(((Math.trunc(targetStart) % 24) + 24) % 24);
+  }
+  if (durSel) {
+    const opts = [3, 4, 5, 6, 7, 8, 9];
+    durSel.innerHTML = opts.map(d =>
+      `<option value="${d}">${escapeHtml(t("automateQuietDurationOption", { hours: d }))}</option>`
+    ).join("");
+    durSel.value = String(opts.includes(targetDur) ? targetDur : 8);
+  }
+  updateQuietHoursResumeText();
+}
+
+function updateQuietHoursResumeText() {
+  const resumeEl = document.getElementById("quietHoursResumeText");
+  if (!resumeEl) return;
+  const enabled = Boolean(document.getElementById("quietHoursEnabledChk")?.checked);
+  const startSel = document.getElementById("quietHoursStartHourSelect");
+  const durSel = document.getElementById("quietHoursDurationSelect");
+  const resolved = resolveQuietHoursParams(state?.automate_config);
+  const startHour = startSel && startSel.value !== "" ? Number(startSel.value) : resolved.startHour;
+  const durationHours = durSel && durSel.value !== "" ? Number(durSel.value) : resolved.durationHours;
+  const endHour = (startHour + durationHours) % 24;
+  const endLbl = formatLocalHourLabel(endHour);
+  resumeEl.textContent = enabled
+    ? t("automateQuietResumesAt", { time: endLbl })
+    : t("automateQuietOffSummary", { time: endLbl });
+}
+
+function populateKeepExpireSelects(minKeepVal, expireVal) {
+  const autoCfg = state?.automate_config || {};
+  const minSel = document.getElementById("keepMinDaysSelect");
+  const expSel = document.getElementById("expireUnwatchedDaysSelect");
+  const targetMin = minKeepVal !== undefined ? Number(minKeepVal) : Number(autoCfg.min_keep_days || 0);
+  const targetExp = expireVal !== undefined ? Number(expireVal) : Number(autoCfg.unwatched_expire_days || 0);
+
+  if (minSel) {
+    const minOpts = [
+      [0, t("automateKeepMinOff")],
+      [1, t("automateKeepMinDaysOption", { days: 1 })],
+      [2, t("automateKeepMinDaysOption", { days: 2 })],
+      [3, t("automateKeepMinDaysOption", { days: 3 })],
+      [4, t("automateKeepMinDaysOption", { days: 4 })],
+      [5, t("automateKeepMinDaysOption", { days: 5 })],
+      [6, t("automateKeepMinDaysOption", { days: 6 })],
+      [7, t("automateKeepMinDaysOption", { days: 7 })]
+    ];
+    minSel.innerHTML = minOpts.map(([v, lbl]) => `<option value="${v}">${escapeHtml(lbl)}</option>`).join("");
+    minSel.value = String([0, 1, 2, 3, 4, 5, 6, 7].includes(targetMin) ? targetMin : 0);
+  }
+
+  if (expSel) {
+    const expOpts = [
+      [0, t("automateExpireOff")],
+      [7, t("automateExpireDaysOption", { days: 7 })],
+      [14, t("automateExpireDaysOption", { days: 14 })],
+      [21, t("automateExpireDaysOption", { days: 21 })],
+      [30, t("automateExpireDaysOption", { days: 30 })]
+    ];
+    expSel.innerHTML = expOpts.map(([v, lbl]) => `<option value="${v}">${escapeHtml(lbl)}</option>`).join("");
+    expSel.value = String([0, 7, 14, 21, 30].includes(targetExp) ? targetExp : 0);
+  }
+}
+
+function formatCompactDurationSec(sec) {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  if (s <= 0) return "";
+  if (s < 60) return `${s}s`;
+  const totalMins = Math.round(s / 60);
+  if (totalMins < 60) return `${totalMins}m`;
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
 }
 
 function populateSiloProfilesDropdown() {
@@ -293,71 +377,63 @@ async function refreshSiloProfilesUI() {
   }
 }
 
-let pacerSaveTimer = null;
 const arrSaveTimers = { radarr: null, sonarr: null };
 const lastSentArrApiKey = { radarr: "", sonarr: "" };
 
-function onPacerControlChange() {
-  if (pacerSaveTimer) {
-    clearTimeout(pacerSaveTimer);
-    pacerSaveTimer = null;
-  }
-  saveAutomatePacerConfig({ silentValidation: true });
+function onQuietHoursControlChange() {
+  updateQuietHoursResumeText();
+  saveAutomateQuietHoursConfig();
 }
 
-function onQuietHoursInput() {
-  updateQuietHoursHint();
-  const startLocal = (document.getElementById("quietHoursStartInput")?.value || "15:00").trim();
-  const endLocal = (document.getElementById("quietHoursEndInput")?.value || "00:00").trim();
-  const sMin = parseHHMMToMinutes(startLocal);
-  const eMin = parseHHMMToMinutes(endLocal);
-  const dur = (sMin !== null && eMin !== null) ? ((eMin - sMin + 1440) % 1440) : -1;
-  if (dur < 180 || dur > 540) {
-    if (pacerSaveTimer) {
-      clearTimeout(pacerSaveTimer);
-      pacerSaveTimer = null;
-    }
-    return;
-  }
-  if (pacerSaveTimer) clearTimeout(pacerSaveTimer);
-  pacerSaveTimer = setTimeout(() => {
-    pacerSaveTimer = null;
-    saveAutomatePacerConfig({ silentValidation: true });
-  }, 250);
-}
-
-async function saveAutomatePacerConfig(opts = {}) {
-  const settle = Number(document.getElementById("pacerSettleMinutesSelect")?.value || 25);
+async function saveAutomateQuietHoursConfig() {
   const pauseEnabled = Boolean(document.getElementById("quietHoursEnabledChk")?.checked);
-  const startLocal = (document.getElementById("quietHoursStartInput")?.value || "15:00").trim();
-  const endLocal = (document.getElementById("quietHoursEndInput")?.value || "00:00").trim();
-  const sMin = parseHHMMToMinutes(startLocal);
-  const eMin = parseHHMMToMinutes(endLocal);
-  const dur = (sMin !== null && eMin !== null) ? ((eMin - sMin + 1440) % 1440) : -1;
-  if (dur < 180 || dur > 540) {
-    updateQuietHoursHint();
-    if (!opts.silentValidation) {
-      setActionStatus(t("automateQuietInvalidDur", { hours: dur >= 0 ? (dur / 60).toFixed(1) : "?" }), "err", false);
-    }
-    return;
-  }
+  const resolved = resolveQuietHoursParams(state?.automate_config);
+  const startHour = Number(document.getElementById("quietHoursStartHourSelect")?.value ?? resolved.startHour);
+  const durationHours = Number(document.getElementById("quietHoursDurationSelect")?.value ?? resolved.durationHours);
   try {
     const res = await apiFetch("api/automate/config", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         automate_config: {
-          settle_minutes: settle,
           pause_enabled: pauseEnabled,
-          pause_start_local: startLocal,
-          pause_end_local: endLocal
+          start_hour: startHour,
+          duration_hours: durationHours
         }
       })
     });
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
     if (data?.automate_config) state.automate_config = data.automate_config;
+    updateQuietHoursResumeText();
     renderAutomateToolbarStatusBadges();
+    showSavedPill("masterSavedPill");
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
+function onKeepExpireControlChange() {
+  saveAutomateKeepExpireConfig();
+}
+
+async function saveAutomateKeepExpireConfig() {
+  const minKeepDays = Number(document.getElementById("keepMinDaysSelect")?.value || 0);
+  const expireDays = Number(document.getElementById("expireUnwatchedDaysSelect")?.value || 0);
+  try {
+    const res = await apiFetch("api/automate/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        automate_config: {
+          min_keep_days: minKeepDays,
+          unwatched_expire_days: expireDays
+        }
+      })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (data?.automate_config) state.automate_config = data.automate_config;
     showSavedPill("masterSavedPill");
   } catch (e) {
     setActionStatus(e.message || t("requestFailed"), "err", false);
@@ -432,17 +508,11 @@ function populateArrConfigUI() {
   if (minDiskEl) {
     minDiskEl.value = typeof autoCfg.min_free_disk_gb === "number" ? autoCfg.min_free_disk_gb : 100;
   }
-  const settleEl = document.getElementById("pacerSettleMinutesSelect");
-  if (settleEl) {
-    settleEl.value = String(autoCfg.settle_minutes || 25);
-  }
   const qChk = document.getElementById("quietHoursEnabledChk");
   if (qChk) qChk.checked = Boolean(autoCfg.pause_enabled);
-  const qStart = document.getElementById("quietHoursStartInput");
-  if (qStart) qStart.value = autoCfg.pause_start_local || "15:00";
-  const qEnd = document.getElementById("quietHoursEndInput");
-  if (qEnd) qEnd.value = autoCfg.pause_end_local || "00:00";
-  updateQuietHoursHint();
+  const resolvedQH = resolveQuietHoursParams(autoCfg);
+  populateQuietHoursDropdowns(resolvedQH.startHour, resolvedQH.durationHours);
+  populateKeepExpireSelects(autoCfg.min_keep_days || 0, autoCfg.unwatched_expire_days || 0);
 
   const ws = state?.automate_watched || {};
   const wMode = document.getElementById("watchedModeSelect");
@@ -497,7 +567,7 @@ async function autoResolveArrConfigProbes() {
       }
     }
     if (activeMasterTab === "automate") {
-      if (activeAutomateSubTab === "config") {
+      if (activeAutomateSubTab === "servers" || activeAutomateSubTab === "config") {
         populateArrConfigUI();
       } else if (activeAutomateSubTab === "lists") {
         patchAutomateListsSelectOptions();
@@ -1338,19 +1408,28 @@ function renderAutomateListsTab() {
     const getModeLbl = t({
       list_order: "automateGetListOrder",
       random: "automateGetRandom",
+      popularity_desc: "automateGetPopularityDesc",
       imdb_desc: "automateGetImdbDesc",
-      imdb_votes_desc: "automateGetImdbVotesDesc",
       tmdb_desc: "automateGetTmdbDesc",
-      tmdb_pop_desc: "automateGetTmdbPopDesc",
-      newest: "automateGetNewest",
-      oldest: "automateGetOldest",
-      runtime_asc: "automateGetRuntimeAsc",
-      runtime_desc: "automateGetRuntimeDesc"
+      score_desc: "automateGetScoreDesc",
+      release_desc: "automateGetReleaseDesc",
+      release_asc: "automateGetReleaseAsc",
+      added_desc: "automateGetAddedDesc",
+      added_asc: "automateGetAddedAsc"
     }[getMode] || "automateGetListOrder");
+    const rt = (state && state.automate_list_runtime && (state.automate_list_runtime[lid] || state.automate_list_runtime[String(lid)])) || {};
+    const estPerTitleSec = Number(rt.estimated_seconds_per_title || 0);
+    const lastJobSec = Number(rt.last_job_duration_seconds || 0);
+    const estFmt = estPerTitleSec > 0 ? formatCompactDurationSec(estPerTitleSec) : "";
+    const lastFmt = lastJobSec > 0 ? formatCompactDurationSec(lastJobSec) : "";
+    const carryOver = Boolean(rt.pending_carry_over);
+
     const microParts = [
       `${t("automatePriorityLbl")}: ${Number(rule.automate_priority || 3) || 3}`,
       getModeLbl,
-      rule.automate_delete_watched ? t("automateCompactWatchedOn") : ""
+      rule.automate_delete_watched ? t("automateCompactWatchedOn") : "",
+      estFmt ? t("automateTimingPerTitle", { dur: estFmt }) : "",
+      lastFmt ? t("automateTimingLastJob", { dur: lastFmt }) : ""
     ];
     if (activeCnt > 0) microParts.push(t("automateStatusActiveCount", { count: activeCnt }));
     if (readyCnt > 0) microParts.push(t("automateStatusReadyCount", { count: readyCnt }));
@@ -1364,6 +1443,7 @@ function renderAutomateListsTab() {
             <span class="badge type">${escapeHtml(mediaLabel)}</span>
             <span class="badge ${configured ? "automate-active" : "automate-pending"}">${escapeHtml(configured ? t("automateStatusActive") : t("automateStatusPending"))}</span>
             <span id="automateQuotaPill-${lid}" class="badge automate-quota-pill">${escapeHtml(t("automateQuotaStatus", { used: quotaUsed, limit: dailyLimit }))}</span>
+            ${carryOver ? `<span class="badge automate-carry-badge">${escapeHtml(t("automateCarryOverBadge"))}</span>` : ""}
           </div>
           <div class="automate-compact-meta">${escapeHtml(microParts.filter(Boolean).join(" · "))}</div>
         </div>
@@ -2309,6 +2389,35 @@ function renderStatisticsPanel() {
     </div>
   `;
 
+  const globalAvgSec = Number(stats.global_avg_seconds_per_title || 0);
+  const sampleCount = Number(stats.timing_sample_count || 0);
+  const tiers = stats.quality_tiers || {};
+  const tierLabels = [
+    ["2160p_remux", "2160p Remux"],
+    ["2160p_web", "2160p Web"],
+    ["1080p_remux", "1080p Remux"],
+    ["1080p_web", "1080p Web"],
+    ["720p_or_lower", "≤720p"]
+  ];
+  const tierPills = tierLabels.map(([k, lbl]) => {
+    const rec = tiers[k];
+    if (!rec || !rec.sample_count) return "";
+    const avgTxt = formatCompactDurationSec(rec.ema_seconds_per_title || 0) || "—";
+    return `<span class="stats-timing-pill">${escapeHtml(lbl)}: ~${escapeHtml(avgTxt)} (${Number(rec.sample_count || 0)})</span>`;
+  }).filter(Boolean).join("");
+  const timingBannerHtml = sampleCount > 0
+    ? `
+      <div class="stats-timing-banner">
+        <div class="stats-timing-head">${escapeHtml(t("statsTimingArchiveSummary", { avg: formatCompactDurationSec(globalAvgSec) || "12m", count: sampleCount }))}</div>
+        ${tierPills ? `<div class="stats-timing-tiers">${tierPills}</div>` : ""}
+      </div>
+    `
+    : `
+      <div class="stats-timing-banner">
+        <div class="stats-timing-head">${escapeHtml(t("statsTimingArchiveColdStart"))}</div>
+      </div>
+    `;
+
   const lists = Array.isArray(stats.lists) ? stats.lists : [];
   let tableContent = "";
   if (lists.length === 0) {
@@ -2319,10 +2428,13 @@ function renderStatisticsPanel() {
       const stLbl = item.active ? t("automateStatusActive") : t("statsStatusInactive");
       const freedTxt = Number(lw.freed_bytes || 0) > 0 ? formatBytesHuman(lw.freed_bytes) : "—";
       const listTitle = item.automate_id > 0 ? `#${item.automate_id} ${item.list_name || `List #${item.list_id}`}` : (item.list_name || `List #${item.list_id}`);
+      const estTxt = Number(item.estimated_seconds_per_title || 0) > 0 ? `~${formatCompactDurationSec(item.estimated_seconds_per_title)}` : "—";
+      const lastJobTxt = Number(item.last_job_duration_seconds || 0) > 0 ? ` · ${t("automateTimingLastJob", { dur: formatCompactDurationSec(item.last_job_duration_seconds) })}` : "";
       return `
         <tr>
           <td><strong>${escapeHtml(listTitle)}</strong></td>
           <td><span class="badge ${item.active ? "automate-active" : ""}">${escapeHtml(stLbl)}</span></td>
+          <td>${escapeHtml(estTxt + lastJobTxt)}</td>
           <td>${Number(lw.ordered_count || 0).toLocaleString(currentLang)}</td>
           <td>${Number(lw.delivered_count || 0).toLocaleString(currentLang)}</td>
           <td>${Number(lw.watched_count || 0).toLocaleString(currentLang)}</td>
@@ -2342,6 +2454,7 @@ function renderStatisticsPanel() {
               <tr>
                 <th>${escapeHtml(t("statsColList"))}</th>
                 <th>${escapeHtml(t("statsColStatus"))}</th>
+                <th>${escapeHtml(t("statsColAvgTiming"))}</th>
                 <th>${escapeHtml(t("statsColOrdered"))}</th>
                 <th>${escapeHtml(t("statsColDelivered"))}</th>
                 <th>${escapeHtml(t("statsColWatched"))}</th>
@@ -2358,7 +2471,7 @@ function renderStatisticsPanel() {
     `;
   }
 
-  bodyEl.innerHTML = kpiCardsHtml + tableContent;
+  bodyEl.innerHTML = kpiCardsHtml + timingBannerHtml + tableContent;
 }
 
 

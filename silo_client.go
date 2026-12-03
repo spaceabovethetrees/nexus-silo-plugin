@@ -737,6 +737,7 @@ type siloPlaybackAttempt struct {
 	MediaItemID string `json:"media_item_id"`
 	Completed   bool   `json:"completed"`
 	EndedAt     string `json:"ended_at"`
+	StoppedAt   string `json:"stopped_at"`
 }
 
 // FetchAdminCompletedPlaybackForItem queries Silo's admin playback history for a specific catalog item across all users.
@@ -777,9 +778,12 @@ func (a *App) FetchAdminCompletedPlaybackForItem(ctx context.Context, trace *Run
 			}
 			ts, ok := parseFlexTime(it.EndedAt)
 			if !ok {
-				ts = a.nowUTC()
+				ts, ok = parseFlexTime(it.StoppedAt)
 			}
-			if prev, exists := out[it.ProfileID]; !exists || ts.After(prev) {
+			if !ok {
+				ts = time.Time{}
+			}
+			if prev, exists := out[it.ProfileID]; !exists || (!ts.IsZero() && (prev.IsZero() || ts.After(prev))) {
 				out[it.ProfileID] = ts
 			}
 		}
@@ -827,7 +831,7 @@ func (a *App) FetchProfileCatalogItemWatched(ctx context.Context, trace *RunTrac
 			return true, ts, nil
 		}
 	}
-	return true, a.nowUTC(), nil
+	return true, time.Time{}, nil
 }
 
 // triggerSiloLibraryScan asks Silo Server to scan movie libraries (or runs the scan_libraries task as fallback).

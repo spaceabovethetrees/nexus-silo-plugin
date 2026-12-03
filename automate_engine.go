@@ -241,6 +241,25 @@ func validatePauseWindow(startRaw, endRaw string) (string, string, int, error) {
 	return fmt.Sprintf("%02d:%02d", sMin/60, sMin%60), fmt.Sprintf("%02d:%02d", eMin/60, eMin%60), dur, nil
 }
 
+func normalizeMinKeepDays(v int) int {
+	if v <= 0 {
+		return 0
+	}
+	if v > 7 {
+		return 7
+	}
+	return v
+}
+
+func normalizeUnwatchedExpireDays(v int) int {
+	switch v {
+	case 7, 14, 21, 30:
+		return v
+	default:
+		return 0
+	}
+}
+
 func normalizeAutomateGlobalConfig(cfg AutomateGlobalConfig) AutomateGlobalConfig {
 	out := cfg
 	if out.SettleMinutes <= 0 {
@@ -255,18 +274,38 @@ func normalizeAutomateGlobalConfig(cfg AutomateGlobalConfig) AutomateGlobalConfi
 	} else if *out.MinFreeDiskGB < 0 {
 		out.MinFreeDiskGB = intPtr(0)
 	}
+	out.MinKeepDays = normalizeMinKeepDays(out.MinKeepDays)
+	out.UnwatchedExpireDays = normalizeUnwatchedExpireDays(out.UnwatchedExpireDays)
+
+	if strings.TrimSpace(out.PauseStartLocal) == "" && strings.TrimSpace(out.PauseEndLocal) == "" && out.DurationHours >= 3 && out.DurationHours <= 9 {
+		sh := ((out.StartHour % 24) + 24) % 24
+		eh := (sh + out.DurationHours) % 24
+		out.PauseStartLocal = fmt.Sprintf("%02d:00", sh)
+		out.PauseEndLocal = fmt.Sprintf("%02d:00", eh)
+	}
 	if strings.TrimSpace(out.PauseStartLocal) == "" {
-		out.PauseStartLocal = "15:00"
+		out.PauseStartLocal = "17:00"
 	}
 	if strings.TrimSpace(out.PauseEndLocal) == "" {
-		out.PauseEndLocal = "00:00"
+		out.PauseEndLocal = "01:00"
 	}
-	if sNorm, eNorm, _, err := validatePauseWindow(out.PauseStartLocal, out.PauseEndLocal); err == nil {
+	if sNorm, eNorm, durMin, err := validatePauseWindow(out.PauseStartLocal, out.PauseEndLocal); err == nil {
 		out.PauseStartLocal = sNorm
 		out.PauseEndLocal = eNorm
+		if sMin, okS := parseHHMMMinutes(sNorm); okS {
+			out.StartHour = sMin / 60
+		}
+		out.DurationHours = durMin / 60
+		if out.DurationHours < 3 {
+			out.DurationHours = 3
+		} else if out.DurationHours > 9 {
+			out.DurationHours = 9
+		}
 	} else {
-		out.PauseStartLocal = "15:00"
-		out.PauseEndLocal = "00:00"
+		out.PauseStartLocal = "17:00"
+		out.PauseEndLocal = "01:00"
+		out.StartHour = 17
+		out.DurationHours = 8
 		out.PauseEnabled = false
 	}
 	return out
@@ -579,20 +618,53 @@ func (a *App) pruneAutomateLifecycleLocked(now time.Time) bool {
 	}
 	if len(a.state.AutomateOrders) > 0 {
 		cutoff := now.UTC().Add(-automateHistoryMaxAge)
+		retentionDays := 0
+		if a.state.AutomateConfig.UnwatchedExpireDays > retentionDays {
+			retentionDays = a.state.AutomateConfig.UnwatchedExpireDays
+		}
+		if a.state.AutomateConfig.MinKeepDays > retentionDays {
+			retentionDays = a.state.AutomateConfig.MinKeepDays
+		}
+		longCutoff := now.UTC().Add(-time.Duration(retentionDays+14) * 24 * time.Hour)
+		if retentionDays == 0 {
+			longCutoff = now.UTC().Add(-90 * 24 * time.Hour)
+		}
 		kept := a.state.AutomateOrders[:0]
 		for _, ord := range a.state.AutomateOrders {
-			if isAutomateOrderActiveStatus(ord.Status) || strings.EqualFold(ord.Status, AutomateOrderStatusPendingDelete) || strings.EqualFold(ord.Status, AutomateOrderStatusComplete) || strings.EqualFold(ord.Status, AutomateOrderStatusCompleteUnmatched) {
-				if isAutomateOrderActiveStatus(ord.Status) || strings.EqualFold(ord.Status, AutomateOrderStatusPendingDelete) {
-					kept = append(kept, ord)
-					continue
-				}
+			if isAutomateOrderActiveStatus(ord.Status) || strings.EqualFold(ord.Status, AutomateOrderStatusPendingDelete) {
+				kept = append(kept, ord)
+				continue
 			}
-			refTS := ord.CompletedAt
+			refTS := ord.DeliveredAt
+			if !isAutomateOrderCompleteStatus(ord.Status) && strings.TrimSpace(ord.CompletedAt) != "" {
+				refTS = ord.CompletedAt
+			}
+			if strings.TrimSpace(refTS) == "" {
+				refTS = ord.CompletedAt
+			}
 			if strings.TrimSpace(refTS) == "" {
 				refTS = ord.OrderedAt
 			}
 			ts, err := time.Parse(time.RFC3339, strings.TrimSpace(refTS))
-			if err != nil || ts.UTC().Before(cutoff) {
+			if err != nil {
+				changed = true
+				continue
+			}
+			if isAutomateOrderCompleteStatus(ord.Status) {
+				rule := a.state.Rules[ord.ListID]
+				needsLongRetention := a.state.AutomateConfig.UnwatchedExpireDays > 0 ||
+					a.state.AutomateConfig.MinKeepDays > 0 ||
+					(rule != nil && rule.AutomateEnabled && rule.AutomateDeleteWatched)
+				if needsLongRetention {
+					if !ts.UTC().Before(longCutoff) {
+						kept = append(kept, ord)
+						continue
+					}
+					changed = true
+					continue
+				}
+			}
+			if ts.UTC().Before(cutoff) {
 				changed = true
 				continue
 			}
@@ -790,12 +862,23 @@ func (a *App) buildAutomateListRuntimeLocked(now time.Time) map[int]AutomateList
 		}
 		dailyLimit := normalizeListDailyLimit(r.AutomateDailyLimit)
 		used24h := a.CountEffectiveOrdersLocked(r.ListID, now)
+		estPerTitle := a.blendedSecondsPerTitleLocked(r.ListID)
+		var lastJobDur float64
+		var lastJobTitles int
+		if lt := a.state.AutomateTimingArchive.Lists[r.ListID]; lt != nil {
+			lastJobDur = lt.LastJobDurationSeconds
+			lastJobTitles = lt.LastJobTitles
+		}
 		info := AutomateListRuntimeInfo{
-			QuotaUsed24h:        used24h,
-			DailyLimit:          dailyLimit,
-			ExhaustedCandidates: a.state.AutomateListExhausted[r.ListID],
-			IsCurrentPacerList:  a.state.AutomatePacer.CurrentListID == r.ListID,
-			NextPacerAt:         a.state.AutomatePacer.NextListEligibleAt,
+			QuotaUsed24h:             used24h,
+			DailyLimit:               dailyLimit,
+			ExhaustedCandidates:      a.state.AutomateListExhausted[r.ListID],
+			IsCurrentPacerList:       a.state.AutomatePacer.CurrentListID == r.ListID,
+			NextPacerAt:              a.state.AutomatePacer.NextListEligibleAt,
+			EstimatedSecondsPerTitle: estPerTitle,
+			LastJobDurationSeconds:   lastJobDur,
+			LastJobTitles:            lastJobTitles,
+			PendingCarryOver:         a.state.PendingCarryOver[r.ListID],
 		}
 		if oldest, ok := a.oldestRecentAutomateOrderLocked(r.ListID, now); ok {
 			info.NextQuotaResetAt = oldest.Add(automateQuotaWindow).UTC().Format(time.RFC3339)
