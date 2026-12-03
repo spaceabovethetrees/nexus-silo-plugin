@@ -987,7 +987,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.5.0-beta.7").trim();
+  const rawVer = String(state.plugin_version || "1.5.0-beta.8").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const mdbLink = document.getElementById("aboutMdblistAckLink");
@@ -1253,36 +1253,38 @@ function openMasterSettingsModal(initialTab = null) {
   if (masterSearchIn) masterSearchIn.value = "";
   closeArtworkSearchPopover("master");
   closeEmojiPickerPopover();
-  applyPosterStudioTranslations();
-  applyMasterSettingsTranslations();
+  safeUiCall("applyPosterStudioTranslations", () => applyPosterStudioTranslations());
+  safeUiCall("applyMasterSettingsTranslations", () => applyMasterSettingsTranslations());
 
   const elEn = document.getElementById("masterPosterEnabledDefault");
   if (elEn) elEn.checked = ms.enabled_by_default !== false;
 
-  const storedDraft = loadUnsavedDraft("master");
-  const baseTpl = getAllPosterTemplates().find(x => x.id === ms.default_template_id);
-  const differsFromTpl = !baseTpl || !posterConfigsEqual(ms.default_config, baseTpl.config);
+  safeUiCall("initMasterStudioState", () => {
+    const storedDraft = loadUnsavedDraft("master");
+    const baseTpl = getAllPosterTemplates().find(x => x.id === ms.default_template_id);
+    const differsFromTpl = !baseTpl || !posterConfigsEqual(ms.default_config, baseTpl.config);
 
-  let initialSelId = ms.default_template_id || "nexus-standard";
-  if (differsFromTpl) {
-    saveUnsavedDraft("master", ms.default_config);
-    initialSelId = UNSAVED_TEMPLATE_ID;
-  } else if (storedDraft) {
-    studioCtx.master.unsavedDraft = storedDraft;
-  }
-  studioCtx.master.currentTemplateId = initialSelId;
+    let initialSelId = ms.default_template_id || "nexus-standard";
+    if (differsFromTpl) {
+      saveUnsavedDraft("master", ms.default_config);
+      initialSelId = UNSAVED_TEMPLATE_ID;
+    } else if (storedDraft) {
+      studioCtx.master.unsavedDraft = storedDraft;
+    }
+    studioCtx.master.currentTemplateId = initialSelId;
 
-  applyConfigToControls("master", ms.default_config);
-  populatePosterTemplateSelect(document.getElementById("masterTemplateSelect"), initialSelId, "master");
-  const tplIn = document.getElementById("masterTemplateNameInput");
-  if (tplIn) tplIn.value = "";
-  updateTemplateToolbarUI("master");
+    applyConfigToControls("master", ms.default_config);
+    populatePosterTemplateSelect(document.getElementById("masterTemplateSelect"), initialSelId, "master");
+    const tplIn = document.getElementById("masterTemplateNameInput");
+    if (tplIn) tplIn.value = "";
+    updateTemplateToolbarUI("master");
+  });
 
-  switchMasterTab(targetTab);
-  document.getElementById("masterSettingsModal").classList.add("open");
+  safeUiCall("switchMasterTab", () => switchMasterTab(targetTab));
+  document.getElementById("masterSettingsModal")?.classList.add("open");
   syncModalOpenBodyClass();
-  refreshStudioPreview("master", true);
-  loadArtworkStrip("master", 0, false);
+  safeUiCall("refreshStudioPreview", () => refreshStudioPreview("master", true));
+  safeUiCall("loadArtworkStrip", () => loadArtworkStrip("master", 0, false));
   if (!posterCatalog.loaded) {
     ensurePosterCatalogLoaded().then(() => {
       const m = document.getElementById("masterSettingsModal");
@@ -1316,7 +1318,19 @@ function closeMasterSettingsModal() {
 
 
 async function init() {
-  initSafariSessionKeepAlive();
+  // Bind top-right Settings button & modal backdrop dismissal immediately so an isolated error can never lock Settings.
+  const masterSettingsBtn = document.getElementById("btnMasterSettings");
+  if (masterSettingsBtn) {
+    masterSettingsBtn.onclick = () => openMasterSettingsModal();
+  }
+  const masterModalEl = document.getElementById("masterSettingsModal");
+  if (masterModalEl) {
+    masterModalEl.onclick = ev => {
+      if (ev && ev.target === masterModalEl) closeMasterSettingsModal();
+    };
+  }
+
+  safeUiCall("initSafariSessionKeepAlive", () => initSafariSessionKeepAlive());
   if (isPluginProxyContext()) {
     try { await getPluginSessionManager().preflight(); } catch (_) {}
   }
@@ -1327,16 +1341,18 @@ async function init() {
   } catch (_) {}
 
   const langSel = document.getElementById("langSelect");
-  langSel.innerHTML = availableLocales.map(l => `<option value="${escapeHtml(l.tag)}">${escapeHtml(l.name)}</option>`).join("");
+  if (langSel) {
+    langSel.innerHTML = availableLocales.map(l => `<option value="${escapeHtml(l.tag)}">${escapeHtml(l.name)}</option>`).join("");
+  }
 
   const saved = localStorage.getItem(STORAGE_KEY);
   const browserLang = navigator.language || document.documentElement.getAttribute("data-host-lang") || "en";
   await loadLocaleBundle(saved || browserLang);
-  applyStaticTranslations();
-  renderKPIs();
-  renderTabs();
-  renderStatusFilter();
-  render();
+  safeUiCall("applyStaticTranslations", () => applyStaticTranslations());
+  safeUiCall("renderKPIs", () => renderKPIs());
+  safeUiCall("renderTabs", () => renderTabs());
+  safeUiCall("renderStatusFilter", () => renderStatusFilter());
+  safeUiCall("render", () => render());
 
   const discoverResEl = document.getElementById("discoverResults");
   if (discoverResEl) {
@@ -1353,12 +1369,12 @@ async function init() {
   ensurePosterCatalogLoaded().catch(() => {});
   if (!saved && state.host_language && state.host_language !== "en" && state.host_language !== currentLang) {
     await loadLocaleBundle(state.host_language);
-    applyStaticTranslations();
+    safeUiCall("applyStaticTranslations", () => applyStaticTranslations());
   }
-  renderKPIs();
-  renderTabs();
-  renderStatusFilter();
-  render();
+  safeUiCall("renderKPIs", () => renderKPIs());
+  safeUiCall("renderTabs", () => renderTabs());
+  safeUiCall("renderStatusFilter", () => renderStatusFilter());
+  safeUiCall("render", () => render());
 }
 
 init();

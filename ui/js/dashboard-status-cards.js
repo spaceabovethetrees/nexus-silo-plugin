@@ -367,48 +367,52 @@ async function loadState(captureInitialOrder = false, opts = {}) {
     }
     lastCacheEpoch = state.cache_epoch;
   }
-  updateBackLink();
-  renderAutoEventSwitch();
-  renderDryRunPill();
-  renderLogsHeaderDebugSwitch();
-  renderStatusFilter();
-  renderHeroBackdrop();
-  renderSupporterGate();
-  populateAboutPanel();
+  safeUiCall("updateBackLink", () => updateBackLink());
+  safeUiCall("renderAutoEventSwitch", () => renderAutoEventSwitch());
+  safeUiCall("renderDryRunPill", () => renderDryRunPill());
+  safeUiCall("renderLogsHeaderDebugSwitch", () => renderLogsHeaderDebugSwitch());
+  safeUiCall("renderStatusFilter", () => renderStatusFilter());
+  safeUiCall("renderHeroBackdrop", () => renderHeroBackdrop());
+  safeUiCall("renderSupporterGate", () => renderSupporterGate());
+  safeUiCall("populateAboutPanel", () => populateAboutPanel());
   if (prevTmdbValid !== isTMDBValid() || !isTMDBValid()) {
-    populateArtworkSourceSelect("master");
-    updateArtworkControlsAvailability("master");
-    populateArtworkSourceSelect("studio");
-    updateArtworkControlsAvailability("studio");
-    populateTMDBSettingsUI();
+    safeUiCall("populateArtworkSettings", () => {
+      populateArtworkSourceSelect("master");
+      updateArtworkControlsAvailability("master");
+      populateArtworkSourceSelect("studio");
+      updateArtworkControlsAvailability("studio");
+      populateTMDBSettingsUI();
+    });
   }
   if (activeMasterTab === "general") {
-    renderGeneralPanel();
+    safeUiCall("renderGeneralPanel", () => renderGeneralPanel());
   }
   if (activeMasterTab === "scheduler") {
-    renderSchedulerPanel();
+    safeUiCall("renderSchedulerPanel", () => renderSchedulerPanel());
   }
   if (activeMasterTab === "automate") {
-    renderAutomateDryRunCard();
-    updateAutomateLabTabVisibility();
-    if (activeAutomateSubTab === "lists") {
-      patchAutomateListsLiveUI();
-    } else if (activeAutomateSubTab === "history") {
-      renderAutomateHistoryTab();
-    } else if (activeAutomateSubTab === "lab") {
-      renderAutomateLabTab();
-    } else if (opts.refreshArrConfig) {
-      populateArrConfigUI();
-    }
+    safeUiCall("renderAutomateTabLive", () => {
+      renderAutomateDryRunCard();
+      updateAutomateLabTabVisibility();
+      if (activeAutomateSubTab === "lists") {
+        patchAutomateListsLiveUI();
+      } else if (activeAutomateSubTab === "history") {
+        renderAutomateHistoryTab();
+      } else if (activeAutomateSubTab === "lab") {
+        renderAutomateLabTab();
+      } else if (opts.refreshArrConfig) {
+        populateArrConfigUI();
+      }
+    });
   }
   if (activeMasterTab === "status") {
-    renderStatusPanel();
+    safeUiCall("renderStatusPanel", () => renderStatusPanel());
   }
   if (activeMasterTab === "statistics" && typeof renderStatisticsPanel === "function") {
-    renderStatisticsPanel();
+    safeUiCall("renderStatisticsPanel", () => renderStatisticsPanel());
   }
   if (typeof patchAutomateSetupModalLiveUI === "function") {
-    patchAutomateSetupModalLiveUI();
+    safeUiCall("patchAutomateSetupModalLiveUI", () => patchAutomateSetupModalLiveUI());
   }
   if ((isMDBListValid() || isTMDBValid()) && (!Array.isArray(state.hero_backdrops) || state.hero_backdrops.length === 0) && !heroRetryScheduled) {
     heroRetryScheduled = true;
@@ -421,10 +425,10 @@ async function loadState(captureInitialOrder = false, opts = {}) {
       if (r && r.enabled) initialActiveOrder.add(r.list_id);
     });
   }
-  applyJobUI();
-  renderFrontAutomateStatsSection();
-  renderFrontStatusSection();
-  startFrontAutomatePollIfNeeded();
+  safeUiCall("applyJobUI", () => applyJobUI());
+  safeUiCall("renderFrontAutomateStatsSection", () => renderFrontAutomateStatsSection());
+  safeUiCall("renderFrontStatusSection", () => renderFrontStatusSection());
+  safeUiCall("startFrontAutomatePollIfNeeded", () => startFrontAutomatePollIfNeeded());
   if (!opts.skipJobPollKick && state.job && state.job.running) {
     startJobPolling();
   }
@@ -1606,7 +1610,7 @@ function renderCard(l) {
     ? escapeHtml(t("badgeWatchlist").toUpperCase())
     : (l.category === "official"
       ? escapeHtml(t("badgeOfficial"))
-      : escapeHtml((l.category !== "own" ? l.category : l.type).toUpperCase()));
+      : escapeHtml(String(l.category !== "own" ? l.category : (l.type || l.mediatype || "list")).toUpperCase()));
   const likesNum = Number(l.likes || 0);
   const likesLabel = likesNum > 0 ? t("likedByCount", { count: likesNum.toLocaleString(currentLang) }) : "";
   const likesBadge = likesNum > 0

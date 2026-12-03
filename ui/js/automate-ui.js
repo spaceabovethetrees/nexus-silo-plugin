@@ -206,7 +206,10 @@ function populateGlobalLimitSelect(selectId, selectedVal) {
 
 function formatLocalHourLabel(hourInt) {
   const h = ((Math.trunc(Number(hourInt)) % 24) + 24) % 24;
-  if (getDateTimeSettings().time_format === "12h") {
+  const dt = typeof getEffectiveDateTimeSettings === "function"
+    ? getEffectiveDateTimeSettings()
+    : { time_format: state?.date_time_settings?.time_format || "24h" };
+  if (dt.time_format === "12h") {
     const suffix = h < 12 ? "AM" : "PM";
     const h12 = h % 12 === 0 ? 12 : h % 12;
     return `${h12}:00 ${suffix}`;
