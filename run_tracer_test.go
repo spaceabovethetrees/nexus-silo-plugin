@@ -463,3 +463,75 @@ func TestManifestRouteParitySettingsLinkAndReleaseWorkflow(t *testing.T) {
 		t.Fatal("expected obsolete FORCE_JAVASCRIPT_ACTIONS_TO_NODE24 removed from .github/workflows/release.yml")
 	}
 }
+
+func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
+	app := newTestAppForTracer(t)
+	mux := app.buildHTTPMux()
+
+	pingReq := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+	pingRec := httptest.NewRecorder()
+	mux.ServeHTTP(pingRec, pingReq)
+	if pingRec.Code != http.StatusOK || !strings.Contains(pingRec.Body.String(), `"ok":true`) {
+		t.Fatalf("unexpected /api/ping response: status=%d body=%s", pingRec.Code, pingRec.Body.String())
+	}
+
+	uiReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	uiRec := httptest.NewRecorder()
+	mux.ServeHTTP(uiRec, uiReq)
+	if uiRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET /, got %d", uiRec.Code)
+	}
+	html := uiRec.Body.String()
+
+	requiredFragments := []string{
+		"window.__nexusSession",
+		`prefix + "api/ping"`,
+		`"/api/v2/auth/refresh"`,
+		`"/api/v2/auth/plugin-launch"`,
+		`id="masterTabLogs"`,
+		`id="masterPanelLogs"`,
+		`id="swLogDebugLogging"`,
+		`id="btnLogDownloadDebug"`,
+		`id="btnLogRefresh"`,
+		`id="btnLogExportLog"`,
+		`id="btnLogExportJson"`,
+		`id="btnLogClear"`,
+		`id="logLevelFilter"`,
+		`id="logModuleFilter"`,
+		`id="logSearchInput"`,
+		`id="logCountInfo"`,
+		`id="logStream"`,
+		`id="masterPanelGithub" class="master-panel master-github-panel hidden"`,
+		`id="issueLogPreview"`,
+		`id="uiBackdropModeGradient"`,
+		`id="uiBackdropModeClean"`,
+		`id="uiBackdropModeOff"`,
+		`id="btnUiRefreshBackdrop"`,
+		`id="uiBackdropActiveStatus"`,
+		`id="masterTabProviders"`,
+		`id="masterPanelProviders"`,
+		`id="providersSubNav"`,
+		`data-provider-tab="tmdb"`,
+		`id="providerPaneTmdb"`,
+		`1.5.0-beta.2`,
+	}
+	for _, frag := range requiredFragments {
+		if !strings.Contains(html, frag) {
+			t.Errorf("expected GET / HTML to contain %q", frag)
+		}
+	}
+
+	removedFragments := []string{
+		`id="btnLogs"`,
+		`id="logsModal"`,
+		`id="heroCycleBtn"`,
+		`id="heroToggleBtn"`,
+		`id="masterTabTmdb"`,
+		`id="masterPanelTmdb"`,
+	}
+	for _, frag := range removedFragments {
+		if strings.Contains(html, frag) {
+			t.Errorf("expected GET / HTML NOT to contain removed element %q", frag)
+		}
+	}
+}

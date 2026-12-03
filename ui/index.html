@@ -4,6 +4,151 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Nexus · Silo</title>
+  <script>
+    (function () {
+      var path = window.location.pathname || "";
+      if (!path.includes("/plugin-content/")) return;
+      var prefix = path.endsWith("/") ? path : path + "/";
+      var COOKIE_FRESH_MS = 300 * 1000;
+      var STALE_THRESHOLD_MS = 210 * 1000;
+      var LAST_LAUNCH_KEY = "nexus_plugin_launch_at";
+
+      function readSiloStorage(key) {
+        try {
+          if ((key === "profile_id" || key === "profile_token") && sessionStorage.getItem("silo-profile-scope") === "tab") {
+            var epoch = localStorage.getItem("silo-profile-epoch") || "";
+            if ((sessionStorage.getItem("silo-tab-profile:epoch") || "") === epoch) {
+              var val = sessionStorage.getItem("silo-tab-profile:" + key);
+              if (val !== null) return val;
+            }
+          }
+          return localStorage.getItem(key);
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function buildAuthHeaders(accessToken) {
+        var headers = {
+          Accept: "application/json",
+          Authorization: "Bearer " + accessToken,
+          "X-Silo-Client-Family": "web"
+        };
+        var profileId = readSiloStorage("profile_id");
+        if (profileId) headers["X-Profile-Id"] = profileId;
+        var profileToken = readSiloStorage("profile_token");
+        if (profileToken) headers["X-Profile-Token"] = profileToken;
+        var deviceId = readSiloStorage("silo-device-id");
+        if (deviceId) headers["X-Silo-Device-Id"] = deviceId;
+        return headers;
+      }
+
+      var mgr = {
+        accessToken: null,
+        expiresAt: Date.now() + COOKIE_FRESH_MS,
+        refreshPromise: null,
+        preflightPromise: null,
+        readSiloStorage: readSiloStorage,
+        buildAuthHeaders: buildAuthHeaders,
+        markFresh: function (expiresSec) {
+          var sec = Math.max(60, Number(expiresSec || 300));
+          var now = Date.now();
+          mgr.expiresAt = now + sec * 1000;
+          try { sessionStorage.setItem(LAST_LAUNCH_KEY, String(now)); } catch (_) {}
+        },
+        callPluginLaunch: async function (accessToken) {
+          if (!accessToken) return false;
+          try {
+            var res = await fetch("/api/v2/auth/plugin-launch", {
+              method: "POST",
+              credentials: "same-origin",
+              cache: "no-store",
+              headers: buildAuthHeaders(accessToken)
+            });
+            if (!res.ok) return false;
+            var data = await res.json().catch(function () { return null; });
+            mgr.markFresh(data && data.expires_in);
+            return true;
+          } catch (_) {
+            return false;
+          }
+        },
+        refreshSession: function () {
+          if (mgr.refreshPromise) return mgr.refreshPromise;
+          mgr.refreshPromise = (async function () {
+            if (mgr.accessToken) {
+              var reused = await mgr.callPluginLaunch(mgr.accessToken);
+              if (reused) return true;
+              mgr.accessToken = null;
+            }
+            var refreshToken = readSiloStorage("refresh_token");
+            if (!refreshToken) return false;
+            try {
+              var headers = {
+                Accept: "application/json",
+                "Content-Type": "application/json",
+                "X-Silo-Client-Family": "web"
+              };
+              var deviceId = readSiloStorage("silo-device-id");
+              if (deviceId) headers["X-Silo-Device-Id"] = deviceId;
+              var refRes = await fetch("/api/v2/auth/refresh", {
+                method: "POST",
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: headers,
+                body: JSON.stringify({ refresh_token: refreshToken })
+              });
+              if (!refRes.ok) return false;
+              var refData = await refRes.json().catch(function () { return null; });
+              if (!refData || !refData.access_token) return false;
+              mgr.accessToken = refData.access_token;
+              if (refData.refresh_token) {
+                try { localStorage.setItem("refresh_token", refData.refresh_token); } catch (_) {}
+              }
+              return await mgr.callPluginLaunch(mgr.accessToken);
+            } catch (_) {
+              return false;
+            }
+          })().finally(function () {
+            mgr.refreshPromise = null;
+          });
+          return mgr.refreshPromise;
+        },
+        preflight: function () {
+          if (mgr.preflightPromise) return mgr.preflightPromise;
+          mgr.preflightPromise = (async function () {
+            var lastLaunch = 0;
+            try { lastLaunch = Number(sessionStorage.getItem(LAST_LAUNCH_KEY) || "0"); } catch (_) {}
+            var age = lastLaunch > 0 ? (Date.now() - lastLaunch) : 0;
+            try {
+              var pingRes = await fetch(prefix + "api/ping", {
+                credentials: "same-origin",
+                cache: "no-store"
+              });
+              if (pingRes.status === 401) {
+                return await mgr.refreshSession();
+              }
+              if (pingRes.ok) {
+                if (lastLaunch === 0) {
+                  mgr.markFresh(300);
+                } else if (age >= STALE_THRESHOLD_MS) {
+                  mgr.refreshSession().catch(function () {});
+                }
+                return true;
+              }
+            } catch (_) {
+              return await mgr.refreshSession();
+            }
+            return false;
+          })();
+          return mgr.preflightPromise;
+        }
+      };
+
+      window.__nexusSession = mgr;
+      mgr.preflight();
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -20,15 +165,10 @@
       <a id="backLink" class="back-link" href="/admin/plugins">← Back to Silo</a>
       <div class="top-controls">
         <button type="button" id="dryRunTopbarPill" class="dry-run-pill hidden" onclick="openMasterSettingsGeneral()" title="Dry-Run / Simulation Mode active">DRY-RUN</button>
-        <button type="button" id="heroCycleBtn" class="sm hero-ctl-btn" onclick="cycleHeroBackdrop()" style="display:none;" aria-label="Cycle background artwork">↻</button>
-        <button type="button" id="heroToggleBtn" class="sm hero-ctl-btn" onclick="toggleHeroBackdrop()" aria-pressed="true" aria-label="Toggle background artwork">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2.5-2.5L3 19"/></svg>
-        </button>
         <div class="event-toggle">
           <span id="lblAutoEvent"></span>
           <button type="button" id="swAutoEvent" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleAutoEvent()"></button>
         </div>
-        <button id="btnLogs" class="sm" onclick="openLogsModal()">Logs</button>
       </div>
     </div>
   </header>
@@ -225,43 +365,6 @@
     </div>
   </div>
 
-  <!-- Fullscreen 14-Day Debug Log Modal -->
-  <div id="logsModal" class="modal-backdrop" onclick="if(event.target===this) closeLogsModal()">
-    <div class="modal-box" role="dialog" aria-modal="true">
-      <div class="modal-head">
-        <div>
-          <h2 id="lblLogTitle"></h2>
-          <p id="lblLogSubtitle"></p>
-        </div>
-        <div class="modal-head-actions">
-          <div class="log-debug-toggle">
-            <span id="lblLogDebugToggle">Debug Logging</span>
-            <button type="button" id="swLogDebugLogging" role="switch" aria-checked="false" class="silo-switch sm" onclick="toggleDebugLogging()" aria-labelledby="lblLogDebugToggle"></button>
-          </div>
-          <button type="button" class="sm primary" id="btnLogDownloadDebug" onclick="downloadDebugLog()">Download Debug Log</button>
-          <button class="sm" id="btnLogRefresh" onclick="loadLogs()"></button>
-          <button class="sm" id="btnLogExportLog" onclick="exportLogs('log')"></button>
-          <button class="sm" id="btnLogExportJson" onclick="exportLogs('json')"></button>
-          <button class="sm" id="btnLogClear" onclick="clearLogs()"></button>
-          <button class="sm" id="btnLogClose" onclick="closeLogsModal()"></button>
-        </div>
-      </div>
-      <div class="modal-tools">
-        <div class="modal-tools-left">
-          <select id="logLevelFilter" onchange="renderLogs()"></select>
-          <select id="logModuleFilter" onchange="renderLogs()"></select>
-          <input type="text" id="logSearchInput" oninput="renderLogs()" />
-          <div id="logRunFilterChip" class="log-run-chip hidden">
-            <span id="logRunFilterLabel"></span>
-            <button type="button" id="btnLogRunFilterClear" class="log-run-chip-clear" aria-label="Clear run filter" onclick="clearLogRunFilter()">×</button>
-          </div>
-        </div>
-        <div id="logCountInfo" class="log-count-info"></div>
-      </div>
-      <div id="logStream" class="log-stream"></div>
-    </div>
-  </div>
-
   <!-- Settings Modal -->
   <div id="masterSettingsModal" class="modal-backdrop" onclick="if(event.target===this) closeMasterSettingsModal()">
     <div class="modal-box master-settings-box" role="dialog" aria-modal="true" aria-labelledby="masterSettingsTitle">
@@ -279,11 +382,12 @@
           <button type="button" id="masterTabDateTime" class="master-nav-item" onclick="switchMasterTab('datetime')">Date &amp; Time</button>
           <button type="button" id="masterTabUiLanguage" class="master-nav-item" onclick="switchMasterTab('uilanguage')">UI &amp; Language</button>
           <button type="button" id="masterTabPoster" class="master-nav-item active" onclick="switchMasterTab('poster')">Poster Designer</button>
-          <button type="button" id="masterTabTmdb" class="master-nav-item" onclick="switchMasterTab('tmdb')">TMDB</button>
+          <button type="button" id="masterTabProviders" class="master-nav-item" onclick="switchMasterTab('providers')">Providers</button>
           <button type="button" id="masterTabAutomate" class="master-nav-item" onclick="switchMasterTab('automate')">Automate</button>
           <button type="button" id="masterTabScheduler" class="master-nav-item" onclick="switchMasterTab('scheduler')">Scheduler</button>
           <div class="master-nav-divider" role="separator"></div>
           <button type="button" id="masterTabStatus" class="master-nav-item" onclick="switchMasterTab('status')">Status</button>
+          <button type="button" id="masterTabLogs" class="master-nav-item" onclick="switchMasterTab('logs')">Logs &amp; Debug</button>
           <button type="button" id="masterTabWhatsNew" class="master-nav-item" onclick="switchMasterTab('whatsnew')">What's New</button>
           <button type="button" id="masterTabGithub" class="master-nav-item" onclick="switchMasterTab('github')">GitHub &amp; Issues</button>
           <button type="button" id="masterTabAbout" class="master-nav-item" onclick="switchMasterTab('about')">About</button>
@@ -402,15 +506,72 @@
           <div id="masterPanelUiLanguage" class="master-panel master-scroll-panel hidden">
             <div class="master-panel-head">
               <h3 id="uiLangPanelTitle">UI &amp; Language</h3>
-              <p id="uiLangPanelSub" class="master-panel-sub">Select the display language for Nexus. Changes apply immediately without reloading.</p>
+              <p id="uiLangPanelSub" class="master-panel-sub">Select the display language and background display mode for Nexus. Changes apply immediately without reloading.</p>
             </div>
 
-            <div class="studio-section general-setting-card">
-              <div class="field">
-                <label id="lblUiLanguageSelect" for="langSelect">Display Language (37 languages)</label>
-                <select id="langSelect" class="full-width lang-select-settings" aria-label="Language" onchange="onSelectLang(this.value)"></select>
+            <div class="ui-lang-grid">
+              <div class="studio-section general-setting-card ui-lang-card">
+                <div class="field">
+                  <label id="lblUiLanguageSelect" for="langSelect">Display Language (37 languages)</label>
+                  <select id="langSelect" class="full-width lang-select-settings" aria-label="Language" onchange="onSelectLang(this.value)"></select>
+                </div>
+                <p id="uiLangInstantHint" class="automate-inline-note">Translates all labels, dates, tooltips, and settings panels immediately across the entire interface.</p>
               </div>
-              <p id="uiLangInstantHint" class="automate-inline-note">Translates all labels, dates, tooltips, and settings panels immediately across the entire interface.</p>
+
+              <div class="studio-section general-setting-card ui-backdrop-card">
+                <div class="ui-backdrop-head">
+                  <div>
+                    <h4 id="uiBackdropTitle" class="general-card-title">Background &amp; Backdrop Display</h4>
+                    <p id="uiBackdropDesc" class="general-card-desc">Choose how movie backdrops appear behind the Nexus workspace.</p>
+                  </div>
+                </div>
+
+                <div class="ui-backdrop-mode-grid" role="radiogroup" aria-labelledby="uiBackdropTitle">
+                  <button type="button" id="uiBackdropModeGradient" class="ui-backdrop-option" role="radio" aria-checked="true" data-mode="gradient" onclick="setHeroBackdropMode('gradient')">
+                    <div class="ui-backdrop-thumb mode-gradient">
+                      <div id="uiBackdropThumbArtGradient" class="ui-backdrop-thumb-art"></div>
+                      <div class="ui-backdrop-thumb-fade"></div>
+                      <div class="ui-backdrop-thumb-ui">
+                        <span></span><span></span>
+                      </div>
+                    </div>
+                    <div class="ui-backdrop-option-meta">
+                      <span id="lblUiBackdropGradient" class="ui-backdrop-option-title">Backdrop + Gradient</span>
+                      <span id="descUiBackdropGradient" class="ui-backdrop-option-desc">Artwork with dark vignette fade</span>
+                    </div>
+                  </button>
+
+                  <button type="button" id="uiBackdropModeClean" class="ui-backdrop-option" role="radio" aria-checked="false" data-mode="clean" onclick="setHeroBackdropMode('clean')">
+                    <div class="ui-backdrop-thumb mode-clean">
+                      <div id="uiBackdropThumbArtClean" class="ui-backdrop-thumb-art"></div>
+                      <div class="ui-backdrop-thumb-ui">
+                        <span></span><span></span>
+                      </div>
+                    </div>
+                    <div class="ui-backdrop-option-meta">
+                      <span id="lblUiBackdropClean" class="ui-backdrop-option-title">Backdrop Only</span>
+                      <span id="descUiBackdropClean" class="ui-backdrop-option-desc">Full crisp artwork without fade</span>
+                    </div>
+                  </button>
+
+                  <button type="button" id="uiBackdropModeOff" class="ui-backdrop-option" role="radio" aria-checked="false" data-mode="off" onclick="setHeroBackdropMode('off')">
+                    <div class="ui-backdrop-thumb mode-off">
+                      <div class="ui-backdrop-thumb-ui">
+                        <span></span><span></span>
+                      </div>
+                    </div>
+                    <div class="ui-backdrop-option-meta">
+                      <span id="lblUiBackdropOff" class="ui-backdrop-option-title">Grey Background Only</span>
+                      <span id="descUiBackdropOff" class="ui-backdrop-option-desc">Clean solid surface without artwork</span>
+                    </div>
+                  </button>
+                </div>
+
+                <div class="ui-backdrop-footer">
+                  <button type="button" id="btnUiRefreshBackdrop" class="sm" onclick="cycleHeroBackdrop()">Refresh Backdrop Now</button>
+                  <span id="uiBackdropActiveStatus" class="ui-backdrop-active-status"></span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -644,49 +805,61 @@
           </div>
           </div>
 
-          <div id="masterPanelTmdb" class="master-panel master-scroll-panel hidden">
-            <div class="master-panel-head">
-              <h3 id="tmdbPanelTitle">TMDb Background &amp; Ken Burns</h3>
-              <p id="tmdbPanelSub" class="master-panel-sub">Configure HD widescreen backdrops and continuous Ken Burns motion for the main Nexus interface.</p>
-            </div>
-
-            <div class="studio-section tmdb-card">
-              <div class="tmdb-status-row">
-                <div>
-                  <div id="tmdbKeyStatusTitle" class="tmdb-card-title">TMDB v3 API Key</div>
-                  <div id="tmdbKeyStatusNote" class="tmdb-card-desc">Configured in Silo Server → Admin → Integrations → Plugins → Nexus.</div>
-                </div>
-                <span id="tmdbKeyStatusBadge" class="badge">Not configured</span>
+          <div id="masterPanelProviders" class="master-panel master-scroll-panel hidden">
+            <div class="automate-panel-header">
+              <div class="master-panel-head">
+                <h3 id="providersPanelTitle">Providers</h3>
+                <p id="providersPanelSub" class="master-panel-sub">Configure external metadata and backdrop providers for Nexus.</p>
               </div>
-              <div class="tmdb-refresh-row">
-                <button type="button" id="btnTmdbFetchBackdrops" class="sm primary" onclick="fetchNewTMDBBackdrops()">Fetch 50 new backdrops</button>
-                <span id="tmdbBackdropPoolStatus" class="tmdb-pool-status"></span>
+              <div id="providersSubNav" class="automate-subnav" role="tablist">
+                <button type="button" id="providerSubTabTmdb" class="automate-subtab active" role="tab" aria-selected="true" data-provider-tab="tmdb" onclick="switchProviderSubTab('tmdb')">TMDb</button>
               </div>
             </div>
 
-            <div class="studio-section tmdb-card">
-              <div class="studio-grid-2">
-                <div class="field">
-                  <label for="tmdbSlideIntervalInput"><span id="lblTmdbSlideInterval">Slide interval</span>: <span id="tmdbSlideIntervalVal">15s</span></label>
-                  <input type="range" id="tmdbSlideIntervalInput" min="5" max="30" step="1" oninput="onTMDBSettingsInput()" />
+            <div id="providerPaneTmdb" class="provider-subpane" data-provider-pane="tmdb" role="tabpanel">
+              <div class="provider-subpane-head">
+                <h4 id="tmdbPanelTitle" class="general-card-title">TMDb Background &amp; Ken Burns</h4>
+                <p id="tmdbPanelSub" class="master-panel-sub">Configure HD widescreen backdrops and continuous Ken Burns motion for the main Nexus interface.</p>
+              </div>
+
+              <div class="studio-section tmdb-card">
+                <div class="tmdb-status-row">
+                  <div>
+                    <div id="tmdbKeyStatusTitle" class="tmdb-card-title">TMDB v3 API Key</div>
+                    <div id="tmdbKeyStatusNote" class="tmdb-card-desc">Configured in Silo Server → Admin → Integrations → Plugins → Nexus.</div>
+                  </div>
+                  <span id="tmdbKeyStatusBadge" class="badge">Not configured</span>
                 </div>
-                <div class="field">
-                  <label for="tmdbFadeDurationInput"><span id="lblTmdbFadeDuration">Fade / dissolve duration</span>: <span id="tmdbFadeDurationVal">5s</span></label>
-                  <input type="range" id="tmdbFadeDurationInput" min="1" max="10" step="1" oninput="onTMDBSettingsInput()" />
+                <div class="tmdb-refresh-row">
+                  <button type="button" id="btnTmdbFetchBackdrops" class="sm primary" onclick="fetchNewTMDBBackdrops()">Fetch 50 new backdrops</button>
+                  <span id="tmdbBackdropPoolStatus" class="tmdb-pool-status"></span>
                 </div>
               </div>
 
-              <div class="field">
-                <label id="lblTmdbKenBurns">Ken Burns zoom effect</label>
-                <div id="tmdbKenBurnsGroup" class="align-seg seg-inline">
-                  <button type="button" id="tmdbKbZoomOut" class="sm" onclick="setTMDBKenBurnsMode('zoom_out')">Zoom Out (120% → 100%)</button>
-                  <button type="button" id="tmdbKbZoomIn" class="sm" onclick="setTMDBKenBurnsMode('zoom_in')">Zoom In (100% → 120%)</button>
-                  <button type="button" id="tmdbKbOff" class="sm" onclick="setTMDBKenBurnsMode('off')">Off</button>
+              <div class="studio-section tmdb-card">
+                <div class="studio-grid-2">
+                  <div class="field">
+                    <label for="tmdbSlideIntervalInput"><span id="lblTmdbSlideInterval">Slide interval</span>: <span id="tmdbSlideIntervalVal">15s</span></label>
+                    <input type="range" id="tmdbSlideIntervalInput" min="5" max="30" step="1" oninput="onTMDBSettingsInput()" />
+                  </div>
+                  <div class="field">
+                    <label for="tmdbFadeDurationInput"><span id="lblTmdbFadeDuration">Fade / dissolve duration</span>: <span id="tmdbFadeDurationVal">5s</span></label>
+                    <input type="range" id="tmdbFadeDurationInput" min="1" max="10" step="1" oninput="onTMDBSettingsInput()" />
+                  </div>
                 </div>
-              </div>
 
-              <div class="tmdb-actions-row">
-                <button type="button" id="btnTmdbResetDefaults" class="sm" onclick="resetTMDBDefaults()">Reset to Defaults</button>
+                <div class="field">
+                  <label id="lblTmdbKenBurns">Ken Burns zoom effect</label>
+                  <div id="tmdbKenBurnsGroup" class="align-seg seg-inline">
+                    <button type="button" id="tmdbKbZoomOut" class="sm" onclick="setTMDBKenBurnsMode('zoom_out')">Zoom Out (120% → 100%)</button>
+                    <button type="button" id="tmdbKbZoomIn" class="sm" onclick="setTMDBKenBurnsMode('zoom_in')">Zoom In (100% → 120%)</button>
+                    <button type="button" id="tmdbKbOff" class="sm" onclick="setTMDBKenBurnsMode('off')">Off</button>
+                  </div>
+                </div>
+
+                <div class="tmdb-actions-row">
+                  <button type="button" id="btnTmdbResetDefaults" class="sm" onclick="resetTMDBDefaults()">Reset to Defaults</button>
+                </div>
               </div>
             </div>
           </div>
@@ -1109,18 +1282,51 @@
             </div>
           </div>
 
+          <div id="masterPanelLogs" class="master-panel master-logs-panel hidden">
+            <div class="logs-panel-top">
+              <div class="master-panel-head">
+                <h3 id="lblLogTitle">Debug Log (14-day retention)</h3>
+                <p id="lblLogSubtitle" class="master-panel-sub">Persistent operational events, API responses, and matching diagnostics.</p>
+              </div>
+              <div class="logs-action-toolbar">
+                <div class="log-debug-toggle">
+                  <span id="lblLogDebugToggle">Debug Logging</span>
+                  <button type="button" id="swLogDebugLogging" role="switch" aria-checked="false" class="silo-switch sm" onclick="toggleDebugLogging()" aria-labelledby="lblLogDebugToggle"></button>
+                </div>
+                <button type="button" class="sm primary" id="btnLogDownloadDebug" onclick="downloadDebugLog()">Download .log</button>
+                <button type="button" class="sm" id="btnLogRefresh" onclick="loadLogs()">↻ Refresh</button>
+                <button type="button" class="sm" id="btnLogExportLog" onclick="exportLogs('log')">Export .log</button>
+                <button type="button" class="sm" id="btnLogExportJson" onclick="exportLogs('json')">Export .json</button>
+                <button type="button" class="sm" id="btnLogClear" onclick="clearLogs()">Clear log</button>
+              </div>
+            </div>
+            <div class="modal-tools logs-filter-bar">
+              <div class="modal-tools-left">
+                <select id="logLevelFilter" onchange="renderLogs()"></select>
+                <select id="logModuleFilter" onchange="renderLogs()"></select>
+                <input type="text" id="logSearchInput" oninput="renderLogs()" />
+                <div id="logRunFilterChip" class="log-run-chip hidden">
+                  <span id="logRunFilterLabel"></span>
+                  <button type="button" id="btnLogRunFilterClear" class="log-run-chip-clear" aria-label="Clear run filter" onclick="clearLogRunFilter()">×</button>
+                </div>
+              </div>
+              <div id="logCountInfo" class="log-count-info"></div>
+            </div>
+            <div id="logStream" class="log-stream logs-panel-stream"></div>
+          </div>
+
           <div id="masterPanelWhatsNew" class="master-panel master-scroll-panel hidden">
             <div class="master-panel-head whatsnew-panel-head">
               <div class="release-notes-title-row">
                 <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.1</span>
+                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.2</span>
               </div>
               <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
             <div id="whatsNewBody" class="release-notes-body settings-release-notes-body"></div>
           </div>
 
-          <div id="masterPanelGithub" class="master-panel master-scroll-panel hidden">
+          <div id="masterPanelGithub" class="master-panel master-github-panel hidden">
             <div class="master-panel-head">
               <h3 id="githubPanelTitle">GitHub &amp; Issues</h3>
               <p id="githubPanelSub" class="master-panel-sub">Report bugs, request features, or copy anonymized diagnostics (strictly credential-free).</p>
@@ -1147,10 +1353,10 @@
                 </div>
                 <div class="github-diag-actions">
                   <button type="button" id="btnCopyDiagnostics" class="sm primary" onclick="copyDiagnosticsReport()">Copy Diagnostics</button>
-                  <button type="button" id="btnToggleLogPreview" class="sm" onclick="toggleIssueLogPreview()">Show Log Preview</button>
+                  <button type="button" id="btnToggleLogPreview" class="sm" onclick="toggleIssueLogPreview()">Hide Log Preview</button>
                 </div>
               </div>
-              <pre id="issueLogPreview" class="issue-log-preview" style="display:none;"></pre>
+              <pre id="issueLogPreview" class="issue-log-preview"></pre>
             </div>
           </div>
 
@@ -1175,7 +1381,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.1</span>
+                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.2</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

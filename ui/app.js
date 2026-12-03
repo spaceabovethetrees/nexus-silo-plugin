@@ -8,7 +8,7 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.5.0-beta.1", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "15:00", pause_end_local: "00:00", settle_minutes: 25, min_free_disk_gb: 100 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24, grace_period_minutes: 1440 }, date_time_settings: { timezone: "auto", first_day_of_week: "monday", time_format: "24h", short_date_format: "DD/MM/YYYY", long_date_format: "dddd, D MMMM, YYYY", show_relative_dates: true }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, lab_clock_offset_sec: 0, lab_virtual_now: "", is_prerelease: true, automate_dry_run: true, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.5.0-beta.2", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "15:00", pause_end_local: "00:00", settle_minutes: 25, min_free_disk_gb: 100 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24, grace_period_minutes: 1440 }, date_time_settings: { timezone: "auto", first_day_of_week: "monday", time_format: "24h", short_date_format: "DD/MM/YYYY", long_date_format: "dddd, D MMMM, YYYY", show_relative_dates: true }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, lab_clock_offset_sec: 0, lab_virtual_now: "", is_prerelease: true, automate_dry_run: true, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let activeAutomateSubTab = "lists";
 let activeAutomateHistoryFilter = "all";
 let highlightedAutomateListId = null;
@@ -75,9 +75,6 @@ function escapeHtml(s) {
     .replace(/'/g, "&#39;");
 }
 
-let siloAccessToken = null;
-let pluginAccessExpiresAt = Date.now() + 300 * 1000;
-let pluginSessionRefreshPromise = null;
 let lastSessionCheckAt = Date.now();
 let lastTabHiddenAt = 0;
 let sessionRedirecting = false;
@@ -87,96 +84,114 @@ function isPluginProxyContext() {
   return window.location.pathname.includes("/plugin-content/");
 }
 
-function readSiloStorage(key) {
-  try {
-    if ((key === "profile_id" || key === "profile_token") && sessionStorage.getItem("silo-profile-scope") === "tab") {
-      const epoch = localStorage.getItem("silo-profile-epoch") || "";
-      if ((sessionStorage.getItem("silo-tab-profile:epoch") || "") === epoch) {
-        const val = sessionStorage.getItem("silo-tab-profile:" + key);
-        if (val !== null) return val;
+function getPluginSessionManager() {
+  if (window.__nexusSession) return window.__nexusSession;
+  const fallback = {
+    accessToken: null,
+    expiresAt: Date.now() + 300 * 1000,
+    refreshPromise: null,
+    preflightPromise: null,
+    markFresh(expiresSec) {
+      fallback.expiresAt = Date.now() + Math.max(60, Number(expiresSec || 300)) * 1000;
+    },
+    readSiloStorage(key) {
+      try {
+        if ((key === "profile_id" || key === "profile_token") && sessionStorage.getItem("silo-profile-scope") === "tab") {
+          const epoch = localStorage.getItem("silo-profile-epoch") || "";
+          if ((sessionStorage.getItem("silo-tab-profile:epoch") || "") === epoch) {
+            const val = sessionStorage.getItem("silo-tab-profile:" + key);
+            if (val !== null) return val;
+          }
+        }
+        return localStorage.getItem(key);
+      } catch (_) {
+        return null;
       }
+    },
+    buildAuthHeaders(accessToken) {
+      const headers = {
+        Accept: "application/json",
+        Authorization: `Bearer ${accessToken}`,
+        "X-Silo-Client-Family": "web"
+      };
+      const profileId = fallback.readSiloStorage("profile_id");
+      if (profileId) headers["X-Profile-Id"] = profileId;
+      const profileToken = fallback.readSiloStorage("profile_token");
+      if (profileToken) headers["X-Profile-Token"] = profileToken;
+      const deviceId = fallback.readSiloStorage("silo-device-id");
+      if (deviceId) headers["X-Silo-Device-Id"] = deviceId;
+      return headers;
+    },
+    async callPluginLaunch(accessToken) {
+      if (!accessToken) return false;
+      try {
+        const res = await fetch("/api/v2/auth/plugin-launch", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: fallback.buildAuthHeaders(accessToken)
+        });
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => null);
+        fallback.markFresh(data?.expires_in);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+    refreshSession() {
+      if (!isPluginProxyContext()) return Promise.resolve(false);
+      if (fallback.refreshPromise) return fallback.refreshPromise;
+      fallback.refreshPromise = (async () => {
+        if (fallback.accessToken) {
+          const reused = await fallback.callPluginLaunch(fallback.accessToken);
+          if (reused) return true;
+          fallback.accessToken = null;
+        }
+        const refreshToken = fallback.readSiloStorage("refresh_token");
+        if (!refreshToken) return false;
+        try {
+          const headers = {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "X-Silo-Client-Family": "web"
+          };
+          const deviceId = fallback.readSiloStorage("silo-device-id");
+          if (deviceId) headers["X-Silo-Device-Id"] = deviceId;
+          const refRes = await fetch("/api/v2/auth/refresh", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers,
+            body: JSON.stringify({ refresh_token: refreshToken })
+          });
+          if (!refRes.ok) return false;
+          const refData = await refRes.json().catch(() => null);
+          if (!refData || !refData.access_token) return false;
+          fallback.accessToken = refData.access_token;
+          if (refData.refresh_token) {
+            try { localStorage.setItem("refresh_token", refData.refresh_token); } catch (_) {}
+          }
+          return await fallback.callPluginLaunch(fallback.accessToken);
+        } catch (_) {
+          return false;
+        }
+      })().finally(() => {
+        fallback.refreshPromise = null;
+      });
+      return fallback.refreshPromise;
+    },
+    preflight() {
+      return Promise.resolve(true);
     }
-    return localStorage.getItem(key);
-  } catch (_) {
-    return null;
-  }
-}
-
-function buildSiloAuthHeaders(accessToken) {
-  const headers = {
-    Accept: "application/json",
-    Authorization: `Bearer ${accessToken}`,
-    "X-Silo-Client-Family": "web"
   };
-  const profileId = readSiloStorage("profile_id");
-  if (profileId) headers["X-Profile-Id"] = profileId;
-  const profileToken = readSiloStorage("profile_token");
-  if (profileToken) headers["X-Profile-Token"] = profileToken;
-  const deviceId = readSiloStorage("silo-device-id");
-  if (deviceId) headers["X-Silo-Device-Id"] = deviceId;
-  return headers;
-}
-
-async function callSiloPluginLaunch(accessToken) {
-  if (!accessToken) return false;
-  try {
-    const res = await fetch("/api/v2/auth/plugin-launch", {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: buildSiloAuthHeaders(accessToken)
-    });
-    if (!res.ok) return false;
-    const data = await res.json().catch(() => null);
-    const expiresSec = Number(data?.expires_in || 300);
-    pluginAccessExpiresAt = Date.now() + Math.max(60, expiresSec) * 1000;
-    return true;
-  } catch (_) {
-    return false;
-  }
+  window.__nexusSession = fallback;
+  return fallback;
 }
 
 async function refreshPluginSession() {
   if (!isPluginProxyContext()) return false;
-  if (pluginSessionRefreshPromise) return pluginSessionRefreshPromise;
-  pluginSessionRefreshPromise = (async () => {
-    if (siloAccessToken) {
-      const reused = await callSiloPluginLaunch(siloAccessToken);
-      if (reused) return true;
-      siloAccessToken = null;
-    }
-    const refreshToken = readSiloStorage("refresh_token");
-    if (!refreshToken) return false;
-    try {
-      const headers = {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "X-Silo-Client-Family": "web"
-      };
-      const deviceId = readSiloStorage("silo-device-id");
-      if (deviceId) headers["X-Silo-Device-Id"] = deviceId;
-      const refRes = await fetch("/api/v2/auth/refresh", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers,
-        body: JSON.stringify({ refresh_token: refreshToken })
-      });
-      if (!refRes.ok) return false;
-      const refData = await refRes.json().catch(() => null);
-      if (!refData || !refData.access_token) return false;
-      siloAccessToken = refData.access_token;
-      if (refData.refresh_token) {
-        try { localStorage.setItem("refresh_token", refData.refresh_token); } catch (_) {}
-      }
-      return await callSiloPluginLaunch(siloAccessToken);
-    } catch (_) {
-      return false;
-    }
-  })().finally(() => {
-    pluginSessionRefreshPromise = null;
-  });
-  return pluginSessionRefreshPromise;
+  return await getPluginSessionManager().refreshSession();
 }
 
 function redirectToSiloPluginList() {
@@ -196,7 +211,8 @@ async function validateAndRefreshPluginSession(fromTabReturn = false) {
   if (fromTabReturn && now - lastSessionCheckAt < 2500) return;
   lastSessionCheckAt = now;
 
-  if (now >= pluginAccessExpiresAt - 90000) {
+  const mgr = getPluginSessionManager();
+  if (now >= mgr.expiresAt - 90000) {
     await refreshPluginSession();
   }
   try {
@@ -469,13 +485,12 @@ async function onSelectLang(tag) {
 
 function applyStaticTranslations() {
   document.getElementById("backLink").textContent = t("back");
-  const prevOpen = document.getElementById("issueLogPreview")?.style.display === "block";
+  const prevOpen = isIssueLogPreviewOpen();
   const btnPrev = document.getElementById("btnToggleLogPreview");
   if (btnPrev) btnPrev.textContent = t(prevOpen ? "btnHideLogPreview" : "btnShowLogPreview");
 
   document.getElementById("lblAutoEvent").textContent = t("autoSyncEventLabel");
   renderDryRunPill();
-  document.getElementById("btnLogs").textContent = t("logsBtn");
   document.getElementById("btnMasterSettings").textContent = t("settingsBtn");
   document.getElementById("btnRefresh").textContent = t("refresh");
   document.getElementById("btnSyncAll").textContent = t("syncAll");
@@ -500,7 +515,6 @@ function applyStaticTranslations() {
   document.getElementById("btnLogExportLog").textContent = t("logExportLog");
   document.getElementById("btnLogExportJson").textContent = t("logExportJson");
   document.getElementById("btnLogClear").textContent = t("logClear");
-  document.getElementById("btnLogClose").textContent = t("logClose");
   document.getElementById("logSearchInput").placeholder = t("logSearch");
   renderLogsHeaderDebugSwitch();
   updateLogRunFilterChip();
@@ -585,6 +599,10 @@ function renderDryRunPill() {
   pill.classList.toggle("hidden", !active);
 }
 
+function isLogsPanelOpen() {
+  return Boolean(document.getElementById("masterSettingsModal")?.classList.contains("open") && activeMasterTab === "logs");
+}
+
 function renderLogsHeaderDebugSwitch() {
   const sw = document.getElementById("swLogDebugLogging");
   if (!sw) return;
@@ -639,7 +657,7 @@ async function toggleDebugLogging() {
     if (!res.ok) {
       throw new Error(await res.text());
     }
-    if (document.getElementById("logsModal")?.classList.contains("open")) {
+    if (isLogsPanelOpen()) {
       await loadLogs();
     }
   } catch (e) {
@@ -665,7 +683,7 @@ async function toggleDryRunMode() {
     if (!res.ok) {
       throw new Error(await res.text());
     }
-    if (document.getElementById("logsModal")?.classList.contains("open")) {
+    if (isLogsPanelOpen()) {
       await loadLogs();
     }
   } catch (e) {
@@ -824,19 +842,48 @@ async function fetchAnonymizedLogText() {
   return (data && data.report) ? data.report : t("logEmptyPreview");
 }
 
+let issueLogPreviewDismissed = false;
+
+function isIssueLogPreviewOpen() {
+  const prev = document.getElementById("issueLogPreview");
+  return Boolean(prev && !prev.classList.contains("hidden"));
+}
+
+async function loadIssueLogPreview() {
+  const prev = document.getElementById("issueLogPreview");
+  if (!prev) return;
+  prev.textContent = t("logLoadingPreview");
+  prev.textContent = await fetchAnonymizedLogText();
+}
+
+async function ensureIssueLogPreviewOpen() {
+  const prev = document.getElementById("issueLogPreview");
+  const btn = document.getElementById("btnToggleLogPreview");
+  if (!prev) return;
+  if (issueLogPreviewDismissed) {
+    prev.classList.add("hidden");
+    if (btn) btn.textContent = t("btnShowLogPreview");
+    return;
+  }
+  prev.classList.remove("hidden");
+  if (btn) btn.textContent = t("btnHideLogPreview");
+  await loadIssueLogPreview();
+}
+
 async function toggleIssueLogPreview() {
   const prev = document.getElementById("issueLogPreview");
   const btn = document.getElementById("btnToggleLogPreview");
   if (!prev) return;
-  if (prev.style.display === "block") {
-    prev.style.display = "none";
+  if (isIssueLogPreviewOpen()) {
+    issueLogPreviewDismissed = true;
+    prev.classList.add("hidden");
     if (btn) btn.textContent = t("btnShowLogPreview");
     return;
   }
-  prev.style.display = "block";
+  issueLogPreviewDismissed = false;
+  prev.classList.remove("hidden");
   if (btn) btn.textContent = t("btnHideLogPreview");
-  prev.textContent = t("logLoadingPreview");
-  prev.textContent = await fetchAnonymizedLogText();
+  await loadIssueLogPreview();
 }
 
 async function copyDiagnosticsReport() {
@@ -1092,7 +1139,7 @@ function scheduleNextHeroSlide() {
     heroIndex = (heroIndex + 1) % curList.length;
     sessionHeroLockedUrl = curList[heroIndex]?.backdrop_url || "";
     transitionToHeroBackdrop(sessionHeroLockedUrl, null);
-    updateHeroCycleButton(curList, curList[heroIndex]);
+    renderUiBackdropControls();
   }, waitMs);
 }
 
@@ -1142,6 +1189,7 @@ async function transitionToHeroBackdrop(targetUrl, overrideFadeSec) {
 
   heroActiveSlot = isFirst ? "A" : (heroActiveSlot === "A" ? "B" : "A");
   renderedHeroUrl = targetUrl;
+  renderUiBackdropControls();
   scheduleNextHeroSlide();
 }
 
@@ -1153,28 +1201,65 @@ function applyLiveHeroMotionConfig() {
   scheduleNextHeroSlide();
 }
 
-function updateHeroCycleButton(list, activeItem) {
-  const cycleBtn = document.getElementById("heroCycleBtn");
-  if (!cycleBtn) return;
-  if (isHeroBackdropActive() && list.length > 1 && activeItem) {
-    const label = activeItem.year ? `${activeItem.title} (${activeItem.year})` : activeItem.title;
-    const cycleTitle = t("heroCycleTitle", { title: label });
-    cycleBtn.title = cycleTitle;
-    cycleBtn.setAttribute("aria-label", cycleTitle);
-    cycleBtn.style.display = "inline-flex";
-  } else {
-    cycleBtn.style.display = "none";
+function getActiveHeroBackdropItem() {
+  const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
+  if (list.length === 0) return null;
+  if (sessionHeroLockedUrl) {
+    const matched = list.find(x => x && x.backdrop_url === sessionHeroLockedUrl);
+    if (matched) return matched;
   }
+  if (heroIndex >= 0 && heroIndex < list.length) {
+    return list[heroIndex];
+  }
+  return list[0] || null;
 }
 
-function getHeroToggleIconSVG(mode) {
-  if (mode === "clean") {
-    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2.5-2.5L3 19"/></svg>';
+function renderUiBackdropControls() {
+  const modes = [
+    ["gradient", "uiBackdropModeGradient"],
+    ["clean", "uiBackdropModeClean"],
+    ["off", "uiBackdropModeOff"]
+  ];
+  for (const [mode, btnId] of modes) {
+    const el = document.getElementById(btnId);
+    if (!el) continue;
+    const isAct = heroMode === mode;
+    el.classList.toggle("active", isAct);
+    el.setAttribute("aria-checked", String(isAct));
   }
-  if (mode === "off") {
-    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+
+  const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
+  const activeItem = getActiveHeroBackdropItem();
+  const targetUrl = sessionHeroLockedUrl || (activeItem ? activeItem.backdrop_url : "");
+  const safeUrl = targetUrl ? encodeURI(targetUrl).replace(/"/g, "%22") : "";
+
+  for (const thumbId of ["uiBackdropThumbArtGradient", "uiBackdropThumbArtClean"]) {
+    const thumbEl = document.getElementById(thumbId);
+    if (!thumbEl) continue;
+    if (safeUrl) {
+      thumbEl.style.backgroundImage = `url("${safeUrl}")`;
+      thumbEl.classList.add("has-art");
+    } else {
+      thumbEl.style.backgroundImage = "";
+      thumbEl.classList.remove("has-art");
+    }
   }
-  return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5-6 6-2.5-2.5L3 17"/><line x1="3" y1="18" x2="21" y2="18" stroke-width="2.5"/></svg>';
+
+  const refreshBtn = document.getElementById("btnUiRefreshBackdrop");
+  if (refreshBtn) {
+    refreshBtn.disabled = list.length <= 1;
+    refreshBtn.title = list.length <= 1 ? t("tmdbKeyRequiredHint") : "";
+  }
+
+  const statusEl = document.getElementById("uiBackdropActiveStatus");
+  if (statusEl) {
+    if (activeItem && activeItem.title) {
+      const label = activeItem.year ? `${activeItem.title} (${activeItem.year})` : activeItem.title;
+      statusEl.textContent = t("uiBackdropActivePrefix", { title: label });
+    } else {
+      statusEl.textContent = t("uiBackdropActiveNone");
+    }
+  }
 }
 
 function renderHeroBackdrop(forceRestart = false) {
@@ -1182,7 +1267,6 @@ function renderHeroBackdrop(forceRestart = false) {
   const gradEl = document.getElementById("heroBackdropGradient");
   const layerA = document.getElementById("heroBackdropLayerA");
   const layerB = document.getElementById("heroBackdropLayerB");
-  const toggleBtn = document.getElementById("heroToggleBtn");
   if (!backdropEl || !layerA || !layerB) return;
 
   const list = Array.isArray(state.hero_backdrops) ? state.hero_backdrops : [];
@@ -1230,26 +1314,13 @@ function renderHeroBackdrop(forceRestart = false) {
     gradEl.classList.toggle("hidden", heroMode !== "gradient" || !targetUrl);
   }
 
-  if (toggleBtn) {
-    const titleKey = heroMode === "clean"
-      ? "heroModeCleanTitle"
-      : (heroMode === "off" ? "heroModeOffTitle" : "heroModeGradientTitle");
-    const toggleTitle = t(titleKey);
-    toggleBtn.title = toggleTitle;
-    toggleBtn.setAttribute("aria-label", toggleTitle);
-    toggleBtn.setAttribute("aria-pressed", String(active));
-    toggleBtn.dataset.mode = heroMode;
-    toggleBtn.classList.toggle("off", heroMode === "off");
-    toggleBtn.classList.toggle("mode-clean", heroMode === "clean");
-    toggleBtn.innerHTML = getHeroToggleIconSVG(heroMode);
-  }
-
-  updateHeroCycleButton(list, activeItem);
+  renderUiBackdropControls();
 }
 
-function toggleHeroBackdrop() {
+function setHeroBackdropMode(mode) {
   const prevMode = heroMode;
-  heroMode = heroMode === "gradient" ? "clean" : (heroMode === "clean" ? "off" : "gradient");
+  const nextMode = normalizeHeroMode(mode);
+  heroMode = nextMode;
   localStorage.setItem(HERO_STORAGE_KEY, heroMode);
   if (heroMode === "off") {
     stopHeroSlideTimer();
@@ -1269,8 +1340,10 @@ function cycleHeroBackdrop() {
   if (list.length <= 1) return;
   heroIndex = (heroIndex + 1) % list.length;
   sessionHeroLockedUrl = list[heroIndex]?.backdrop_url || "";
-  transitionToHeroBackdrop(sessionHeroLockedUrl, 0.85);
-  updateHeroCycleButton(list, list[heroIndex]);
+  if (isHeroBackdropActive()) {
+    transitionToHeroBackdrop(sessionHeroLockedUrl, 0.85);
+  }
+  renderUiBackdropControls();
 }
 
 function renderRequiredCredentialsGate() {
@@ -1401,7 +1474,7 @@ async function runLiveCredentialValidation() {
     credentialsValidating = false;
     renderSupporterGate();
     if (activeMasterTab === "status") renderStatusPanel();
-    if (activeMasterTab === "tmdb") populateTMDBSettingsUI();
+    if (activeMasterTab === "providers" && activeProviderSubTab === "tmdb") populateTMDBSettingsUI();
     populateArtworkSourceSelect("master");
     updateArtworkControlsAvailability("master");
     populateArtworkSourceSelect("studio");
@@ -2934,19 +3007,6 @@ async function syncNow(listId) {
   startJobPolling();
 }
 
-// --- 14-Day Debug Log Modal ---
-
-async function openLogsModal() {
-  renderLogsHeaderDebugSwitch();
-  updateLogRunFilterChip();
-  document.getElementById("logsModal").classList.add("open");
-  await loadLogs();
-}
-
-function closeLogsModal() {
-  document.getElementById("logsModal").classList.remove("open");
-}
-
 // --- Embedded Release Notes Modal (English-only) ---
 
 function formatChangelogInline(raw, depth = 0) {
@@ -4165,6 +4225,7 @@ function populateGradientStyleSelect(selectEl) {
 
 let activeEmojiPickerPrefix = null;
 let activeMasterTab = "poster";
+let activeProviderSubTab = "tmdb";
 let tmdbDraft = null;
 let tmdbDirty = false;
 const stripLoadTokens = { master: 0, studio: 0 };
@@ -4320,10 +4381,11 @@ function applyMasterSettingsTranslations() {
   setTextById("masterTabDateTime", t("masterTabDateTime"));
   setTextById("masterTabUiLanguage", t("masterTabUiLanguage"));
   setTextById("masterTabPoster", t("masterTabPoster"));
-  setTextById("masterTabTmdb", t("masterTabTmdb"));
+  setTextById("masterTabProviders", t("masterTabProviders"));
   setTextById("masterTabAutomate", t("masterTabAutomate"));
   setTextById("masterTabScheduler", t("masterTabScheduler"));
   setTextById("masterTabStatus", t("masterTabStatus"));
+  setTextById("masterTabLogs", t("masterTabLogs"));
   setTextById("masterTabWhatsNew", t("masterTabWhatsNew"));
   setTextById("masterTabGithub", t("masterTabGithub"));
   setTextById("masterTabAbout", t("masterTabAbout"));
@@ -4358,6 +4420,19 @@ function applyMasterSettingsTranslations() {
   setTextById("uiLangPanelSub", t("uiLangPanelSub"));
   setTextById("lblUiLanguageSelect", t("uiLangSelectLbl"));
   setTextById("uiLangInstantHint", t("uiLangInstantHint"));
+  setTextById("uiBackdropTitle", t("uiBackdropTitle"));
+  setTextById("uiBackdropDesc", t("uiBackdropDesc"));
+  setTextById("lblUiBackdropGradient", t("uiBackdropModeGradient"));
+  setTextById("descUiBackdropGradient", t("uiBackdropModeGradientDesc"));
+  setTextById("lblUiBackdropClean", t("uiBackdropModeClean"));
+  setTextById("descUiBackdropClean", t("uiBackdropModeCleanDesc"));
+  setTextById("lblUiBackdropOff", t("uiBackdropModeOff"));
+  setTextById("descUiBackdropOff", t("uiBackdropModeOffDesc"));
+  setTextById("btnUiRefreshBackdrop", t("uiBackdropRefreshBtn"));
+
+  setTextById("providersPanelTitle", t("providersPanelTitle"));
+  setTextById("providersPanelSub", t("providersPanelSub"));
+  setTextById("providerSubTabTmdb", t("providerTabTmdb"));
 
   setTextById("whatsNewTitle", t("whatsNewTitle"));
   setTextById("whatsNewSub", t("whatsNewSub"));
@@ -4373,8 +4448,7 @@ function applyMasterSettingsTranslations() {
   setTextById("githubDiagBadge", t("githubDiagBadge"));
   setTextById("githubDiagDesc", t("githubDiagDesc"));
   setTextById("btnCopyDiagnostics", t("githubCopyDiagBtn"));
-  const prevOpen = document.getElementById("issueLogPreview")?.style.display === "block";
-  setTextById("btnToggleLogPreview", t(prevOpen ? "btnHideLogPreview" : "btnShowLogPreview"));
+  setTextById("btnToggleLogPreview", t(isIssueLogPreviewOpen() ? "btnHideLogPreview" : "btnShowLogPreview"));
 
   setTextById("automatePanelTitle", t("automatePanelTitle"));
   setTextById("automatePanelSub", t("automatePanelSub"));
@@ -4513,6 +4587,7 @@ function applyMasterSettingsTranslations() {
   populateAboutPanel();
   renderGeneralPanel();
   populateDateTimeSettingsUI();
+  renderUiBackdropControls();
   populateTMDBSettingsUI();
   renderStatusPanel();
   updateMasterFooterButtons();
@@ -5655,14 +5730,35 @@ function refreshStudioPreview(prefix, immediate = false) {
 function updateMasterFooterButtons() {
   const saveBtn = document.getElementById("btnMasterSettingsSave");
   const cancelBtn = document.getElementById("btnMasterSettingsCancel");
-  const showSave = activeMasterTab === "poster" || activeMasterTab === "tmdb" || activeMasterTab === "datetime";
+  const showSave = activeMasterTab === "poster" || activeMasterTab === "providers" || activeMasterTab === "datetime";
   if (saveBtn) saveBtn.classList.toggle("hidden", !showSave);
   if (cancelBtn) cancelBtn.textContent = showSave ? t("cancelBtn") : t("logClose");
 }
 
+function switchProviderSubTab(tab) {
+  const buttons = Array.from(document.querySelectorAll("#providersSubNav [data-provider-tab]"));
+  const validTabs = buttons.map(b => b.getAttribute("data-provider-tab")).filter(Boolean);
+  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "tmdb");
+  activeProviderSubTab = next;
+  for (const btn of buttons) {
+    const isAct = btn.getAttribute("data-provider-tab") === next;
+    btn.classList.toggle("active", isAct);
+    btn.setAttribute("aria-selected", String(isAct));
+  }
+  const panes = Array.from(document.querySelectorAll("#masterPanelProviders [data-provider-pane]"));
+  for (const pane of panes) {
+    const isAct = pane.getAttribute("data-provider-pane") === next;
+    pane.classList.toggle("hidden", !isAct);
+  }
+  if (next === "tmdb") {
+    populateTMDBSettingsUI();
+  }
+}
+
 function switchMasterTab(tab) {
-  const validTabs = ["general", "datetime", "uilanguage", "poster", "tmdb", "automate", "scheduler", "status", "whatsnew", "github", "about"];
-  const valid = validTabs.includes(tab) ? tab : "poster";
+  const normalizedTab = tab === "tmdb" ? "providers" : tab;
+  const validTabs = ["general", "datetime", "uilanguage", "poster", "providers", "automate", "scheduler", "status", "logs", "whatsnew", "github", "about"];
+  const valid = validTabs.includes(normalizedTab) ? normalizedTab : "poster";
   activeMasterTab = valid;
   closeEmojiPickerPopover();
 
@@ -5671,10 +5767,11 @@ function switchMasterTab(tab) {
     datetime: ["masterTabDateTime", "masterPanelDateTime"],
     uilanguage: ["masterTabUiLanguage", "masterPanelUiLanguage"],
     poster: ["masterTabPoster", "masterPanelPoster"],
-    tmdb: ["masterTabTmdb", "masterPanelTmdb"],
+    providers: ["masterTabProviders", "masterPanelProviders"],
     automate: ["masterTabAutomate", "masterPanelAutomate"],
     scheduler: ["masterTabScheduler", "masterPanelScheduler"],
     status: ["masterTabStatus", "masterPanelStatus"],
+    logs: ["masterTabLogs", "masterPanelLogs"],
     whatsnew: ["masterTabWhatsNew", "masterPanelWhatsNew"],
     github: ["masterTabGithub", "masterPanelGithub"],
     about: ["masterTabAbout", "masterPanelAbout"]
@@ -5686,7 +5783,8 @@ function switchMasterTab(tab) {
   }
   if (valid === "general") renderGeneralPanel();
   if (valid === "datetime") populateDateTimeSettingsUI();
-  if (valid === "tmdb") populateTMDBSettingsUI();
+  if (valid === "uilanguage") renderUiBackdropControls();
+  if (valid === "providers") switchProviderSubTab(activeProviderSubTab);
   if (valid === "automate") {
     renderAutomatePanel();
     startAutomateLiveTimers();
@@ -5695,7 +5793,13 @@ function switchMasterTab(tab) {
   }
   if (valid === "scheduler") renderSchedulerPanel();
   if (valid === "status") renderStatusPanel();
+  if (valid === "logs") {
+    renderLogsHeaderDebugSwitch();
+    updateLogRunFilterChip();
+    loadLogs();
+  }
   if (valid === "whatsnew") loadWhatsNewSection();
+  if (valid === "github") ensureIssueLogPreviewOpen();
   if (valid === "about") populateAboutPanel();
   updateMasterFooterButtons();
 }
@@ -5854,7 +5958,7 @@ async function toggleAutomateDryRun() {
       state.automate_dry_run = data.automate_dry_run;
     }
     renderAutomateDryRunCard();
-    if (document.getElementById("logsModal")?.classList.contains("open")) {
+    if (isLogsPanelOpen()) {
       await loadLogs();
     }
   } catch (e) {
@@ -6565,7 +6669,7 @@ async function runAutomateNow() {
         : t("automateRunCompletedLive", { count: ordered });
       setActionStatus(`✓ ${msg}`, "ok", false);
     }
-    if (document.getElementById("logsModal")?.classList.contains("open")) {
+    if (isLogsPanelOpen()) {
       await loadLogs();
     }
   } catch (e) {
@@ -7703,7 +7807,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.5.0-beta.1").trim();
+  const rawVer = String(state.plugin_version || "1.5.0-beta.2").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }
@@ -7917,7 +8021,7 @@ async function saveMasterSettings() {
       savedDateTime = true;
     }
 
-    if (tmdbDirty || activeMasterTab === "tmdb") {
+    if (tmdbDirty || (activeMasterTab === "providers" && activeProviderSubTab === "tmdb")) {
       const tmdbPayload = getEffectiveTMDBSettings();
       const tRes = await apiFetch("api/tmdb/settings", {
         method: "PUT",
@@ -8148,6 +8252,9 @@ async function savePosterModal() {
 
 async function init() {
   initSafariSessionKeepAlive();
+  if (isPluginProxyContext()) {
+    try { await getPluginSessionManager().preflight(); } catch (_) {}
+  }
   try {
     const [idxRes, enRes] = await Promise.all([apiFetch("locales/index.json"), apiFetch("locales/en.json")]);
     if (idxRes.ok) availableLocales = await idxRes.json();
