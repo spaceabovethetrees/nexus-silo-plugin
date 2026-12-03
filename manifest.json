@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.nexus",
-  "version": "1.5.0-beta.5",
+  "version": "1.5.0-beta.6",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -182,6 +182,14 @@
             "static_asset": false
           },
           {
+            "id": "mdblist-open-get",
+            "method": "GET",
+            "path": "/api/mdblist/open",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
             "id": "poster-preview-get",
             "method": "GET",
             "path": "/api/poster/preview",
@@ -313,6 +321,14 @@
             "id": "automate-radarr-test",
             "method": "POST",
             "path": "/api/automate/radarr/test",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "automate-radarr-profile",
+            "method": "POST",
+            "path": "/api/automate/radarr/profile",
             "access": "admin",
             "navigable": false,
             "static_asset": false
@@ -632,6 +648,14 @@
       "static_asset": false
     },
     {
+      "id": "mdblist-open-get",
+      "method": "GET",
+      "path": "/api/mdblist/open",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
       "id": "poster-preview-get",
       "method": "GET",
       "path": "/api/poster/preview",
@@ -763,6 +787,14 @@
       "id": "automate-radarr-test",
       "method": "POST",
       "path": "/api/automate/radarr/test",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-radarr-profile",
+      "method": "POST",
+      "path": "/api/automate/radarr/profile",
       "access": "admin",
       "navigable": false,
       "static_asset": false

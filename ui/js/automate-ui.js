@@ -46,6 +46,7 @@ function switchAutomateSubTab(subTab) {
   } else if (activeAutomateSubTab === "lab") {
     renderAutomateLabTab();
   }
+  document.getElementById("masterPanelAutomate")?.classList.toggle("automate-history-mode", activeAutomateSubTab === "history");
   autoResolveArrConfigProbes();
 }
 
@@ -421,6 +422,9 @@ function populateArrConfigUI() {
     const probe = getEffectiveArrProbe(kind);
     populateArrSelectOptions(kind, srv.default_quality_profile_id || 0, srv.default_root_folder || "");
     updateArrStatusDisplay(kind, probe, probe && !probe.connected ? (probe.error || "") : "");
+    if (kind === "radarr") {
+      populateRadarrProfileBuilder(probe, srv);
+    }
   }
 
   const autoCfg = state?.automate_config || {};
@@ -1449,6 +1453,154 @@ async function refreshAutomateHistoryTab() {
   renderAutomateHistoryTab();
 }
 
+function getRadarrQualityOptionNames(probe) {
+  const opts = (probe && Array.isArray(probe.quality_options)) ? probe.quality_options : [];
+  if (opts.length > 0) {
+    return opts.map(o => String(o.name || "").trim()).filter(Boolean);
+  }
+  return [
+    "Unknown",
+    "Workprint",
+    "CAM",
+    "TELESYNC",
+    "TELECINE",
+    "DVDSCR",
+    "REGIONAL",
+    "SDTV",
+    "WEBDL-480p",
+    "WEBRip-480p",
+    "DVD",
+    "Bluray-480p",
+    "HDTV-720p",
+    "WEBDL-720p",
+    "WEBRip-720p",
+    "Bluray-720p",
+    "HDTV-1080p",
+    "WEBDL-1080p",
+    "WEBRip-1080p",
+    "Bluray-1080p",
+    "Remux-1080p",
+    "HDTV-2160p",
+    "WEBDL-2160p",
+    "WEBRip-2160p",
+    "Bluray-2160p",
+    "Remux-2160p"
+  ];
+}
+
+function pickPreferredQualityOption(names, candidates, fallbackIdx) {
+  for (const c of candidates) {
+    const found = names.find(n => n.toLowerCase() === c.toLowerCase());
+    if (found) return found;
+  }
+  return names[Math.max(0, Math.min(names.length - 1, fallbackIdx))] || "";
+}
+
+function populateRadarrProfileBuilder(probe, srv) {
+  const minSel = document.getElementById("radarrProfileMinQuality");
+  const maxSel = document.getElementById("radarrProfileMaxQuality");
+  const copySel = document.getElementById("radarrProfileCopyFrom");
+  const buildBtn = document.getElementById("btnBuildRadarrProfile");
+  const names = getRadarrQualityOptionNames(probe);
+
+  if (minSel) {
+    const curMin = minSel.value;
+    const defMin = (curMin && names.includes(curMin))
+      ? curMin
+      : pickPreferredQualityOption(names, ["WEBDL-1080p", "WEB 1080p", "HDTV-1080p", "Bluray-1080p", "Bluray-720p"], Math.floor(names.length / 2));
+    minSel.innerHTML = names.map(n =>
+      `<option value="${escapeHtml(n)}" ${n === defMin ? "selected" : ""}>${escapeHtml(n)}</option>`
+    ).join("");
+  }
+  if (maxSel) {
+    const curMax = maxSel.value;
+    const defMax = (curMax && names.includes(curMax))
+      ? curMax
+      : pickPreferredQualityOption(names, ["Bluray-1080p", "Remux-1080p", "WEBDL-1080p", "Bluray-2160p"], names.length - 1);
+    maxSel.innerHTML = names.map(n =>
+      `<option value="${escapeHtml(n)}" ${n === defMax ? "selected" : ""}>${escapeHtml(n)}</option>`
+    ).join("");
+  }
+  if (copySel) {
+    const curCopy = String(copySel.value || "0");
+    const profiles = (probe && Array.isArray(probe.quality_profiles)) ? probe.quality_profiles : [];
+    const opts = [`<option value="0">${escapeHtml(t("radarrProfileCopyNone"))}</option>`];
+    for (const p of profiles) {
+      const sel = String(p.id) === curCopy;
+      opts.push(`<option value="${Number(p.id)}" ${sel ? "selected" : ""}>${escapeHtml(p.name)}</option>`);
+    }
+    copySel.innerHTML = opts.join("");
+  }
+  if (buildBtn) {
+    const hasConn = Boolean(srv && srv.has_api_key && srv.url);
+    buildBtn.disabled = !hasConn;
+  }
+}
+
+async function buildNexusRadarrProfile() {
+  if (isFreeTierAccount()) {
+    openFreeTierSettingsModal();
+    return;
+  }
+  const btn = document.getElementById("btnBuildRadarrProfile");
+  const statusEl = document.getElementById("radarrProfileBuildStatus");
+  const minQuality = (document.getElementById("radarrProfileMinQuality")?.value || "").trim();
+  const maxQuality = (document.getElementById("radarrProfileMaxQuality")?.value || "").trim();
+  const allowUpgrades = Boolean(document.getElementById("radarrProfileAllowUpgrades")?.checked);
+  const copyFromId = Number(document.getElementById("radarrProfileCopyFrom")?.value || 0);
+  const setAsDefault = Boolean(document.getElementById("radarrProfileSetDefault")?.checked);
+
+  if (!minQuality || !maxQuality) return;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.className = "automate-test-detail";
+    statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("radarrProfileBuilding"))}`;
+  }
+
+  try {
+    const res = await apiFetch("api/automate/radarr/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        min_quality: minQuality,
+        max_quality: maxQuality,
+        allow_upgrades: allowUpgrades,
+        copy_from_profile_id: copyFromId,
+        set_as_default: setAsDefault
+      })
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const data = await res.json();
+    if (data && data.radarr) {
+      state.radarr = data.radarr;
+      if (data.radarr.probe) {
+        arrLiveProbes.radarr = data.radarr.probe;
+      }
+    }
+    populateArrConfigUI();
+    patchAutomateListsSelectOptions();
+    patchAutomateSetupSelectOptions();
+    const profName = (data && data.profile && data.profile.name) || "Nexus Automate";
+    const msg = t("radarrProfileSaved", { name: profName });
+    if (statusEl) {
+      statusEl.className = "automate-test-detail ok";
+      statusEl.textContent = msg;
+    }
+    showSavedPill("masterSavedPill");
+    setActionStatus(`✓ ${msg}`, "ok", false);
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = "automate-test-detail err";
+      statusEl.textContent = e.message || t("requestFailed");
+    }
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function renderAutomateHistoryTab() {
   const wrap = document.getElementById("automateHistoryTableWrap");
   if (!wrap) return;
@@ -1459,6 +1611,9 @@ function renderAutomateHistoryTab() {
       return false;
     }
     if (activeAutomateHistoryFilter === "all") return true;
+    if (activeAutomateHistoryFilter === "replaced") {
+      return ent.kind === "replaced" || ent.kind === "import_blocked_retry";
+    }
     if (activeAutomateHistoryFilter === "errors") {
       return ent.kind === "failed" || ent.kind === "unavailable" || ent.kind === "blocked";
     }
@@ -1840,6 +1995,10 @@ function patchAutomateSetupModalLiveUI() {
 }
 
 function openAutomateSetupModal(listId) {
+  if (isFreeTierAccount()) {
+    openFreeTierSettingsModal();
+    return;
+  }
   const numId = Number(listId);
   activeAutomateSetupListId = numId;
   if (automateSetupSaveTimer) {

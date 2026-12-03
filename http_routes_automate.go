@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+const freeTierMutationErrMsg = "MDBList Free tier is not supported in Nexus. Please upgrade to a Supporter tier (Basic, Standard, Plus, or VIP)."
+
 func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 	type arrConfigPatch struct {
 		Enabled                 *bool   `json:"enabled"`
@@ -71,6 +73,10 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 	}
 
 	mux.HandleFunc("PUT /api/automate/config", func(w http.ResponseWriter, r *http.Request) {
+		if a.isConfirmedFreeTier() {
+			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
+			return
+		}
 		type globalConfigPatch struct {
 			PauseEnabled    *bool   `json:"pause_enabled"`
 			PauseStartLocal *string `json:"pause_start_local"`
@@ -256,7 +262,48 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/automate/radarr/test", handleArrTest("radarr"))
 	mux.HandleFunc("POST /api/automate/sonarr/test", handleArrTest("sonarr"))
 
+	mux.HandleFunc("POST /api/automate/radarr/profile", func(w http.ResponseWriter, r *http.Request) {
+		if a.isConfirmedFreeTier() {
+			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
+			return
+		}
+		var req RadarrProfileBuildRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if strings.TrimSpace(req.MinQuality) == "" || strings.TrimSpace(req.MaxQuality) == "" {
+			http.Error(w, "min_quality and max_quality are required", http.StatusBadRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		built, err := a.BuildOrUpdateNexusRadarrProfile(ctx, req)
+		if err != nil {
+			code := http.StatusBadGateway
+			if strings.Contains(err.Error(), "must be configured") || strings.Contains(err.Error(), "could not find") || strings.Contains(err.Error(), "not found") {
+				code = http.StatusBadRequest
+			}
+			http.Error(w, err.Error(), code)
+			return
+		}
+		a.mu.RLock()
+		radCfg := a.state.Radarr
+		a.mu.RUnlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":      true,
+			"profile": built,
+			"radarr":  toPublicArrConfigForKind("radarr", radCfg, a.getArrProbeResult("radarr")),
+		})
+	})
+
 	mux.HandleFunc("POST /api/automate/run", func(w http.ResponseWriter, r *http.Request) {
+		if a.isConfirmedFreeTier() {
+			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
+			return
+		}
 		a.setJobStatus(true, "automate", "Running Nexus Automate...", "")
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 		defer cancel()
@@ -296,6 +343,10 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 	})
 
 	mux.HandleFunc("PUT /api/automate/rule", func(w http.ResponseWriter, r *http.Request) {
+		if a.isConfirmedFreeTier() {
+			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
+			return
+		}
 		var body struct {
 			ListID                   int      `json:"list_id"`
 			AutomateEnabled          *bool    `json:"automate_enabled"`

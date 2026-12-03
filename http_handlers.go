@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -295,6 +296,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			Credentials:                  creds,
 			CredentialsCheckedAt:         checkedAt,
 			AutoSyncOnEvent:              a.isAutoSyncOnEventEnabled(),
+			OpenMDBListInBrowser:         a.isOpenMDBListInBrowserEnabledLocked(),
 			DebugLogging:                 a.state.DebugLogging,
 			DebugAndSimulate:             debugSim,
 			DryRunMode:                   dryRunEff,
@@ -358,12 +360,13 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 	handleGeneralSettingsPut := func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			AutoSyncOnEvent    *bool `json:"auto_sync_on_event"`
-			DebugLogging       *bool `json:"debug_logging"`
-			DebugAndSimulate   *bool `json:"debug_and_simulate"`
-			DryRunMode         *bool `json:"dry_run_mode"`
-			AutomateDryRun     *bool `json:"automate_dry_run"`
-			DisableGlobalQuota *bool `json:"disable_global_quota"`
+			AutoSyncOnEvent      *bool `json:"auto_sync_on_event"`
+			OpenMDBListInBrowser *bool `json:"open_mdblist_in_browser"`
+			DebugLogging         *bool `json:"debug_logging"`
+			DebugAndSimulate     *bool `json:"debug_and_simulate"`
+			DryRunMode           *bool `json:"dry_run_mode"`
+			AutomateDryRun       *bool `json:"automate_dry_run"`
+			DisableGlobalQuota   *bool `json:"disable_global_quota"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -372,6 +375,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		isPrerelease := a.isPrereleaseBuild()
 		a.mu.Lock()
 		prevAuto := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
+		prevOpenBrowser := a.isOpenMDBListInBrowserEnabledLocked()
 		prevDebug := a.state.DebugLogging
 		prevDebugSim := a.state.DebugAndSimulate
 		prevDryRun := a.effectiveDryRunLocked()
@@ -380,6 +384,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 		if body.AutoSyncOnEvent != nil {
 			a.state.AutoSyncOnEvent = body.AutoSyncOnEvent
+		}
+		if body.OpenMDBListInBrowser != nil {
+			a.state.OpenMDBListInBrowser = boolPtr(*body.OpenMDBListInBrowser)
 		}
 		if body.DebugLogging != nil {
 			a.state.DebugLogging = *body.DebugLogging
@@ -398,6 +405,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		}
 
 		autoVal := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
+		openBrowserVal := a.isOpenMDBListInBrowserEnabledLocked()
 		debugVal := a.state.DebugLogging
 		debugSimVal := a.state.DebugAndSimulate
 		dryRunVal := a.effectiveDryRunLocked()
@@ -405,12 +413,13 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		disableGlobalVal := a.effectiveDisableGlobalQuotaLocked()
 
 		autoChanged := prevAuto != autoVal
+		openBrowserChanged := prevOpenBrowser != openBrowserVal
 		debugChanged := prevDebug != debugVal
 		debugSimChanged := prevDebugSim != debugSimVal
 		dryRunChanged := prevDryRun != dryRunVal
 		autoDryRunChanged := prevAutoDryRun != autoDryRunVal
 		disableGlobalChanged := prevDisableGlobal != disableGlobalVal
-		if autoChanged || debugSimChanged || dryRunChanged || autoDryRunChanged || disableGlobalChanged {
+		if autoChanged || openBrowserChanged || debugSimChanged || dryRunChanged || autoDryRunChanged || disableGlobalChanged {
 			a.cacheEpoch++
 		}
 		rawState, err := a.serializeStateLocked()
@@ -425,6 +434,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if autoChanged {
 			a.enqueueJob(JobRequest{Kind: "posters", SingleListID: 0})
 			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Auto-sync on Silo library event set to %v", autoVal), "")
+		}
+		if openBrowserChanged {
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Open links to MDBList in browser set to %v", openBrowserVal), "")
 		}
 		if debugChanged {
 			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Debug logging set to %v", debugVal), "")
@@ -443,14 +455,15 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":                   true,
-			"auto_sync_on_event":   autoVal,
-			"debug_logging":        debugVal,
-			"debug_and_simulate":   debugSimVal,
-			"dry_run_mode":         dryRunVal,
-			"is_prerelease":        isPrerelease,
-			"automate_dry_run":     autoDryRunVal,
-			"disable_global_quota": disableGlobalVal,
+			"ok":                      true,
+			"auto_sync_on_event":      autoVal,
+			"open_mdblist_in_browser": openBrowserVal,
+			"debug_logging":           debugVal,
+			"debug_and_simulate":      debugSimVal,
+			"dry_run_mode":            dryRunVal,
+			"is_prerelease":           isPrerelease,
+			"automate_dry_run":        autoDryRunVal,
+			"disable_global_quota":    disableGlobalVal,
 		})
 	}
 	mux.HandleFunc("PUT /api/settings", handleGeneralSettingsPut)
@@ -550,6 +563,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("PUT /api/rules", func(w http.ResponseWriter, r *http.Request) {
+		if a.isConfirmedFreeTier() {
+			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
+			return
+		}
 		var incoming ListSyncRule
 		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -691,9 +708,27 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("POST /api/sync", func(w http.ResponseWriter, r *http.Request) {
+		if a.isConfirmedFreeTier() {
+			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
+			return
+		}
 		listID, _ := strconv.Atoi(r.URL.Query().Get("list_id"))
 		a.enqueueJob(JobRequest{Kind: "sync", SingleListID: listID, Trigger: "manual"})
 		w.WriteHeader(http.StatusAccepted)
+	})
+
+	mux.HandleFunc("GET /api/mdblist/open", func(w http.ResponseWriter, r *http.Request) {
+		rawTarget := strings.TrimSpace(r.URL.Query().Get("url"))
+		if rawTarget == "" {
+			rawTarget = strings.TrimSpace(r.URL.Query().Get("path"))
+		}
+		target, err := validateMDBListOpenTarget(rawTarget)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		http.Redirect(w, r, target, http.StatusFound)
 	})
 
 	mux.HandleFunc("POST /api/delete-collection", func(w http.ResponseWriter, r *http.Request) {
@@ -878,4 +913,29 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	a.registerStudioTMDBRoutes(mux)
 
 	return mux
+}
+
+func validateMDBListOpenTarget(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "https://mdblist.com/", nil
+	}
+	if strings.HasPrefix(s, "//") {
+		return "", fmt.Errorf("invalid mdblist target URL")
+	}
+	if strings.HasPrefix(s, "/") {
+		s = "https://mdblist.com" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u == nil || u.User != nil || !strings.EqualFold(u.Scheme, "https") {
+		return "", fmt.Errorf("only https://mdblist.com URLs are allowed")
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host != "mdblist.com" && host != "www.mdblist.com" {
+		return "", fmt.Errorf("rejected non-mdblist.com host %q", host)
+	}
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	return u.String(), nil
 }

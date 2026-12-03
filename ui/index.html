@@ -202,6 +202,30 @@
       </div>
     </div>
 
+    <!-- Calm Inline Required Credentials Notice Banner (only shown if keys are missing/invalid after load) -->
+    <div id="requiredCredentialsBanner" class="inline-notice-banner error hidden" role="status" aria-live="polite">
+      <div class="inline-notice-copy">
+        <strong id="reqCredBannerTitle">Required Credentials Needed</strong>
+        <span id="reqCredBannerBody">MDBList API Key and Silo Server API Key are required. Please provide valid credentials in Nexus Plugin Settings.</span>
+        <div id="reqCredBannerList" class="inline-notice-cred-pills"></div>
+      </div>
+      <div class="inline-notice-actions">
+        <a id="reqCredBannerSettingsBtn" class="sm primary inline-notice-link" href="/admin/plugins/community.nexus">Nexus Plugin Settings ↗</a>
+        <button type="button" id="reqCredBannerRecheckBtn" class="sm" onclick="recheckCredentialsFromGate()">Re-check credentials</button>
+      </div>
+    </div>
+
+    <!-- Sleek MDBList Free-Tier Live Preview Notice Banner -->
+    <div id="freeTierWarningBanner" class="inline-notice-banner warning hidden" role="status" aria-live="polite">
+      <div class="inline-notice-copy">
+        <strong id="freeTierBannerTitle">MDBList Free Tier Preview</strong>
+        <span id="freeTierBannerText">MDBList Free tier is not supported in Nexus. List browsing is available in preview mode, while Sync and Automate controls are disabled.</span>
+      </div>
+      <div class="inline-notice-actions">
+        <a id="freeTierBannerLink" class="sm primary inline-notice-link" href="https://docs.mdblist.com/docs/supporter" target="_blank" rel="noopener noreferrer">View Supporter Tiers ↗</a>
+      </div>
+    </div>
+
     <!-- Personal MDBList Account Overview (Static Always-Visible Dashboard Blocks) -->
     <section id="personalOverview" class="personal-overview" aria-label="MDBList Account Overview"></section>
 
@@ -303,27 +327,28 @@
 
   <div id="actionStatus" class="action-status toast-banner" role="status" aria-live="polite"></div>
 
-  <!-- Full-Screen Blur Required Credentials Gate Overlay -->
-  <div id="requiredCredentialsGateOverlay" class="supporter-gate-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="reqCredGateTitle">
-    <div class="supporter-gate-card req-cred-gate-card">
-      <h2 id="reqCredGateTitle" class="supporter-gate-title">Required Credentials Needed</h2>
-      <p id="reqCredGateBody" class="supporter-gate-body">MDBList API Key and Silo Server API Key are required. Please provide valid credentials in Nexus Plugin Settings before opening Nexus.</p>
-      <div id="reqCredGateList" class="req-cred-gate-list"></div>
-      <div class="req-cred-gate-actions">
-        <a id="reqCredGateSettingsBtn" class="supporter-gate-cta" href="/admin/plugins/community.nexus">Nexus Plugin Settings ↗</a>
-        <button type="button" id="reqCredGateRecheckBtn" class="req-cred-recheck-btn" onclick="recheckCredentialsFromGate()">Re-check credentials</button>
+  <!-- Friendly Dismissible MDBList Free-Tier Settings Info Modal -->
+  <div id="freeTierSettingsModal" class="modal-backdrop" onclick="if(event.target===this) closeFreeTierSettingsModal()">
+    <div class="confirm-box free-tier-modal-box" role="dialog" aria-modal="true" aria-labelledby="freeTierModalTitle">
+      <div class="confirm-modal-head">
+        <h3 id="freeTierModalTitle">You have entered a FREE API key to MDBList — Free API keys are not supported in Nexus.</h3>
+        <button type="button" class="sm modal-close-x" aria-label="Close" onclick="closeFreeTierSettingsModal()">✕</button>
       </div>
-    </div>
-  </div>
-
-  <!-- Full-Screen Blur Patron Gate Overlay (blocks workspace interaction for non-Patron keys) -->
-  <div id="supporterGateOverlay" class="supporter-gate-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="supporterGateTitle">
-    <div class="supporter-gate-card">
-      <h2 id="supporterGateTitle" class="supporter-gate-title">You are not a Patron on MDBList</h2>
-      <p id="supporterGateBody" class="supporter-gate-body">Nexus is exclusively for Basic, Standard, Plus, or VIP patrons of MDBList.com.</p>
-      <a id="supporterGateCta" class="supporter-gate-cta" href="https://docs.mdblist.com/docs/supporter" target="_blank" rel="noopener noreferrer">Become a Patron on MDBList.com ↗</a>
+      <p id="freeTierModalBody" class="free-tier-modal-body">Nexus requires an active MDBList Supporter / Patron tier to run Sync and Automate. Supported MDBList tiers:</p>
+      <div class="free-tier-tiers-list" aria-label="Supported MDBList tiers">
+        <span class="badge free-tier-tier-pill">Basic</span>
+        <span class="badge free-tier-tier-pill">Standard</span>
+        <span class="badge free-tier-tier-pill">Plus</span>
+        <span class="badge free-tier-tier-pill">VIP 5</span>
+        <span class="badge free-tier-tier-pill">VIP 10</span>
+        <span class="badge free-tier-tier-pill">VIP 15</span>
+        <span class="badge free-tier-tier-pill">VIP 20</span>
+      </div>
+      <div class="free-tier-modal-actions">
+        <a id="freeTierModalCta" class="supporter-gate-cta" href="https://docs.mdblist.com/docs/supporter" target="_blank" rel="noopener noreferrer">Upgrade on MDBList.com ↗</a>
+      </div>
       <div class="supporter-gate-divider"></div>
-      <p id="supporterGateDisclaimer" class="supporter-gate-disclaimer">Disclaimer: The developers of Nexus have no affiliation with MDBList.com.</p>
+      <p id="freeTierModalDisclaimer" class="supporter-gate-disclaimer">The developers of this plugin are not affiliated with MDBList.com.</p>
     </div>
   </div>
 
@@ -879,6 +904,7 @@
               </div>
               <div id="providersSubNav" class="automate-subnav" role="tablist">
                 <button type="button" id="providerSubTabTmdb" class="automate-subtab active" role="tab" aria-selected="true" data-provider-tab="tmdb" onclick="switchProviderSubTab('tmdb')">TMDb</button>
+                <button type="button" id="providerSubTabMdblist" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="mdblist" onclick="switchProviderSubTab('mdblist')">MDBList</button>
               </div>
             </div>
 
@@ -925,6 +951,37 @@
 
                 <div class="tmdb-actions-row">
                   <button type="button" id="btnTmdbResetDefaults" class="sm" onclick="resetTMDBDefaults()">Reset to Defaults</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="providerPaneMdblist" class="provider-subpane hidden" data-provider-pane="mdblist" role="tabpanel">
+              <div class="provider-subpane-head">
+                <h4 id="mdblistPanelTitle" class="general-card-title">MDBList Account &amp; Links</h4>
+                <p id="mdblistPanelSub" class="master-panel-sub">Review your connected MDBList account tier and choose how external MDBList links open.</p>
+              </div>
+
+              <div class="studio-section tmdb-card">
+                <div class="tmdb-status-row">
+                  <div>
+                    <div id="mdblistAccountTitle" class="tmdb-card-title">MDBList Account</div>
+                    <div id="mdblistAccountNote" class="tmdb-card-desc">Configured in Silo Server → Admin → Integrations → Plugins → Nexus.</div>
+                  </div>
+                  <span id="mdblistAccountPlanBadge" class="badge">Not configured</span>
+                </div>
+                <div id="mdblistAccountQuotaNote" class="tmdb-pool-status"></div>
+              </div>
+
+              <div class="studio-section general-setting-card">
+                <div class="general-card-row">
+                  <div class="general-card-copy">
+                    <div class="general-card-title-row">
+                      <span id="lblMdblistOpenInBrowserTitle" class="general-card-title">Open links to MDBList in browser</span>
+                      <span id="mdblistOpenInBrowserBadge" class="badge general-status-badge ok">ON</span>
+                    </div>
+                    <p id="lblMdblistOpenInBrowserDesc" class="general-card-desc">Route MDBList links through Nexus so Safari opens a browser tab instead of launching native Universal Link apps such as Reeel.</p>
+                  </div>
+                  <button type="button" id="swOpenMdblistInBrowser" role="switch" aria-checked="true" class="silo-switch on" onclick="toggleOpenMDBListInBrowser()" aria-labelledby="lblMdblistOpenInBrowserTitle"></button>
                 </div>
               </div>
             </div>
@@ -1030,6 +1087,43 @@
                   <div class="automate-server-actions">
                     <button type="button" id="btnRadarrTest" class="sm" onclick="testArrConnection('radarr')">Test Connection</button>
                     <span id="radarrTestDetail" class="automate-test-detail"></span>
+                  </div>
+
+                  <div id="radarrProfileBuilderBox" class="radarr-profile-builder">
+                    <div class="radarr-profile-builder-head">
+                      <h5 id="radarrProfileBuilderTitle" class="radarr-profile-builder-title">&ldquo;Nexus Automate&rdquo; Quality Profile Builder</h5>
+                      <p id="radarrProfileBuilderSub" class="radarr-profile-builder-sub">Create or update a dedicated &ldquo;Nexus Automate&rdquo; profile in Radarr without modifying your existing profiles.</p>
+                    </div>
+                    <div class="studio-grid-2">
+                      <div class="field">
+                        <label id="lblRadarrProfileMin" for="radarrProfileMinQuality">Min Quality</label>
+                        <select id="radarrProfileMinQuality" class="full-width"></select>
+                      </div>
+                      <div class="field">
+                        <label id="lblRadarrProfileMax" for="radarrProfileMaxQuality">Max Quality</label>
+                        <select id="radarrProfileMaxQuality" class="full-width"></select>
+                      </div>
+                    </div>
+                    <div class="studio-grid-2">
+                      <div class="field">
+                        <label id="lblRadarrProfileCopyFrom" for="radarrProfileCopyFrom">Copy Custom Format scores from</label>
+                        <select id="radarrProfileCopyFrom" class="full-width"></select>
+                      </div>
+                      <div class="radarr-profile-builder-checks">
+                        <label class="chk-row">
+                          <input type="checkbox" id="radarrProfileAllowUpgrades" checked />
+                          <span id="lblRadarrProfileAllowUpgrades">Allow Upgrades</span>
+                        </label>
+                        <label class="chk-row">
+                          <input type="checkbox" id="radarrProfileSetDefault" checked />
+                          <span id="lblRadarrProfileSetDefault">Set as default Radarr profile</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="automate-server-actions">
+                      <button type="button" id="btnBuildRadarrProfile" class="sm primary" onclick="buildNexusRadarrProfile()">Create / Update &ldquo;Nexus Automate&rdquo; Profile</button>
+                      <span id="radarrProfileBuildStatus" class="automate-test-detail"></span>
+                    </div>
                   </div>
                 </div>
 
@@ -1387,7 +1481,7 @@
             <div class="master-panel-head whatsnew-panel-head">
               <div class="release-notes-title-row">
                 <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.5</span>
+                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.6</span>
               </div>
               <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
@@ -1449,7 +1543,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.5</span>
+                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.6</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>
@@ -1480,7 +1574,7 @@
                   <span id="aboutAckSilo" class="about-ack-desc">Built for the Silo Server plugin platform and native Collections API.</span>
                 </div>
                 <div class="about-ack-row">
-                  <a class="about-ack-name" href="https://mdblist.com" target="_blank" rel="noopener noreferrer">MDBList ↗</a>
+                  <a id="aboutMdblistAckLink" class="about-ack-name" href="https://mdblist.com" target="_blank" rel="noopener noreferrer">MDBList ↗</a>
                   <span id="aboutAckMdblist" class="about-ack-desc">Dynamic lists, catalogs, and metadata synchronization.</span>
                 </div>
                 <div class="about-ack-row">

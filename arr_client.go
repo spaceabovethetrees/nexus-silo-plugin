@@ -310,6 +310,14 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 		}
 	}
 
+	var qualityOptions []ArrQualityOption
+	if !strings.EqualFold(kind, "sonarr") {
+		var schemaObj map[string]any
+		if err := a.arrGetJSON(ctx, trace, serviceName, cleanURL, apiKey, cfg.AllowInsecureSSL, "/api/v3/qualityprofile/schema", &schemaObj); err == nil {
+			qualityOptions = extractRadarrQualityOptions(schemaObj)
+		}
+	}
+
 	var rawItems []json.RawMessage
 	if err := a.arrGetJSON(ctx, trace, serviceName, cleanURL, apiKey, cfg.AllowInsecureSSL, itemsEndpoint, &rawItems); err != nil {
 		res := &ArrServerProbeResult{
@@ -319,6 +327,7 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 			HasNexusTag:     hasNexusTag,
 			RootFolders:     rootFolders,
 			QualityProfiles: qualityProfiles,
+			QualityOptions:  qualityOptions,
 			CheckedAt:       nowStr,
 			Error:           sanitizeCredentialError(err.Error(), apiKey),
 		}
@@ -335,6 +344,7 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 		HasNexusTag:     hasNexusTag,
 		RootFolders:     rootFolders,
 		QualityProfiles: qualityProfiles,
+		QualityOptions:  qualityOptions,
 		CheckedAt:       nowStr,
 	}
 	a.setArrProbeResult(kind, res)
@@ -434,6 +444,9 @@ func (a *App) getArrProbeResult(kind string) *ArrServerProbeResult {
 	if len(src.QualityProfiles) > 0 {
 		cp.QualityProfiles = append([]ArrQualityProfile(nil), src.QualityProfiles...)
 	}
+	if len(src.QualityOptions) > 0 {
+		cp.QualityOptions = append([]ArrQualityOption(nil), src.QualityOptions...)
+	}
 	return &cp
 }
 
@@ -491,17 +504,23 @@ type radarrLookupMovie struct {
 	RemotePoster    string          `json:"remotePoster,omitempty"`
 }
 
+type radarrQueueStatusMessage struct {
+	Title    string   `json:"title,omitempty"`
+	Messages []string `json:"messages,omitempty"`
+}
+
 type radarrQueueRecord struct {
-	ID                    int     `json:"id"`
-	MovieID               int     `json:"movieId"`
-	Title                 string  `json:"title"`
-	Size                  float64 `json:"size"`
-	SizeLeft              float64 `json:"sizeleft"`
-	Status                string  `json:"status"`
-	TrackedDownloadStatus string  `json:"trackedDownloadStatus"`
-	TrackedDownloadState  string  `json:"trackedDownloadState"`
-	TimeLeft              string  `json:"timeleft"`
-	ErrorMessage          string  `json:"errorMessage"`
+	ID                    int                        `json:"id"`
+	MovieID               int                        `json:"movieId"`
+	Title                 string                     `json:"title"`
+	Size                  float64                    `json:"size"`
+	SizeLeft              float64                    `json:"sizeleft"`
+	Status                string                     `json:"status"`
+	TrackedDownloadStatus string                     `json:"trackedDownloadStatus"`
+	TrackedDownloadState  string                     `json:"trackedDownloadState"`
+	TimeLeft              string                     `json:"timeleft"`
+	ErrorMessage          string                     `json:"errorMessage"`
+	StatusMessages        []radarrQueueStatusMessage `json:"statusMessages,omitempty"`
 }
 
 type radarrCommandRecord struct {
@@ -822,5 +841,392 @@ func (a *App) checkRadarrDiskSpace(ctx context.Context, trace *RunTrace, cfg Arr
 		return false, chosen.FreeSpace, chosen.Path, nil
 	}
 	return true, chosen.FreeSpace, chosen.Path, nil
+}
+
+func (a *App) triggerRadarrMoviesSearch(ctx context.Context, trace *RunTrace, cfg ArrServerConfig, radarrMovieID int) error {
+	if radarrMovieID <= 0 {
+		return fmt.Errorf("invalid radarrMovieID=%d", radarrMovieID)
+	}
+	payload := map[string]any{
+		"name":     "MoviesSearch",
+		"movieIds": []int{radarrMovieID},
+	}
+	return a.arrPostJSON(ctx, trace, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, "/api/v3/command", payload, nil)
+}
+
+func (a *App) removeRadarrQueueItemBlocklist(ctx context.Context, trace *RunTrace, cfg ArrServerConfig, queueID int) error {
+	if queueID <= 0 {
+		return fmt.Errorf("invalid queueID=%d", queueID)
+	}
+	endpoint := fmt.Sprintf("/api/v3/queue/%d?removeFromClient=true&blocklist=true&skipRedownload=false", queueID)
+	return a.arrDelete(ctx, trace, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, endpoint)
+}
+
+func collectRadarrQueueMessages(qi radarrQueueRecord) []string {
+	var out []string
+	if msg := strings.TrimSpace(qi.ErrorMessage); msg != "" {
+		out = append(out, msg)
+	}
+	for _, sm := range qi.StatusMessages {
+		if t := strings.TrimSpace(sm.Title); t != "" {
+			out = append(out, t)
+		}
+		for _, m := range sm.Messages {
+			if mt := strings.TrimSpace(m); mt != "" {
+				out = append(out, mt)
+			}
+		}
+	}
+	return out
+}
+
+func isRadarrQueueImportBlocked(qi radarrQueueRecord) (bool, string) {
+	tdState := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadState))
+	tdStatus := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadStatus))
+	stLower := strings.ToLower(strings.TrimSpace(qi.Status))
+	msgs := collectRadarrQueueMessages(qi)
+	joined := strings.ToLower(strings.Join(msgs, " | "))
+
+	hasImportFailMsg := strings.Contains(joined, "unable to import automatically") ||
+		strings.Contains(joined, "manual import required") ||
+		strings.Contains(joined, "import failed") ||
+		strings.Contains(joined, "no files found") ||
+		strings.Contains(joined, "not an upgrade") ||
+		strings.Contains(joined, "sample")
+
+	blocked := tdState == "importblocked" ||
+		(tdState == "importpending" && (tdStatus == "warning" || tdStatus == "error" || hasImportFailMsg)) ||
+		(tdStatus == "warning" && (stLower == "completed" || qi.SizeLeft <= 0 || hasImportFailMsg)) ||
+		(tdStatus == "error" && hasImportFailMsg)
+
+	if !blocked {
+		return false, ""
+	}
+	reason := "Downloaded - Unable to Import Automatically"
+	if len(msgs) > 0 {
+		reason = msgs[0]
+	}
+	return true, reason
+}
+
+func isRadarrQueueActiveDownload(qi radarrQueueRecord) bool {
+	tdState := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadState))
+	tdStatus := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadStatus))
+	stLower := strings.ToLower(strings.TrimSpace(qi.Status))
+	if tdState == "importblocked" || tdStatus == "warning" || tdStatus == "error" || stLower == "warning" || stLower == "failed" {
+		return false
+	}
+	if blocked, _ := isRadarrQueueImportBlocked(qi); blocked {
+		return false
+	}
+	return true
+}
+
+func jsonNumberToInt(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case json.Number:
+		i, _ := n.Int64()
+		return int(i)
+	case string:
+		i, _ := strconv.Atoi(strings.TrimSpace(n))
+		return i
+	default:
+		return 0
+	}
+}
+
+func extractRadarrQualityOptions(schemaObj map[string]any) []ArrQualityOption {
+	rawItems, ok := schemaObj["items"].([]any)
+	if !ok || len(rawItems) == 0 {
+		return nil
+	}
+	out := make([]ArrQualityOption, 0, len(rawItems))
+	for _, el := range rawItems {
+		m, ok := el.(map[string]any)
+		if !ok {
+			continue
+		}
+		grpName, _ := m["name"].(string)
+		grpID := jsonNumberToInt(m["id"])
+		if strings.TrimSpace(grpName) != "" && grpID > 0 {
+			out = append(out, ArrQualityOption{
+				ID:      grpID,
+				Name:    strings.TrimSpace(grpName),
+				IsGroup: true,
+			})
+			continue
+		}
+		if qObj, ok := m["quality"].(map[string]any); ok {
+			qName, _ := qObj["name"].(string)
+			qID := jsonNumberToInt(qObj["id"])
+			if strings.TrimSpace(qName) != "" && qID > 0 {
+				out = append(out, ArrQualityOption{
+					ID:      qID,
+					Name:    strings.TrimSpace(qName),
+					IsGroup: false,
+				})
+			}
+		}
+	}
+	return out
+}
+
+func matchRadarrQualityItemIndex(items []any, target string) int {
+	needle := strings.TrimSpace(target)
+	if needle == "" {
+		return -1
+	}
+	needleID, errID := strconv.Atoi(needle)
+	for i, el := range items {
+		m, ok := el.(map[string]any)
+		if !ok {
+			continue
+		}
+		grpName, _ := m["name"].(string)
+		grpID := jsonNumberToInt(m["id"])
+		if strings.EqualFold(strings.TrimSpace(grpName), needle) || (errID == nil && grpID > 0 && grpID == needleID) {
+			return i
+		}
+		if qObj, ok := m["quality"].(map[string]any); ok {
+			qName, _ := qObj["name"].(string)
+			qID := jsonNumberToInt(qObj["id"])
+			if strings.EqualFold(strings.TrimSpace(qName), needle) || (errID == nil && qID > 0 && qID == needleID) {
+				return i
+			}
+		}
+		if subItems, ok := m["items"].([]any); ok {
+			for _, sub := range subItems {
+				sm, ok := sub.(map[string]any)
+				if !ok {
+					continue
+				}
+				if sq, ok := sm["quality"].(map[string]any); ok {
+					sqName, _ := sq["name"].(string)
+					sqID := jsonNumberToInt(sq["id"])
+					if strings.EqualFold(strings.TrimSpace(sqName), needle) || (errID == nil && sqID > 0 && sqID == needleID) {
+						return i
+					}
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func radarrQualityItemCutoffID(el any) int {
+	m, ok := el.(map[string]any)
+	if !ok {
+		return 0
+	}
+	if id := jsonNumberToInt(m["id"]); id > 0 {
+		return id
+	}
+	if qObj, ok := m["quality"].(map[string]any); ok {
+		return jsonNumberToInt(qObj["id"])
+	}
+	return 0
+}
+
+func setRadarrQualityItemAllowed(el any, allowed bool) {
+	m, ok := el.(map[string]any)
+	if !ok {
+		return
+	}
+	m["allowed"] = allowed
+	if subItems, ok := m["items"].([]any); ok {
+		for _, sub := range subItems {
+			if sm, ok := sub.(map[string]any); ok {
+				sm["allowed"] = allowed
+			}
+		}
+	}
+}
+
+// RadarrProfileBuildRequest defines parameters to create or update the "Nexus Automate" Radarr quality profile.
+type RadarrProfileBuildRequest struct {
+	MinQuality        string `json:"min_quality"`
+	MaxQuality        string `json:"max_quality"`
+	AllowUpgrades     bool   `json:"allow_upgrades"`
+	CopyFromProfileID int    `json:"copy_from_profile_id"`
+	SetAsDefault      bool   `json:"set_as_default"`
+}
+
+// BuildOrUpdateNexusRadarrProfile constructs or updates the "Nexus Automate" Quality Profile in Radarr.
+func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrProfileBuildRequest) (ArrQualityProfile, error) {
+	a.mu.RLock()
+	radarrCfg := a.state.Radarr
+	a.mu.RUnlock()
+
+	if NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
+		return ArrQualityProfile{}, fmt.Errorf("Radarr URL and API key must be configured")
+	}
+	trace := a.StartRunTrace("AUTOMATE", "radarr_profile_builder", false)
+
+	var schema map[string]any
+	if err := a.arrGetJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, "/api/v3/qualityprofile/schema", &schema); err != nil {
+		trace.Finish("Failed loading Radarr quality profile schema", err)
+		return ArrQualityProfile{}, err
+	}
+	var existingProfiles []map[string]any
+	if err := a.arrGetJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, "/api/v3/qualityprofile", &existingProfiles); err != nil {
+		trace.Finish("Failed loading existing Radarr quality profiles", err)
+		return ArrQualityProfile{}, err
+	}
+	var customFormats []map[string]any
+	_ = a.arrGetJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, "/api/v3/customformat", &customFormats)
+
+	items, ok := schema["items"].([]any)
+	if !ok || len(items) == 0 {
+		err := fmt.Errorf("Radarr quality profile schema contains no quality items")
+		trace.Finish(err.Error(), err)
+		return ArrQualityProfile{}, err
+	}
+
+	minIdx := matchRadarrQualityItemIndex(items, req.MinQuality)
+	maxIdx := matchRadarrQualityItemIndex(items, req.MaxQuality)
+	if minIdx < 0 || maxIdx < 0 {
+		err := fmt.Errorf("could not find quality min=%q max=%q in Radarr schema", req.MinQuality, req.MaxQuality)
+		trace.Finish(err.Error(), err)
+		return ArrQualityProfile{}, err
+	}
+	loIdx, hiIdx := minIdx, maxIdx
+	if loIdx > hiIdx {
+		loIdx, hiIdx = hiIdx, loIdx
+	}
+	for i := range items {
+		setRadarrQualityItemAllowed(items[i], i >= loIdx && i <= hiIdx)
+	}
+
+	cutoffIdx := minIdx
+	if req.AllowUpgrades {
+		cutoffIdx = maxIdx
+	}
+	cutoffID := radarrQualityItemCutoffID(items[cutoffIdx])
+
+	payload := make(map[string]any, len(schema)+4)
+	for k, v := range schema {
+		if k == "id" {
+			continue
+		}
+		payload[k] = v
+	}
+	payload["name"] = "Nexus Automate"
+	payload["upgradeAllowed"] = req.AllowUpgrades
+	payload["cutoff"] = cutoffID
+	payload["items"] = items
+
+	if req.CopyFromProfileID > 0 {
+		var src map[string]any
+		for _, ep := range existingProfiles {
+			if jsonNumberToInt(ep["id"]) == req.CopyFromProfileID {
+				src = ep
+				break
+			}
+		}
+		if src == nil {
+			err := fmt.Errorf("source Radarr quality profile #%d not found", req.CopyFromProfileID)
+			trace.Finish(err.Error(), err)
+			return ArrQualityProfile{}, err
+		}
+		for _, field := range []string{"formatItems", "minFormatScore", "cutoffFormatScore", "minUpgradeFormatScore", "language"} {
+			if val, exists := src[field]; exists && val != nil {
+				rawVal, _ := json.Marshal(val)
+				var cloned any
+				if json.Unmarshal(rawVal, &cloned) == nil {
+					payload[field] = cloned
+				}
+			}
+		}
+	} else if len(customFormats) > 0 {
+		var existingCFItems []any
+		if rawList, ok := payload["formatItems"].([]any); ok {
+			existingCFItems = rawList
+		}
+		presentCF := make(map[int]bool, len(existingCFItems))
+		for _, item := range existingCFItems {
+			if m, ok := item.(map[string]any); ok {
+				if fid := jsonNumberToInt(m["format"]); fid > 0 {
+					presentCF[fid] = true
+				}
+			}
+		}
+		for _, cf := range customFormats {
+			fid := jsonNumberToInt(cf["id"])
+			fname, _ := cf["name"].(string)
+			if fid > 0 && !presentCF[fid] {
+				existingCFItems = append(existingCFItems, map[string]any{
+					"format": fid,
+					"name":   fname,
+					"score":  0,
+				})
+				presentCF[fid] = true
+			}
+		}
+		payload["formatItems"] = existingCFItems
+	}
+
+	existingID := 0
+	for _, ep := range existingProfiles {
+		name, _ := ep["name"].(string)
+		if strings.EqualFold(strings.TrimSpace(name), "Nexus Automate") {
+			existingID = jsonNumberToInt(ep["id"])
+			break
+		}
+	}
+
+	var savedObj map[string]any
+	if existingID > 0 {
+		payload["id"] = existingID
+		ep := fmt.Sprintf("/api/v3/qualityprofile/%d", existingID)
+		if err := a.arrPutJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, ep, payload, &savedObj); err != nil {
+			trace.Finish("Failed updating Nexus Automate Radarr profile", err)
+			return ArrQualityProfile{}, err
+		}
+	} else {
+		if err := a.arrPostJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, "/api/v3/qualityprofile", payload, &savedObj); err != nil {
+			trace.Finish("Failed creating Nexus Automate Radarr profile", err)
+			return ArrQualityProfile{}, err
+		}
+	}
+
+	savedID := jsonNumberToInt(savedObj["id"])
+	if savedID <= 0 {
+		savedID = existingID
+	}
+	savedName, _ := savedObj["name"].(string)
+	if strings.TrimSpace(savedName) == "" {
+		savedName = "Nexus Automate"
+	}
+	built := ArrQualityProfile{ID: savedID, Name: savedName}
+
+	var refreshedProfiles []ArrQualityProfile
+	if err := a.arrGetJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, "/api/v3/qualityprofile", &refreshedProfiles); err == nil {
+		a.arrProbeMu.Lock()
+		if a.radarrProbe != nil {
+			a.radarrProbe.QualityProfiles = refreshedProfiles
+		}
+		a.arrProbeMu.Unlock()
+	}
+
+	if req.SetAsDefault && savedID > 0 {
+		a.mu.Lock()
+		a.state.Radarr.DefaultQualityProfileID = savedID
+		a.cacheEpoch++
+		rawState, serErr := a.serializeStateLocked()
+		a.mu.Unlock()
+		if serErr == nil {
+			_ = a.writeSerializedState(rawState)
+		}
+	}
+
+	a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Built Radarr quality profile %q (id=%d, min=%s, max=%s, upgrades=%v, copy_from=%d, default=%v)", built.Name, built.ID, req.MinQuality, req.MaxQuality, req.AllowUpgrades, req.CopyFromProfileID, req.SetAsDefault), "")
+	trace.Finish(fmt.Sprintf("Saved Radarr quality profile %q (id=%d)", built.Name, built.ID), nil)
+	return built, nil
 }
 

@@ -18,6 +18,9 @@ const (
 	automateQuotaWindow            = 24 * time.Hour
 	automateHistoryMaxAge          = 48 * time.Hour
 	automateUnavailableCooldownDur = 7 * 24 * time.Hour
+	automateQuarantineStrike2Dur   = 30 * 24 * time.Hour
+	automateNewReleaseCooldownDur  = 24 * time.Hour
+	automateNewReleaseWindow       = 45 * 24 * time.Hour
 )
 
 var errSonarrPausedInBeta = errors.New("Sonarr series automation paused in beta — movies-only focus")
@@ -561,12 +564,18 @@ func (a *App) oldestRecentAutomateOrderLocked(listID int, now time.Time) (time.T
 
 func (a *App) pruneAutomateLifecycleLocked(now time.Time) bool {
 	changed := false
+	cooldownExpired := false
 	for tmdbID, expRaw := range a.state.AutomateUnavailableCooldowns {
 		exp, err := time.Parse(time.RFC3339, strings.TrimSpace(expRaw))
 		if err != nil || !exp.UTC().After(now.UTC()) {
 			delete(a.state.AutomateUnavailableCooldowns, tmdbID)
 			changed = true
+			cooldownExpired = true
 		}
+	}
+	if cooldownExpired && len(a.state.AutomateListExhausted) > 0 {
+		a.state.AutomateListExhausted = make(map[int]bool)
+		changed = true
 	}
 	if len(a.state.AutomateOrders) > 0 {
 		cutoff := now.UTC().Add(-automateHistoryMaxAge)
@@ -598,19 +607,164 @@ func (a *App) pruneAutomateLifecycleLocked(now time.Time) bool {
 }
 
 
+func automateQuarantineKey(mediaType string, tmdbID int) string {
+	mt := strings.ToLower(strings.TrimSpace(mediaType))
+	if mt == "series" || mt == "show" || mt == "shows" {
+		mt = "series"
+	} else {
+		mt = "movie"
+	}
+	return fmt.Sprintf("%s:%d", mt, tmdbID)
+}
+
+func isQuarantineReleaseProtected(releaseDate string, year int, now time.Time) (future bool, recent bool) {
+	if ts, ok := parseFlexTime(releaseDate); ok {
+		relUTC := ts.UTC()
+		nowUTC := now.UTC()
+		if relUTC.After(nowUTC) {
+			return true, false
+		}
+		if nowUTC.Sub(relUTC) <= automateNewReleaseWindow {
+			return false, true
+		}
+		return false, false
+	}
+	if year > now.UTC().Year() {
+		return true, false
+	}
+	return false, false
+}
+
+func resolveCandidateReleaseDate(entry mdblistEntry, lookup *radarrLookupMovie) string {
+	if s := strings.TrimSpace(entry.ReleaseDate); s != "" {
+		return s
+	}
+	if lookup != nil {
+		for _, cand := range []string{lookup.DigitalRelease, lookup.PhysicalRelease, lookup.InCinemas} {
+			if s := strings.TrimSpace(cand); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
 func (a *App) isTMDBOnUnavailableCooldownLocked(tmdbID int, now time.Time) bool {
-	if tmdbID <= 0 || len(a.state.AutomateUnavailableCooldowns) == 0 {
+	if tmdbID <= 0 {
 		return false
 	}
-	raw, ok := a.state.AutomateUnavailableCooldowns[tmdbID]
-	if !ok {
-		return false
+	if len(a.state.AutomateQuarantine) > 0 {
+		if q, ok := a.state.AutomateQuarantine[automateQuarantineKey("movie", tmdbID)]; ok {
+			if exp, err := parseFlexTime(q.CooldownUntil); err && exp.UTC().After(now.UTC()) {
+				return true
+			}
+		}
 	}
-	exp, err := time.Parse(time.RFC3339, strings.TrimSpace(raw))
-	if err != nil {
-		return false
+	if len(a.state.AutomateUnavailableCooldowns) > 0 {
+		if raw, ok := a.state.AutomateUnavailableCooldowns[tmdbID]; ok {
+			if exp, err := time.Parse(time.RFC3339, strings.TrimSpace(raw)); err == nil && exp.UTC().After(now.UTC()) {
+				return true
+			}
+		}
 	}
-	return exp.UTC().After(now.UTC())
+	return false
+}
+
+func (a *App) recordAutomateQuarantineLocked(
+	mediaType string,
+	tmdbID int,
+	title string,
+	year int,
+	listID int,
+	listName string,
+	reason string,
+	releaseDate string,
+	now time.Time,
+) {
+	if tmdbID <= 0 {
+		return
+	}
+	future, recent := isQuarantineReleaseProtected(releaseDate, year, now)
+	if future {
+		return
+	}
+	if a.state.AutomateQuarantine == nil {
+		a.state.AutomateQuarantine = make(map[string]AutomateQuarantineEntry)
+	}
+	if a.state.AutomateUnavailableCooldowns == nil {
+		a.state.AutomateUnavailableCooldowns = make(map[int]string)
+	}
+	key := automateQuarantineKey(mediaType, tmdbID)
+	prev, exists := a.state.AutomateQuarantine[key]
+
+	nowStr := now.UTC().Format(time.RFC3339)
+	normReason := strings.TrimSpace(reason)
+	if normReason == "" {
+		normReason = AutomateQuarantineReasonNotFound
+	}
+	mt := strings.TrimSpace(mediaType)
+	if mt == "" {
+		mt = "movie"
+	}
+
+	var strikes int
+	var dur time.Duration
+	if recent {
+		strikes = 1
+		if exists && prev.Strikes > 0 {
+			strikes = prev.Strikes
+		}
+		dur = automateNewReleaseCooldownDur
+	} else {
+		if exists {
+			strikes = prev.Strikes + 1
+		} else {
+			strikes = 1
+		}
+		if strikes >= 2 {
+			dur = automateQuarantineStrike2Dur
+		} else {
+			dur = automateUnavailableCooldownDur
+		}
+	}
+
+	cdUntil := now.UTC().Add(dur).Format(time.RFC3339)
+	if strings.TrimSpace(title) == "" && exists {
+		title = prev.Title
+	}
+	if year == 0 && exists {
+		year = prev.Year
+	}
+	if strings.TrimSpace(releaseDate) == "" && exists {
+		releaseDate = prev.ReleaseDate
+	}
+	if strings.TrimSpace(listName) == "" && listID > 0 {
+		listName = fmt.Sprintf("List #%d", listID)
+	}
+
+	a.state.AutomateQuarantine[key] = AutomateQuarantineEntry{
+		Key:             key,
+		MediaType:       mt,
+		TMDBID:          tmdbID,
+		Title:           strings.TrimSpace(title),
+		Year:            year,
+		SourceListID:    listID,
+		SourceListTitle: strings.TrimSpace(listName),
+		Reason:          normReason,
+		Strikes:         strikes,
+		LastAttemptAt:   nowStr,
+		CooldownUntil:   cdUntil,
+		ReleaseDate:     strings.TrimSpace(releaseDate),
+	}
+	a.state.AutomateUnavailableCooldowns[tmdbID] = cdUntil
+}
+
+func (a *App) clearAutomateQuarantineLocked(mediaType string, tmdbID int) {
+	if tmdbID <= 0 {
+		return
+	}
+	delete(a.state.AutomateQuarantine, automateQuarantineKey(mediaType, tmdbID))
+	delete(a.state.AutomateUnavailableCooldowns, tmdbID)
 }
 
 func (a *App) setTMDBUnavailableCooldownLocked(tmdbID int, now time.Time, dur time.Duration) {
@@ -618,7 +772,7 @@ func (a *App) setTMDBUnavailableCooldownLocked(tmdbID int, now time.Time, dur ti
 		return
 	}
 	if dur <= 0 {
-		dur = 7 * 24 * time.Hour
+		dur = automateUnavailableCooldownDur
 	}
 	if a.state.AutomateUnavailableCooldowns == nil {
 		a.state.AutomateUnavailableCooldowns = make(map[int]string)
@@ -1080,6 +1234,7 @@ func (a *App) processAutomateMovieCandidate(
 	if canonYear <= 0 {
 		canonYear = entry.ReleaseYear
 	}
+	relDate := resolveCandidateReleaseDate(entry, lookup)
 
 	if okFilter, filterReason := matchesAutomateEntryFilters(rule, entry, canonYear); !okFilter {
 		res.SkippedInvalid++
@@ -1208,6 +1363,7 @@ func (a *App) processAutomateMovieCandidate(
 		CycleID:             cycleID,
 		Attempt:             attempt,
 		ReplacedFromTMDBID:  replacedFromTMDBID,
+		ReleaseDate:         relDate,
 		Title:               canonTitle,
 		Year:                canonYear,
 		TMDBID:              tmdbID,
@@ -2087,7 +2243,27 @@ func (a *App) runAutomateSingleList(ctx context.Context, listID int, trigger str
 			}
 		}
 		if replacedIdx >= 0 {
-			s.ListResults[replacedIdx] = res
+			prev := s.ListResults[replacedIdx]
+			merged := res
+			merged.OrderedCount = prev.OrderedCount + res.OrderedCount
+			if prev.TargetCount > merged.TargetCount {
+				merged.TargetCount = prev.TargetCount
+			}
+			if len(prev.OrderedTitles) > 0 {
+				combined := append([]string(nil), prev.OrderedTitles...)
+				combined = append(combined, res.OrderedTitles...)
+				merged.OrderedTitles = combined
+			}
+			merged.SkippedInSilo += prev.SkippedInSilo
+			merged.SkippedInArr += prev.SkippedInArr
+			merged.SkippedQuota += prev.SkippedQuota
+			merged.SkippedSonarr += prev.SkippedSonarr
+			merged.SkippedInvalid += prev.SkippedInvalid
+			merged.SkippedUnreleased += prev.SkippedUnreleased
+			if prev.StartedAt != "" {
+				merged.StartedAt = prev.StartedAt
+			}
+			s.ListResults[replacedIdx] = merged
 		} else {
 			s.ListResults = append(s.ListResults, res)
 		}

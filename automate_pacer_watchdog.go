@@ -447,7 +447,7 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 			if movErr == nil && qErr == nil && cmdErr == nil {
 				queuedMovieIDs := make(map[int]bool, len(queueItems))
 				for _, qi := range queueItems {
-					if qi.MovieID > 0 {
+					if qi.MovieID > 0 && isRadarrQueueActiveDownload(qi) {
 						queuedMovieIDs[qi.MovieID] = true
 					}
 				}

@@ -545,6 +545,13 @@ function applyMasterSettingsTranslations() {
   setTextById("providersPanelTitle", t("providersPanelTitle"));
   setTextById("providersPanelSub", t("providersPanelSub"));
   setTextById("providerSubTabTmdb", t("providerTabTmdb"));
+  setTextById("providerSubTabMdblist", t("providerTabMdblist"));
+  setTextById("mdblistPanelTitle", t("mdblistPanelTitle"));
+  setTextById("mdblistPanelSub", t("mdblistPanelSub"));
+  setTextById("mdblistAccountTitle", t("mdblistAccountTitle"));
+  setTextById("mdblistAccountNote", t("mdblistAccountNote"));
+  setTextById("lblMdblistOpenInBrowserTitle", t("mdblistOpenInBrowserTitle"));
+  setTextById("lblMdblistOpenInBrowserDesc", t("mdblistOpenInBrowserDesc"));
 
   setTextById("whatsNewTitle", t("whatsNewTitle"));
   setTextById("whatsNewSub", t("whatsNewSub"));
@@ -586,6 +593,14 @@ function applyMasterSettingsTranslations() {
   setTextById("lblRadarrGlobalLimit", t("arrGlobalMovieLimitLbl"));
   setTextById("lblRadarrMinDisk", t("automateMinDiskLbl"));
   setTextById("btnRadarrTest", t("arrTestConnBtn"));
+  setTextById("radarrProfileBuilderTitle", t("radarrProfileBuilderTitle"));
+  setTextById("radarrProfileBuilderSub", t("radarrProfileBuilderSub"));
+  setTextById("lblRadarrProfileMin", t("radarrProfileMinLbl"));
+  setTextById("lblRadarrProfileMax", t("radarrProfileMaxLbl"));
+  setTextById("lblRadarrProfileCopyFrom", t("radarrProfileCopyFromLbl"));
+  setTextById("lblRadarrProfileAllowUpgrades", t("radarrProfileAllowUpgradesLbl"));
+  setTextById("lblRadarrProfileSetDefault", t("radarrProfileSetDefaultLbl"));
+  setTextById("btnBuildRadarrProfile", t("radarrProfileBuildBtn"));
 
   setTextById("sonarrCardTitle", t("arrSonarrTitle"));
   setTextById("sonarrCardSub", t("arrSonarrSub"));
@@ -698,6 +713,7 @@ function applyMasterSettingsTranslations() {
   populateDateTimeSettingsUI();
   renderUiBackdropControls();
   populateTMDBSettingsUI();
+  populateMDBListSettingsUI();
   renderStatusPanel();
   if (typeof applyAutomateSetupTranslations === "function") applyAutomateSetupTranslations();
 }
@@ -719,14 +735,24 @@ function switchProviderSubTab(tab) {
   }
   if (next === "tmdb") {
     populateTMDBSettingsUI();
+  } else if (next === "mdblist") {
+    populateMDBListSettingsUI();
   }
 }
 
-function switchMasterTab(tab) {
+const VALID_MASTER_TABS = ["general", "datetime", "uilanguage", "poster", "providers", "automate", "scheduler", "status", "statistics", "logs", "whatsnew", "github", "about"];
+
+function normalizeMasterTab(tab) {
   const normalizedTab = tab === "tmdb" ? "providers" : tab;
-  const validTabs = ["general", "datetime", "uilanguage", "poster", "providers", "automate", "scheduler", "status", "statistics", "logs", "whatsnew", "github", "about"];
-  const valid = validTabs.includes(normalizedTab) ? normalizedTab : "poster";
+  return VALID_MASTER_TABS.includes(normalizedTab) ? normalizedTab : null;
+}
+
+function switchMasterTab(tab) {
+  const valid = normalizeMasterTab(tab) || "general";
   activeMasterTab = valid;
+  try {
+    localStorage.setItem(LAST_SETTINGS_TAB_KEY, valid);
+  } catch (_) {}
   closeEmojiPickerPopover();
 
   const tabMap = {
@@ -948,9 +974,88 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.5.0-beta.5").trim();
+  const rawVer = String(state.plugin_version || "1.5.0-beta.6").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
+  const mdbLink = document.getElementById("aboutMdblistAckLink");
+  if (mdbLink) {
+    mdbLink.href = formatExternalMDBListHref("https://mdblist.com");
+  }
+}
+
+function populateMDBListSettingsUI() {
+  const openInBrowser = !state || state.open_mdblist_in_browser !== false;
+  const sw = document.getElementById("swOpenMdblistInBrowser");
+  if (sw) {
+    sw.classList.toggle("on", openInBrowser);
+    sw.setAttribute("aria-checked", String(openInBrowser));
+  }
+  const badge = document.getElementById("mdblistOpenInBrowserBadge");
+  if (badge) {
+    badge.textContent = openInBrowser ? t("mdblistOpenInBrowserOn") : t("mdblistOpenInBrowserOff");
+    badge.classList.toggle("ok", openInBrowser);
+  }
+
+  const planBadge = document.getElementById("mdblistAccountPlanBadge");
+  const quotaEl = document.getElementById("mdblistAccountQuotaNote");
+  const prof = state && state.profile;
+  const rl = (state && state.rate_limit) || {};
+  if (planBadge) {
+    planBadge.classList.remove("ok", "warn");
+    if (prof && prof.username) {
+      const planLabel = prof.plan || (prof.is_supporter ? "Supporter" : "Free");
+      planBadge.textContent = `@${prof.username} · ${planLabel}`;
+      planBadge.classList.add(isFreeTierAccount() ? "warn" : "ok");
+    } else if (state && state.has_mdblist_key) {
+      planBadge.textContent = t("tmdbKeyConfigured");
+      planBadge.classList.add("ok");
+    } else {
+      planBadge.textContent = t("tmdbKeyNotConfigured");
+    }
+  }
+  if (quotaEl) {
+    if (rl.limit > 0) {
+      quotaEl.textContent = `${Number(rl.used || 0).toLocaleString(currentLang)} / ${Number(rl.limit || 0).toLocaleString(currentLang)} (${Number(rl.remaining || 0).toLocaleString(currentLang)} ${t("remaining")})`;
+    } else {
+      quotaEl.textContent = "";
+    }
+  }
+}
+
+async function toggleOpenMDBListInBrowser() {
+  const prev = !state || state.open_mdblist_in_browser !== false;
+  const next = !prev;
+  state.open_mdblist_in_browser = next;
+  populateMDBListSettingsUI();
+  renderPersonalOverview();
+  render();
+  populateAboutPanel();
+  try {
+    const res = await apiFetch("api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ open_mdblist_in_browser: next })
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const data = await res.json();
+    if (typeof data.open_mdblist_in_browser === "boolean") {
+      state.open_mdblist_in_browser = data.open_mdblist_in_browser;
+    }
+    populateMDBListSettingsUI();
+    renderPersonalOverview();
+    render();
+    populateAboutPanel();
+    showSavedPill("masterSavedPill");
+  } catch (e) {
+    state.open_mdblist_in_browser = prev;
+    populateMDBListSettingsUI();
+    renderPersonalOverview();
+    render();
+    populateAboutPanel();
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
 }
 
 function populateTMDBSettingsUI() {
@@ -1107,10 +1212,23 @@ function syncModalOpenBodyClass() {
   const m1 = document.getElementById("masterSettingsModal")?.classList.contains("open");
   const m2 = document.getElementById("posterModal")?.classList.contains("open");
   const m3 = document.getElementById("automateListSetupModal")?.classList.contains("open");
-  document.body.classList.toggle("modal-open", Boolean(m1 || m2 || m3));
+  const m4 = document.getElementById("freeTierSettingsModal")?.classList.contains("open");
+  document.body.classList.toggle("modal-open", Boolean(m1 || m2 || m3 || m4));
 }
 
-function openMasterSettingsModal(initialTab = "poster") {
+function openMasterSettingsModal(initialTab = null) {
+  if (isFreeTierAccount()) {
+    openFreeTierSettingsModal();
+    return;
+  }
+  let targetTab = normalizeMasterTab(initialTab);
+  if (!targetTab) {
+    let savedTab = null;
+    try {
+      savedTab = localStorage.getItem(LAST_SETTINGS_TAB_KEY);
+    } catch (_) {}
+    targetTab = normalizeMasterTab(savedTab) || "general";
+  }
   const ms = getMasterPosterSettings();
   studioCtx.master.listId = 0;
   studioCtx.master.artworkMode = "bg";
@@ -1147,7 +1265,7 @@ function openMasterSettingsModal(initialTab = "poster") {
   if (tplIn) tplIn.value = "";
   updateTemplateToolbarUI("master");
 
-  switchMasterTab(initialTab);
+  switchMasterTab(targetTab);
   document.getElementById("masterSettingsModal").classList.add("open");
   syncModalOpenBodyClass();
   refreshStudioPreview("master", true);

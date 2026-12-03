@@ -90,9 +90,12 @@ func selectPriorityBannerOrder(orders []AutomateOrderRecord) *AutomateOrderRecor
 }
 
 
-// triggerAutomateFillUp immediately searches and orders a replacement title when an active order
-// becomes unavailable or fails, up to min(dailyTarget, MaxAutomateReplacementsPerCycle) per cycle.
+// triggerAutomateFillUp immediately searches and orders replacement titles when active orders
+// become unavailable or fail, until the list reaches its daily target or exhausts eligible candidates.
 func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID string, failedTMDBID int) {
+	a.fillUpMu.Lock()
+	defer a.fillUpMu.Unlock()
+
 	now := a.nowUTC()
 	if a.isAutomateDryRun() || a.isInQuietHours(now) {
 		return
@@ -104,8 +107,14 @@ func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID str
 		return
 	}
 	dailyLimit := normalizeListDailyLimit(rule.AutomateDailyLimit)
-	maxRep := dailyLimit
-	if maxRep > MaxAutomateReplacementsPerCycle {
+	usedCount := a.CountEffectiveOrdersLocked(listID, now)
+	needed := dailyLimit - usedCount
+	if needed <= 0 {
+		a.mu.Unlock()
+		return
+	}
+	maxRep := dailyLimit * 3
+	if maxRep < MaxAutomateReplacementsPerCycle {
 		maxRep = MaxAutomateReplacementsPerCycle
 	}
 	if a.state.AutomatePacer.ActiveCycleReplacements == nil {
@@ -118,15 +127,11 @@ func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID str
 		a.writeLog("WARN", "AUTOMATE", fmt.Sprintf("Replacement fill-up cap reached for list #%d (%d/%d)", listID, usedRep, maxRep), "")
 		return
 	}
-	if a.CountEffectiveOrdersLocked(listID, now) >= dailyLimit {
-		a.mu.Unlock()
-		return
-	}
-	a.state.AutomatePacer.ActiveCycleReplacements[repKey] = usedRep + 1
+	a.state.AutomatePacer.ActiveCycleReplacements[repKey] = usedRep + needed
 	_ = a.saveStateLocked()
 	a.mu.Unlock()
 
-	_, _ = a.runAutomateSingleList(ctx, listID, "fillup", cycleID, 1, usedRep+2, failedTMDBID)
+	_, _ = a.runAutomateSingleList(ctx, listID, "fillup", cycleID, needed, usedRep+2, failedTMDBID)
 }
 
 // --- Lightweight Active-Order Lifecycle Monitor & Beta Tagged Cleanup ---
@@ -391,6 +396,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	a.mu.RLock()
 	hasActive := a.hasActiveAutomateOrdersLocked()
 	radarrCfg := a.state.Radarr
+	hasSiloKey := strings.TrimSpace(a.state.SiloAPIKey) != ""
 	a.mu.RUnlock()
 	if !hasActive || !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
 		return nil
@@ -454,19 +460,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		if !isAutomateOrderActiveStatus(ord.Status) || isSimulatedOrderRecord(ord) {
 			continue
 		}
-		if ord.Status == AutomateOrderStatusImporting || ord.Status == AutomateOrderStatusIndexing {
-			needsSiloLookup = true
-			break
-		}
-		var rm radarrMovieRecord
-		hasRM := false
-		if ord.RadarrMovieID > 0 {
-			rm, hasRM = byRadarrID[ord.RadarrMovieID]
-		}
-		if !hasRM && ord.TMDBID > 0 {
-			rm, hasRM = byTMDBID[ord.TMDBID]
-		}
-		if hasRM && rm.HasFile {
+		if hasSiloKey {
 			needsSiloLookup = true
 			break
 		}
@@ -496,19 +490,27 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		cycleID string
 		outcome string
 	}
-	var cooldownUpdates []struct {
-		tmdbID int
-		dur    time.Duration
+	var quarantineUpdates []struct {
+		listID      int
+		title       string
+		year        int
+		tmdbID      int
+		reason      string
+		releaseDate string
 	}
+	var quarantineClears []int
 
 	const (
-		searchHardTimeout    = 90 * time.Second
-		postSearchSettleWait = 10 * time.Second
-		regrabGraceWait      = 60 * time.Second
-		stallTimeout         = 45 * time.Minute
-		importTimeout        = 20 * time.Minute
-		siloScanFallbackWait = 45 * time.Second
-		siloIndexingTimeout  = 5 * time.Minute
+		searchHardTimeout      = 90 * time.Second
+		postSearchSettleWait   = 10 * time.Second
+		regrabGraceWait        = 60 * time.Second
+		stallTimeout           = 45 * time.Minute
+		importTimeout          = 20 * time.Minute
+		siloUnmatchedGraceWait = 15 * time.Second
+		siloScanFallbackWait   = 45 * time.Second
+		siloIndexingTimeout    = 5 * time.Minute
+		maxSearchRetries       = 2
+		maxBlocklistRetries    = 2
 	)
 
 	nowStr := now.UTC().Format(time.RFC3339)
@@ -519,12 +521,12 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		}
 		targetStatus := AutomateOrderStatusFailed
 		histKind := "failed"
-		cdDur := 24 * time.Hour
+		qReason := AutomateQuarantineReasonImportFailed
 		msg := fmt.Sprintf("%s failed (%s) — removed from Radarr", formatMovieTitleYear(ord.Title, ord.Year), reason)
 		if isUnavailable {
 			targetStatus = AutomateOrderStatusUnavailable
 			histKind = "unavailable"
-			cdDur = automateUnavailableCooldownDur
+			qReason = AutomateQuarantineReasonNotFound
 			msg = fmt.Sprintf("Title %s was not available — removed from Radarr", formatMovieTitleYear(ord.Title, ord.Year))
 		}
 		if nexusTagID <= 0 || !hasArrTag(radMov.Tags, nexusTagID) {
@@ -555,13 +557,18 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		ord.StatusDetail = msg
 		ord.FailureReason = reason
 		ord.ProgressPct = 0
+		ord.TimeLeft = ""
 		ord.CompletedAt = nowStr
 		ord.UpdatedAt = nowStr
 		changed = true
-		cooldownUpdates = append(cooldownUpdates, struct {
-			tmdbID int
-			dur    time.Duration
-		}{ord.TMDBID, cdDur})
+		quarantineUpdates = append(quarantineUpdates, struct {
+			listID      int
+			title       string
+			year        int
+			tmdbID      int
+			reason      string
+			releaseDate string
+		}{ord.ListID, ord.Title, ord.Year, ord.TMDBID, qReason, ord.ReleaseDate})
 		outcomeUpdates = append(outcomeUpdates, struct {
 			listID  int
 			tmdbID  int
@@ -599,8 +606,27 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		if inRadarr && radMov.HasFile {
 			if ci, inSilo := findMovieInSiloLookup(siloLookup, ord.TMDBID, ord.IMDBID, ord.Title, ord.Year); inSilo {
 				isUnmatched := strings.EqualFold(strings.TrimSpace(ci.Status), "unmatched") || strings.HasPrefix(ci.ContentID, "local-")
+				if isUnmatched {
+					if strings.TrimSpace(ord.IndexingSince) == "" {
+						ord.IndexingSince = nowStr
+						changed = true
+					}
+					if idxSince, okIdx := parseFlexTime(ord.IndexingSince); okIdx && now.UTC().Sub(idxSince) < siloUnmatchedGraceWait {
+						newDetail := fmt.Sprintf("Indexing %s in Silo...", label)
+						if ord.Status != AutomateOrderStatusIndexing || ord.StatusDetail != newDetail {
+							ord.Status = AutomateOrderStatusIndexing
+							ord.ProgressPct = 100
+							ord.TimeLeft = ""
+							ord.StatusDetail = newDetail
+							ord.UpdatedAt = nowStr
+							changed = true
+						}
+						continue
+					}
+				}
 				ord.SiloContentID = ci.ContentID
 				ord.ProgressPct = 100
+				ord.TimeLeft = ""
 				ord.CompletedAt = nowStr
 				ord.UpdatedAt = nowStr
 				if radMov.SizeOnDisk > 0 && ord.SizeBytes == 0 {
@@ -608,6 +634,9 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				}
 				changed = true
 				completedListsMap[ord.ListID] = true
+				if ord.TMDBID > 0 {
+					quarantineClears = append(quarantineClears, ord.TMDBID)
+				}
 				if !ord.Simulated {
 					a.mu.Lock()
 					a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
@@ -651,6 +680,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			if ord.Status != AutomateOrderStatusIndexing || ord.StatusDetail != newDetail {
 				ord.Status = AutomateOrderStatusIndexing
 				ord.ProgressPct = 100
+				ord.TimeLeft = ""
 				ord.StatusDetail = newDetail
 				ord.UpdatedAt = nowStr
 				changed = true
@@ -674,10 +704,14 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				ord.CompletedAt = nowStr
 				ord.UpdatedAt = nowStr
 				changed = true
-				cooldownUpdates = append(cooldownUpdates, struct {
-					tmdbID int
-					dur    time.Duration
-				}{ord.TMDBID, 24 * time.Hour})
+				quarantineUpdates = append(quarantineUpdates, struct {
+					listID      int
+					title       string
+					year        int
+					tmdbID      int
+					reason      string
+					releaseDate string
+				}{ord.ListID, ord.Title, ord.Year, ord.TMDBID, AutomateQuarantineReasonImportFailed, ord.ReleaseDate})
 				outcomeUpdates = append(outcomeUpdates, struct {
 					listID  int
 					tmdbID  int
@@ -694,15 +728,88 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		}
 
 		if inRadarr && !radMov.HasFile {
+			// Already in Silo catalog (e.g. completed during downtime or Radarr metadata lagged): close cleanly!
+			if ci, inSilo := findMovieInSiloLookup(siloLookup, ord.TMDBID, ord.IMDBID, ord.Title, ord.Year); inSilo {
+				isUnmatched := strings.EqualFold(strings.TrimSpace(ci.Status), "unmatched") || strings.HasPrefix(ci.ContentID, "local-")
+				if !isUnmatched {
+					ord.SiloContentID = ci.ContentID
+					ord.ProgressPct = 100
+					ord.TimeLeft = ""
+					ord.Status = AutomateOrderStatusComplete
+					ord.StatusDetail = fmt.Sprintf("%s is ready in Silo", label)
+					ord.CompletedAt = nowStr
+					ord.UpdatedAt = nowStr
+					changed = true
+					completedListsMap[ord.ListID] = true
+					if ord.TMDBID > 0 {
+						quarantineClears = append(quarantineClears, ord.TMDBID)
+					}
+					if !ord.Simulated {
+						a.mu.Lock()
+						a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
+						a.mu.Unlock()
+					}
+					outcomeUpdates = append(outcomeUpdates, struct {
+						listID  int
+						tmdbID  int
+						cycleID string
+						outcome string
+					}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusComplete})
+					historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, "Ready in Silo"})
+					trace.Step(fmt.Sprintf("Order reconciled complete from Silo library: %s (list #%d, tmdb=%d)", label, ord.ListID, ord.TMDBID), "exists in Silo catalog")
+					continue
+				}
+			}
+
 			if qi, inQueue := queueByMovieID[radMov.ID]; inQueue {
 				stLower := strings.ToLower(strings.TrimSpace(qi.Status))
 				tdState := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadState))
 				tdStatus := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadStatus))
 
+				if blocked, blockReason := isRadarrQueueImportBlocked(qi); blocked {
+					relTitle := strings.TrimSpace(qi.Title)
+					if relTitle == "" {
+						relTitle = label
+					}
+					if ord.BlocklistRetryCount < maxBlocklistRetries {
+						if rmErr := a.removeRadarrQueueItemBlocklist(ctx, trace, radarrCfg, qi.ID); rmErr != nil {
+							trace.Warn(fmt.Sprintf("Failed blocklist removal for import-blocked queue item %d (%s)", qi.ID, label), rmErr.Error())
+							continue
+						}
+						ord.BlocklistRetryCount++
+						ord.Attempt++
+						ord.Status = AutomateOrderStatusSearching
+						ord.ProgressPct = 0
+						ord.TimeLeft = ""
+						ord.FailureReason = ""
+						ord.ImportingSince = ""
+						ord.SearchDoneAt = ""
+						ord.StatusDetail = fmt.Sprintf("Import blocked for %s — blocklisted & searching for replacement (%d/%d)", label, ord.BlocklistRetryCount, maxBlocklistRetries)
+						ord.UpdatedAt = nowStr
+						changed = true
+						histDetail := fmt.Sprintf("Rejected release %q (%s) — blocklisted & re-searching (%d/%d)", relTitle, blockReason, ord.BlocklistRetryCount, maxBlocklistRetries)
+						historyEvents = append(historyEvents, automateHistoryPending{"import_blocked_retry", ord.ListID, ord.Title, ord.Year, ord.TMDBID, histDetail})
+						trace.Warn(histDetail, fmt.Sprintf("queueId=%d radarrMovieId=%d", qi.ID, radMov.ID))
+						if !isRadarrMovieCommandActive(cmds, radMov.ID) {
+							if sErr := a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, radMov.ID); sErr != nil {
+								trace.Warn(fmt.Sprintf("Failed follow-up MoviesSearch after blocklist for %s", label), sErr.Error())
+							} else {
+								ord.LastSearchRetryAt = nowStr
+							}
+						}
+						continue
+					}
+					_ = a.removeRadarrQueueItemBlocklist(ctx, trace, radarrCfg, qi.ID)
+					markRemovedFromRadarr(ord, radMov, false, fmt.Sprintf("import blocked (%s) after %d blocklist retries", blockReason, ord.BlocklistRetryCount))
+					continue
+				}
+
 				if tdStatus == "error" {
 					if ord.FailureReason != "queue_error_grace" {
 						ord.FailureReason = "queue_error_grace"
-						ord.Status = AutomateOrderStatusDownloading
+						ord.Status = AutomateOrderStatusSearching
+						ord.ProgressPct = 0
+						ord.TimeLeft = ""
 						ord.StatusDetail = fmt.Sprintf("Download issue for %s — waiting for Radarr re-grab...", label)
 						ord.UpdatedAt = nowStr
 						changed = true
@@ -725,6 +832,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					if ord.Status != AutomateOrderStatusImporting || ord.StatusDetail != newDetail {
 						ord.Status = AutomateOrderStatusImporting
 						ord.ProgressPct = 100
+						ord.TimeLeft = ""
 						ord.StatusDetail = newDetail
 						ord.FailureReason = ""
 						ord.UpdatedAt = nowStr
@@ -737,6 +845,19 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					impSince, okImp := parseFlexTime(ord.ImportingSince)
 					if okImp && now.UTC().Sub(impSince) >= importTimeout {
 						markRemovedFromRadarr(ord, radMov, false, "import timed out after 20m")
+					}
+					continue
+				}
+
+				if !isRadarrQueueActiveDownload(qi) {
+					newDetail := fmt.Sprintf("Download warning for %s — waiting on queue...", label)
+					if ord.Status != AutomateOrderStatusSearching || ord.ProgressPct != 0 || ord.TimeLeft != "" || ord.StatusDetail != newDetail {
+						ord.Status = AutomateOrderStatusSearching
+						ord.ProgressPct = 0
+						ord.TimeLeft = ""
+						ord.StatusDetail = newDetail
+						ord.UpdatedAt = nowStr
+						changed = true
 					}
 					continue
 				}
@@ -792,6 +913,8 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				newDetail := fmt.Sprintf("Searching indexers for %s...", label)
 				if ord.Status != AutomateOrderStatusSearching || ord.StatusDetail != newDetail {
 					ord.Status = AutomateOrderStatusSearching
+					ord.ProgressPct = 0
+					ord.TimeLeft = ""
 					ord.StatusDetail = newDetail
 					ord.UpdatedAt = nowStr
 					changed = true
@@ -809,12 +932,13 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				continue
 			}
 			hasGrabbed, hasFailed, latestEv := inspectRadarrHistory(hist)
-			elapsed := now.UTC().Sub(orderedAt)
 
 			if hasGrabbed && (hasFailed || latestEv == "downloadfailed" || latestEv == "downloadignored" || ord.Status == AutomateOrderStatusDownloading || ord.Status == AutomateOrderStatusImporting) {
 				if ord.Attempt < 3 && ord.FailureReason != "regrab_grace" {
 					ord.FailureReason = "regrab_grace"
 					ord.Status = AutomateOrderStatusSearching
+					ord.ProgressPct = 0
+					ord.TimeLeft = ""
 					ord.StatusDetail = fmt.Sprintf("Waiting for Radarr re-grab on %s...", label)
 					ord.UpdatedAt = nowStr
 					changed = true
@@ -827,11 +951,33 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				continue
 			}
 
+			lastSearchRef := orderedAt
+			if ls, okLS := parseFlexTime(ord.LastSearchRetryAt); okLS && !ls.IsZero() {
+				lastSearchRef = ls
+			}
+			searchElapsed := now.UTC().Sub(lastSearchRef)
 			searchDoneTS, hasSearchDone := parseFlexTime(ord.SearchDoneAt)
-			noGrabExpired := (!hasGrabbed && elapsed >= searchHardTimeout) ||
-				(!hasGrabbed && hasSearchDone && now.UTC().Sub(searchDoneTS) >= postSearchSettleWait)
+			settledAfterDone := hasSearchDone && !searchDoneTS.Before(lastSearchRef) && now.UTC().Sub(searchDoneTS) >= postSearchSettleWait
+			noGrabExpired := (!hasGrabbed && searchElapsed >= searchHardTimeout) || (!hasGrabbed && settledAfterDone)
 
 			if noGrabExpired {
+				if ord.SearchRetryCount < maxSearchRetries {
+					if sErr := a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, radMov.ID); sErr != nil {
+						trace.Warn(fmt.Sprintf("Failed follow-up MoviesSearch (%d/%d) for %s", ord.SearchRetryCount+1, maxSearchRetries, label), sErr.Error())
+					} else {
+						trace.Step(fmt.Sprintf("Triggered follow-up MoviesSearch (%d/%d) for %s", ord.SearchRetryCount+1, maxSearchRetries, label), fmt.Sprintf("radarrMovieId=%d", radMov.ID))
+					}
+					ord.SearchRetryCount++
+					ord.LastSearchRetryAt = nowStr
+					ord.SearchDoneAt = ""
+					ord.Status = AutomateOrderStatusSearching
+					ord.ProgressPct = 0
+					ord.TimeLeft = ""
+					ord.StatusDetail = fmt.Sprintf("Re-searching indexers for %s (retry %d/%d)...", label, ord.SearchRetryCount, maxSearchRetries)
+					ord.UpdatedAt = nowStr
+					changed = true
+					continue
+				}
 				markRemovedFromRadarr(ord, radMov, true, "0 releases found by Radarr")
 				continue
 			}
@@ -839,6 +985,8 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			newDetail := fmt.Sprintf("Searching indexers for %s...", label)
 			if ord.Status != AutomateOrderStatusSearching || ord.StatusDetail != newDetail {
 				ord.Status = AutomateOrderStatusSearching
+				ord.ProgressPct = 0
+				ord.TimeLeft = ""
 				ord.StatusDetail = newDetail
 				ord.UpdatedAt = nowStr
 				changed = true
@@ -849,12 +997,34 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		// Not found in Radarr at all.
 		if ci, inSilo := findMovieInSiloLookup(siloLookup, ord.TMDBID, ord.IMDBID, ord.Title, ord.Year); inSilo {
 			isUnmatched := strings.EqualFold(strings.TrimSpace(ci.Status), "unmatched") || strings.HasPrefix(ci.ContentID, "local-")
+			if isUnmatched {
+				if strings.TrimSpace(ord.IndexingSince) == "" {
+					ord.IndexingSince = nowStr
+					changed = true
+				}
+				if idxSince, okIdx := parseFlexTime(ord.IndexingSince); okIdx && now.UTC().Sub(idxSince) < siloUnmatchedGraceWait {
+					newDetail := fmt.Sprintf("Indexing %s in Silo...", label)
+					if ord.Status != AutomateOrderStatusIndexing || ord.StatusDetail != newDetail {
+						ord.Status = AutomateOrderStatusIndexing
+						ord.ProgressPct = 100
+						ord.TimeLeft = ""
+						ord.StatusDetail = newDetail
+						ord.UpdatedAt = nowStr
+						changed = true
+					}
+					continue
+				}
+			}
 			ord.SiloContentID = ci.ContentID
 			ord.ProgressPct = 100
+			ord.TimeLeft = ""
 			ord.CompletedAt = nowStr
 			ord.UpdatedAt = nowStr
 			changed = true
 			completedListsMap[ord.ListID] = true
+			if ord.TMDBID > 0 {
+				quarantineClears = append(quarantineClears, ord.TMDBID)
+			}
 			if !ord.Simulated {
 				a.mu.Lock()
 				a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
@@ -887,6 +1057,14 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			ord.CompletedAt = nowStr
 			ord.UpdatedAt = nowStr
 			changed = true
+			quarantineUpdates = append(quarantineUpdates, struct {
+				listID      int
+				title       string
+				year        int
+				tmdbID      int
+				reason      string
+				releaseDate string
+			}{ord.ListID, ord.Title, ord.Year, ord.TMDBID, AutomateQuarantineReasonNotFound, ord.ReleaseDate})
 			outcomeUpdates = append(outcomeUpdates, struct {
 				listID  int
 				tmdbID  int
@@ -903,8 +1081,11 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	if changed {
 		a.mu.Lock()
 		a.state.AutomateOrders = ordersSnapshot
-		for _, cd := range cooldownUpdates {
-			a.setTMDBCooldownLocked(cd.tmdbID, now, cd.dur)
+		for _, tid := range quarantineClears {
+			a.clearAutomateQuarantineLocked("movie", tid)
+		}
+		for _, qu := range quarantineUpdates {
+			a.recordAutomateQuarantineLocked("movie", qu.tmdbID, qu.title, qu.year, qu.listID, listNames[qu.listID], qu.reason, qu.releaseDate, now)
 		}
 		for _, upd := range outcomeUpdates {
 			a.markOrderHistoryOutcomeLocked(upd.listID, upd.tmdbID, upd.cycleID, upd.outcome)
@@ -1078,7 +1259,7 @@ func (a *App) DeleteListTaggedMovies(ctx context.Context, listID int) ([]Automat
 		a.state.AutomateOrders = append([]AutomateOrderRecord(nil), keptOrders...)
 	}
 	for tid := range deletedTMDB {
-		delete(a.state.AutomateUnavailableCooldowns, tid)
+		a.clearAutomateQuarantineLocked("movie", tid)
 	}
 	delete(a.state.AutomateListExhausted, listID)
 	delete(a.state.AutomatePacer.ActiveCycleReplacements, strconv.Itoa(listID))

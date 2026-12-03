@@ -204,6 +204,9 @@ func NewApp(logger hclog.Logger) *App {
 	app.StartAutomatePacer()
 	app.StartAutomateWatchdog()
 	app.StartAutomateWatchedMonitor()
+	if app.hasActiveAutomateOrders() {
+		app.wakeOrderMonitor()
+	}
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)

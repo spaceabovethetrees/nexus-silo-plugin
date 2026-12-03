@@ -196,12 +196,13 @@ function applyJobUI() {
   const job = state.job || {};
   const btnRefresh = document.getElementById("btnRefresh");
   const btnSyncAll = document.getElementById("btnSyncAll");
+  const freeTier = isFreeTierAccount();
   if (job.running) {
     if (btnRefresh) btnRefresh.disabled = true;
     if (btnSyncAll) btnSyncAll.disabled = true;
   } else {
     if (btnRefresh) btnRefresh.disabled = false;
-    if (btnSyncAll) btnSyncAll.disabled = false;
+    if (btnSyncAll) btnSyncAll.disabled = freeTier;
     if (syncingListIds.size > 0) {
       syncingListIds.clear();
     }
@@ -448,12 +449,12 @@ function scheduleBackfillPoll() {
 
 
 function renderRequiredCredentialsGate() {
-  const overlay = document.getElementById("requiredCredentialsGateOverlay");
-  const titleEl = document.getElementById("reqCredGateTitle");
-  const bodyEl = document.getElementById("reqCredGateBody");
-  const listEl = document.getElementById("reqCredGateList");
-  const settingsBtn = document.getElementById("reqCredGateSettingsBtn");
-  const recheckBtn = document.getElementById("reqCredGateRecheckBtn");
+  const banner = document.getElementById("requiredCredentialsBanner");
+  const titleEl = document.getElementById("reqCredBannerTitle");
+  const bodyEl = document.getElementById("reqCredBannerBody");
+  const listEl = document.getElementById("reqCredBannerList");
+  const settingsBtn = document.getElementById("reqCredBannerSettingsBtn");
+  const recheckBtn = document.getElementById("reqCredBannerRecheckBtn");
 
   if (titleEl) titleEl.textContent = t("reqCredGateTitle");
   if (bodyEl) bodyEl.textContent = t("reqCredGateBody");
@@ -482,68 +483,48 @@ function renderRequiredCredentialsGate() {
       const badgeText = st === "valid"
         ? t("statusValidated")
         : (st === "invalid" ? t("statusInvalidShort") : t("statusMissingShort"));
-      const detail = st === "invalid" && c.error_detail
-        ? `<div class="req-cred-gate-detail">${escapeHtml(c.error_detail)}</div>`
-        : "";
-      return `
-        <div class="req-cred-gate-row ${cls}">
-          <div class="status-cred-left">
-            <span class="status-cred-ico ${cls}">${statusIconSVG(cls)}</span>
-            <div class="req-cred-gate-info">
-              <div class="req-cred-gate-name">${escapeHtml(getCredentialDisplayName(c))}</div>
-              ${detail}
-            </div>
-          </div>
-          <span class="status-cred-badge ${cls}">${escapeHtml(badgeText)}</span>
-        </div>
-      `;
+      return `<span class="status-cred-badge ${cls}">${escapeHtml(getCredentialDisplayName(c))}: ${escapeHtml(badgeText)}</span>`;
     }).join("");
   }
 
   const reqMissingOrInvalid = stateLoadedOnce && !areRequiredCredentialsValid();
-  if (overlay) {
-    overlay.classList.toggle("hidden", !reqMissingOrInvalid);
+  if (banner) {
+    banner.classList.toggle("hidden", !reqMissingOrInvalid);
   }
   return reqMissingOrInvalid;
 }
 
+function openFreeTierSettingsModal() {
+  setTextById("freeTierModalTitle", t("freeTierModalTitle"));
+  setTextById("freeTierModalBody", t("freeTierModalBody"));
+  setTextById("freeTierModalCta", t("freeTierModalCta"));
+  setTextById("freeTierModalDisclaimer", t("freeTierModalDisclaimer"));
+  document.getElementById("freeTierSettingsModal")?.classList.add("open");
+  syncModalOpenBodyClass();
+}
+
+function closeFreeTierSettingsModal() {
+  document.getElementById("freeTierSettingsModal")?.classList.remove("open");
+  syncModalOpenBodyClass();
+}
+
 function renderSupporterGate() {
-  const overlay = document.getElementById("supporterGateOverlay");
-  const workspace = document.getElementById("mainWorkspace");
-  if (!overlay) return;
-
-  const titleEl = document.getElementById("supporterGateTitle");
-  const bodyEl = document.getElementById("supporterGateBody");
-  const ctaEl = document.getElementById("supporterGateCta");
-  const discEl = document.getElementById("supporterGateDisclaimer");
-  if (titleEl) titleEl.textContent = t("supporterGateTitle");
-  if (bodyEl) bodyEl.textContent = t("supporterGateBody");
-  if (ctaEl) ctaEl.textContent = t("supporterGateCta");
-  if (discEl) discEl.textContent = t("supporterGateDisclaimer");
-
+  const banner = document.getElementById("freeTierWarningBanner");
   const reqGated = renderRequiredCredentialsGate();
-  if (reqGated) {
-    overlay.classList.add("hidden");
-    document.body.classList.remove("supporter-gated");
-    document.body.classList.add("credentials-gated");
-    if (workspace) {
-      workspace.inert = true;
-      workspace.setAttribute("aria-hidden", "true");
-    }
-    return;
+  const isFree = !reqGated && stateLoadedOnce && isFreeTierAccount();
+
+  setTextById("freeTierBannerTitle", t("freeTierBannerTitle"));
+  setTextById("freeTierBannerText", t("freeTierBannerText"));
+  setTextById("freeTierBannerLink", t("freeTierBannerLink"));
+
+  if (banner) {
+    banner.classList.toggle("hidden", !isFree);
   }
-
-  document.body.classList.remove("credentials-gated");
-  const profile = state.profile;
-  const plan = profile ? String(profile.plan || "").trim().toLowerCase() : "";
-  const isFree = Boolean(profile) && !profile.is_supporter && (!plan || plan === "free");
-
-  overlay.classList.toggle("hidden", !isFree);
-  document.body.classList.toggle("supporter-gated", isFree);
+  document.body.classList.remove("supporter-gated", "credentials-gated");
+  const workspace = document.getElementById("mainWorkspace");
   if (workspace) {
-    workspace.inert = isFree;
-    if (isFree) workspace.setAttribute("aria-hidden", "true");
-    else workspace.removeAttribute("aria-hidden");
+    workspace.inert = false;
+    workspace.removeAttribute("aria-hidden");
   }
 }
 
@@ -717,12 +698,12 @@ function renderPersonalOverview() {
   const profile = state.profile;
   const stats = state.stats;
   const ach = state.achievements;
-  const myListsUrl = "https://mdblist.com/mylists/";
-  const dashboardUrl = "https://mdblist.com/dashboard/";
+  const myListsUrl = formatExternalMDBListHref("https://mdblist.com/mylists/");
+  const dashboardUrl = formatExternalMDBListHref("https://mdblist.com/dashboard/");
   const ctaGroup = `
     <div class="profile-cta-group">
-      <a class="mylists-cta" href="${myListsUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("myListsBtn"))}</a>
-      <a class="dashboard-cta" href="${dashboardUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("dashboardBtn"))}</a>
+      <a class="mylists-cta" href="${escapeHtml(myListsUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("myListsBtn"))}</a>
+      <a class="dashboard-cta" href="${escapeHtml(dashboardUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("dashboardBtn"))}</a>
     </div>
   `;
 
@@ -1607,8 +1588,9 @@ function renderCard(l) {
   const totalItems = rule.last_total_count || l.items || 0;
   const matchedItems = rule.last_matched_count || 0;
   const pct = totalItems > 0 ? Math.round((matchedItems / totalItems) * 100) : 0;
-  const mdblistUrl = buildMDBListURL(l);
+  const mdblistUrl = formatExternalMDBListHref(buildMDBListURL(l));
   const siloColUrl = buildSiloCollectionsURL(rule.silo_collection_id);
+  const freeTier = isFreeTierAccount();
   const isCardSyncing = syncingListIds.has(l.id) || (state.job && state.job.running && state.job.kind === "sync");
 
   const customDesc = sanitizeRuleDesc(rule.description);
@@ -1697,12 +1679,12 @@ function renderCard(l) {
         </div>
         <div class="list-top-right">
           <div class="list-card-actions">
-            ${rule.enabled ? `<button id="syncNowBtn-${Number(l.id)}" class="sm" ${isCardSyncing ? "disabled" : ""} onclick="syncNow(${Number(l.id)})">${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}</button>` : ""}
-            <div class="list-automate-ctl ${autoDisabledByCap ? "capped" : ""}" title="${escapeHtml(autoDisabledByCap ? t("automateSlotsUsed", { used: autoActiveCount, max: autoMaxLists }) : t("automateToggleTitle"))}">
+            ${rule.enabled ? `<button id="syncNowBtn-${Number(l.id)}" class="sm" ${(isCardSyncing || freeTier) ? "disabled" : ""} onclick="syncNow(${Number(l.id)})">${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}</button>` : ""}
+            <div class="list-automate-ctl ${autoDisabledByCap ? "capped" : ""}" title="${escapeHtml(freeTier ? t("freeTierControlDisabled") : (autoDisabledByCap ? t("automateSlotsUsed", { used: autoActiveCount, max: autoMaxLists }) : t("automateToggleTitle")))}">
               <span class="list-ctl-label">${escapeHtml(t("automateToggleLabel"))}</span>
-              <button type="button" role="switch" aria-checked="${autoEnabled}" class="silo-switch sm automate-switch ${autoEnabled ? "on" : ""}" ${autoDisabledByCap ? "disabled" : ""} onclick="toggleAutomate(${Number(l.id)})"></button>
+              <button type="button" role="switch" aria-checked="${autoEnabled}" class="silo-switch sm automate-switch ${autoEnabled ? "on" : ""}" ${(autoDisabledByCap || freeTier) ? "disabled" : ""} onclick="toggleAutomate(${Number(l.id)})"></button>
             </div>
-            <button type="button" role="switch" aria-checked="${Boolean(rule.enabled)}" class="silo-switch ${rule.enabled ? "on" : ""}" onclick="toggleEnable(${Number(l.id)})"></button>
+            <button type="button" role="switch" aria-checked="${Boolean(rule.enabled)}" class="silo-switch ${rule.enabled ? "on" : ""}" ${freeTier ? "disabled" : ""} title="${escapeHtml(freeTier ? t("freeTierControlDisabled") : "")}" onclick="toggleEnable(${Number(l.id)})"></button>
           </div>
           ${autoEnabled ? `
           <div class="list-top-right-automate-setup">
@@ -1879,7 +1861,7 @@ function patchVisibleCardsFromState() {
     const syncBtn = document.getElementById(`syncNowBtn-${l.id}`);
     if (syncBtn) {
       const isCardSyncing = syncingListIds.has(l.id);
-      syncBtn.disabled = isCardSyncing;
+      syncBtn.disabled = isCardSyncing || isFreeTierAccount();
       syncBtn.innerHTML = `${isCardSyncing ? `${spinnerHTML()} ` : ""}${escapeHtml(t("syncNow"))}`;
     }
 
@@ -1970,6 +1952,11 @@ function closeAllDropdowns(event) {
 
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") {
+    const freeModal = document.getElementById("freeTierSettingsModal");
+    if (freeModal && freeModal.classList.contains("open")) {
+      closeFreeTierSettingsModal();
+      return;
+    }
     const confirmModal = document.getElementById("confirmModal");
     if (confirmModal && confirmModal.classList.contains("open")) {
       closeConfirmModal();
@@ -2084,6 +2071,10 @@ async function onSortOrderChange(listId, nextOrder) {
 }
 
 async function toggleEnable(listId) {
+  if (isFreeTierAccount()) {
+    openFreeTierSettingsModal();
+    return;
+  }
   const r = getRule(listId);
   r.enabled = !r.enabled;
   if (r.enabled) {
@@ -2096,6 +2087,10 @@ async function toggleEnable(listId) {
 }
 
 async function toggleAutomate(listId) {
+  if (isFreeTierAccount()) {
+    openFreeTierSettingsModal();
+    return;
+  }
   const r = getRule(listId);
   const next = !r.automate_enabled;
   if (next && getAutomateActiveCount() >= getAutomateMaxLists()) {
@@ -2123,6 +2118,10 @@ async function toggleAutomate(listId) {
 }
 
 function openAutomateForList(listId) {
+  if (isFreeTierAccount()) {
+    openFreeTierSettingsModal();
+    return;
+  }
   if (typeof openAutomateSetupModal === "function") {
     openAutomateSetupModal(Number(listId));
     return;
@@ -2377,6 +2376,10 @@ async function refreshLists() {
 }
 
 async function syncNow(listId) {
+  if (isFreeTierAccount()) {
+    openFreeTierSettingsModal();
+    return;
+  }
   const btn = document.getElementById("btnSyncAll");
   const btnRef = document.getElementById("btnRefresh");
   if (btn) btn.disabled = true;

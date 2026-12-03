@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -489,8 +490,8 @@ func TestNormalizeArrURLAndReadOnlyProbeAndSecretRedaction(t *testing.T) {
 	mu.Lock()
 	allCalls := append(append([]string(nil), radarrMethods...), sonarrMethods...)
 	mu.Unlock()
-	if len(allCalls) != 10 {
-		t.Fatalf("expected 5 GETs per server (10 total), got %d: %v", len(allCalls), allCalls)
+	if len(allCalls) != 11 {
+		t.Fatalf("expected 6 Radarr GETs + 5 Sonarr GETs (11 total), got %d: %v", len(allCalls), allCalls)
 	}
 	for _, call := range allCalls {
 		if !strings.HasPrefix(call, "GET ") {
@@ -1675,8 +1676,8 @@ func TestAutomateOrderLifecycleMonitorAndUnavailableRemoval(t *testing.T) {
 	app.state.Rules[801] = &ListSyncRule{ListID: 801, Enabled: true, SiloCollectionID: "col-801", AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
 	app.state.AutomateOrders = []AutomateOrderRecord{
 		{ID: "ord-1", ListID: 801, AutomateID: 1, Title: "Vertigo", Year: 1958, TMDBID: 501, RadarrMovieID: 11, Status: AutomateOrderStatusSearching, OrderedAt: now.Add(-20 * time.Second).Format(time.RFC3339)},
-		{ID: "ord-2", ListID: 801, AutomateID: 1, Title: "Unavailable Tagged", Year: 1952, TMDBID: 502, RadarrMovieID: 12, Status: AutomateOrderStatusSearching, OrderedAt: now.Add(-90 * time.Second).Format(time.RFC3339)},
-		{ID: "ord-3", ListID: 801, AutomateID: 1, Title: "Untagged Movie", Year: 1950, TMDBID: 503, RadarrMovieID: 13, Status: AutomateOrderStatusSearching, OrderedAt: now.Add(-90 * time.Second).Format(time.RFC3339)},
+		{ID: "ord-2", ListID: 801, AutomateID: 1, Title: "Unavailable Tagged", Year: 1952, TMDBID: 502, RadarrMovieID: 12, Status: AutomateOrderStatusSearching, SearchRetryCount: 2, OrderedAt: now.Add(-90 * time.Second).Format(time.RFC3339)},
+		{ID: "ord-3", ListID: 801, AutomateID: 1, Title: "Untagged Movie", Year: 1950, TMDBID: 503, RadarrMovieID: 13, Status: AutomateOrderStatusSearching, SearchRetryCount: 2, OrderedAt: now.Add(-90 * time.Second).Format(time.RFC3339)},
 	}
 	app.mu.Unlock()
 	_, _ = app.ValidateAllCredentials(context.Background())
@@ -2161,7 +2162,7 @@ func TestAutomateZeroReleaseFillUpAndBannerPriority(t *testing.T) {
 		{TMDBID: 7001, Title: "The Last Turning", Year: 1939, OrderedAt: now.Add(-20 * time.Second).Format(time.RFC3339), CycleID: "c1", Outcome: AutomateOrderStatusSearching},
 	}
 	app.state.AutomateOrders = []AutomateOrderRecord{
-		{ID: "ord-7001", CycleID: "c1", ListID: 860, AutomateID: 1, Title: "The Last Turning", Year: 1939, TMDBID: 7001, RadarrMovieID: 11, Status: AutomateOrderStatusSearching, SearchDoneAt: now.Add(-12 * time.Second).Format(time.RFC3339), OrderedAt: now.Add(-25 * time.Second).Format(time.RFC3339)},
+		{ID: "ord-7001", CycleID: "c1", ListID: 860, AutomateID: 1, Title: "The Last Turning", Year: 1939, TMDBID: 7001, RadarrMovieID: 11, Status: AutomateOrderStatusSearching, SearchRetryCount: 2, SearchDoneAt: now.Add(-12 * time.Second).Format(time.RFC3339), OrderedAt: now.Add(-25 * time.Second).Format(time.RFC3339)},
 	}
 	app.mu.Unlock()
 	_, _ = app.ValidateAllCredentials(context.Background())
@@ -3538,5 +3539,664 @@ func TestAutomateStatsRollingWindowsFrontCardVisibilityAndSimExclusion(t *testin
 	}
 	if endpointOv.Windows["all_time"].OrderedCount != 20 {
 		t.Fatalf("expected statistics endpoint all_time ordered_count=20, got %+v", endpointOv.Windows["all_time"])
+	}
+}
+
+func TestAutomateImportBlockedRecoveryAndQuarantineFillUp(t *testing.T) {
+	var (
+		mu              sync.Mutex
+		queueDeletes    []string
+		searchCommands  []int
+		deletedMovies   []int
+		addedTMDBs      []int
+		stage           = 1
+		radarrMovies    = []radarrMovieRecord{{ID: 101, Title: "Blocked Film", Year: 1998, TMDBID: 555, Monitored: true, HasFile: false, Tags: []int{42}}}
+		nextRadarrMovID = 102
+	)
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		st := stage
+		movs := append([]radarrMovieRecord(nil), radarrMovies...)
+		mu.Unlock()
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag/detail":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate","movieIds":[101]}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/qualityprofile":
+			_, _ = w.Write([]byte(`[{"id":4,"name":"HD-1080p"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/qualityprofile/schema":
+			_, _ = w.Write([]byte(`{"name":"","upgradeAllowed":true,"cutoff":7,"items":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/rootfolder":
+			_, _ = w.Write([]byte(`[{"id":1,"path":"/movies","freeSpace":500000000000}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/diskspace":
+			_, _ = w.Write([]byte(`[{"path":"/movies","freeSpace":500000000000}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/system/status":
+			_, _ = w.Write([]byte(`{"version":"5.0.0"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
+			_ = json.NewEncoder(w).Encode(movs)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/queue":
+			if st <= 3 {
+				qID := 900 + st
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"records": []map[string]any{{
+						"id":                    qID,
+						"movieId":               101,
+						"title":                 fmt.Sprintf("Blocked.Film.1998.Release.%d", st),
+						"size":                  2000000000,
+						"sizeleft":              0,
+						"status":                "completed",
+						"trackedDownloadState":  "importBlocked",
+						"trackedDownloadStatus": "warning",
+						"statusMessages": []map[string]any{{
+							"title":    "Downloaded - Unable to Import Automatically",
+							"messages": []string{"Manual Import required"},
+						}},
+					}},
+				})
+			} else {
+				_, _ = w.Write([]byte(`{"records":[]}`))
+			}
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/queue/"):
+			mu.Lock()
+			queueDeletes = append(queueDeletes, r.URL.Path+"?"+r.URL.RawQuery)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/command":
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/command":
+			var body struct {
+				Name     string `json:"name"`
+				MovieIDs []int  `json:"movieIds"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Name == "MoviesSearch" {
+				mu.Lock()
+				searchCommands = append(searchCommands, body.MovieIDs...)
+				mu.Unlock()
+			}
+			_, _ = w.Write([]byte(`{"id":701,"status":"queued"}`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/movie/"):
+			idStr := strings.TrimPrefix(r.URL.Path, "/api/v3/movie/")
+			idInt, _ := strconv.Atoi(idStr)
+			mu.Lock()
+			deletedMovies = append(deletedMovies, idInt)
+			var kept []radarrMovieRecord
+			for _, m := range radarrMovies {
+				if m.ID != idInt {
+					kept = append(kept, m)
+				}
+			}
+			radarrMovies = kept
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie/lookup/tmdb":
+			tmdbID, _ := strconv.Atoi(r.URL.Query().Get("tmdbId"))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"title":  "FillUp Replacement",
+				"year":   1985,
+				"tmdbId": tmdbID,
+				"imdbId": "tt0088001",
+				"status": "released",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/movie":
+			var payload struct {
+				Title  string `json:"title"`
+				Year   int    `json:"year"`
+				TMDBID int    `json:"tmdbId"`
+				Tags   []int  `json:"tags"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			mu.Lock()
+			id := nextRadarrMovID
+			nextRadarrMovID++
+			addedTMDBs = append(addedTMDBs, payload.TMDBID)
+			newRec := radarrMovieRecord{
+				ID: id, Title: payload.Title, Year: payload.Year, TMDBID: payload.TMDBID, Monitored: true, Tags: payload.Tags,
+			}
+			radarrMovies = append(radarrMovies, newRec)
+			mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(newRec)
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v2/admin/catalog/items":
+			_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+		case r.URL.Path == "/api/v2/libraries":
+			_, _ = w.Write([]byte(`{"items":[{"id":"lib-mov","name":"Movies","type":"movies","enabled":true}]}`))
+		case r.URL.Path == "/api/v2/admin/collections":
+			_, _ = w.Write([]byte(`{"items":[{"id":"col-910","title":"Test Collection","management_key":"mdblist:910"}]}`))
+		case r.URL.Path == "/api/v2/admin/collections/col-910/items":
+			_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			_, _ = w.Write([]byte(`{"user_id":1,"username":"tester","patron_status":"active_patron","plan":"Standard"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"movies":[{"id":555,"title":"Blocked Film","release_year":1998,"released":"1998-06-01","ids":{"tmdb":555,"imdb":"tt0555"}},{"id":556,"title":"FillUp Replacement","release_year":1985,"released":"1985-04-01","ids":{"tmdb":556,"imdb":"tt0556"}}],"shows":[],"pagination":{"has_more":false}}`))
+	})
+
+	app := newTestAppForAutomate(t)
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "radarr.mock.local":
+				radarrHandler.ServeHTTP(rec, r)
+			case "mock.silo.local":
+				siloHandler.ServeHTTP(rec, r)
+			default:
+				mdbHandler.ServeHTTP(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	now := time.Date(2026, 12, 3, 18, 0, 0, 0, time.UTC)
+	app.mu.Lock()
+	app.state.SiloBaseURL = "https://mock.silo.local"
+	app.state.SiloAPIKey = "silo-key"
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.AutomateDryRun = boolPtr(false)
+	app.state.CachedLists = []MDBListMeta{{ID: 910, Name: "Test Collection"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
+	app.state.Rules[910] = &ListSyncRule{ListID: 910, Enabled: true, SiloCollectionID: "col-910", AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 1}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{ID: "ord-555", CycleID: "c-imp", ListID: 910, AutomateID: 1, Title: "Blocked Film", Year: 1998, TMDBID: 555, RadarrMovieID: 101, ReleaseDate: "1998-06-01", Status: AutomateOrderStatusSearching, OrderedAt: now.Add(-1 * time.Minute).Format(time.RFC3339)},
+	}
+	app.mu.Unlock()
+	_, _ = app.ValidateAllCredentials(context.Background())
+
+	// Poll 1: first importBlocked detected -> blocklist removal + re-search, NOT active downloading.
+	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
+		t.Fatalf("poll 1 failed: %v", err)
+	}
+	app.mu.RLock()
+	ord1 := app.state.AutomateOrders[0]
+	hist1 := append([]AutomateHistoryEntry(nil), app.state.AutomateHistory...)
+	app.mu.RUnlock()
+	if ord1.Status != AutomateOrderStatusSearching || ord1.BlocklistRetryCount != 1 {
+		t.Fatalf("expected searching with BlocklistRetryCount=1 after first importBlocked, got %+v", ord1)
+	}
+	hasBlockedHist := false
+	for _, h := range hist1 {
+		if h.Kind == "import_blocked_retry" && h.TMDBID == 555 {
+			hasBlockedHist = true
+		}
+	}
+	if !hasBlockedHist {
+		t.Fatalf("expected import_blocked_retry history event, got %+v", hist1)
+	}
+
+	// Poll 2: second importBlocked retry -> BlocklistRetryCount=2.
+	mu.Lock()
+	stage = 2
+	mu.Unlock()
+	if err := app.pollActiveAutomateOrders(context.Background(), now.Add(20*time.Second)); err != nil {
+		t.Fatalf("poll 2 failed: %v", err)
+	}
+	app.mu.RLock()
+	ord2 := app.state.AutomateOrders[0]
+	app.mu.RUnlock()
+	if ord2.BlocklistRetryCount != 2 {
+		t.Fatalf("expected BlocklistRetryCount=2 on poll 2, got %d", ord2.BlocklistRetryCount)
+	}
+
+	// Poll 3: still importBlocked after max 2 retries -> blocklisted, movie 101 deleted, quarantined (import_failed), Fill-Up orders 556!
+	mu.Lock()
+	stage = 3
+	mu.Unlock()
+	if err := app.pollActiveAutomateOrders(context.Background(), now.Add(40*time.Second)); err != nil {
+		t.Fatalf("poll 3 failed: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		nAdded := len(addedTMDBs)
+		mu.Unlock()
+		if nAdded >= 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	app.fillUpMu.Lock()
+	app.fillUpMu.Unlock()
+	mu.Lock()
+	qDels := append([]string(nil), queueDeletes...)
+	dMovs := append([]int(nil), deletedMovies...)
+	cmds := append([]int(nil), searchCommands...)
+	adds := append([]int(nil), addedTMDBs...)
+	mu.Unlock()
+
+	if len(qDels) != 3 || !strings.Contains(qDels[0], "removeFromClient=true&blocklist=true&skipRedownload=false") {
+		t.Fatalf("expected 3 blocklist queue deletes with required query flags, got %v", qDels)
+	}
+	if len(cmds) < 2 {
+		t.Fatalf("expected follow-up MoviesSearch commands on retries, got %v", cmds)
+	}
+	if len(dMovs) != 1 || dMovs[0] != 101 {
+		t.Fatalf("expected Radarr movie 101 deleted after retries exhausted, got %v", dMovs)
+	}
+	if len(adds) != 1 || adds[0] != 556 {
+		t.Fatalf("expected immediate Fill-Up to add TMDB 556, got %v", adds)
+	}
+
+	app.mu.RLock()
+	qEntry, okQ := app.state.AutomateQuarantine["movie:555"]
+	app.mu.RUnlock()
+	if !okQ || qEntry.Reason != AutomateQuarantineReasonImportFailed || qEntry.Strikes != 1 {
+		t.Fatalf("expected 7d import_failed quarantine for movie:555, got %+v (exists=%v)", qEntry, okQ)
+	}
+}
+
+func TestAutomateSilentOrderSearchRetriesAndSiloGraceWindow(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		searchCommands []int
+		deletedMovies  []int
+		siloHas602     = false
+	)
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
+			_ = json.NewEncoder(w).Encode([]radarrMovieRecord{
+				{ID: 201, Title: "Silent Search Movie", Year: 2001, TMDBID: 601, Monitored: true, HasFile: false, Tags: []int{42}},
+				{ID: 202, Title: "Downtime Imported", Year: 2002, TMDBID: 602, Monitored: true, HasFile: true, SizeOnDisk: 1200000000, Tags: []int{42}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/queue":
+			_, _ = w.Write([]byte(`{"records":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/command":
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/history/movie":
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/command":
+			var body struct {
+				Name     string `json:"name"`
+				MovieIDs []int  `json:"movieIds"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Name == "MoviesSearch" {
+				mu.Lock()
+				searchCommands = append(searchCommands, body.MovieIDs...)
+				mu.Unlock()
+			}
+			_, _ = w.Write([]byte(`{"id":801,"status":"queued"}`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/movie/"):
+			idStr := strings.TrimPrefix(r.URL.Path, "/api/v3/movie/")
+			idInt, _ := strconv.Atoi(idStr)
+			mu.Lock()
+			deletedMovies = append(deletedMovies, idInt)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		has602 := siloHas602
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/api/v2/admin/catalog/items":
+			if r.URL.Query().Get("type") == "movie" {
+				if has602 {
+					_, _ = w.Write([]byte(`{"items":[{"content_id":"mov-602","type":"movie","tmdb_id":"602","status":"matched"}],"page":{"has_more":false}}`))
+				} else {
+					_, _ = w.Write([]byte(`{"items":[{"content_id":"local-602","type":"movie","title":"Downtime Imported","year":2002,"status":"unmatched"}],"page":{"has_more":false}}`))
+				}
+			} else {
+				_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
+			}
+		case "/api/v2/libraries":
+			_, _ = w.Write([]byte(`{"items":[{"id":"lib-mov","name":"Movies","type":"movies","enabled":true}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}
+	})
+
+	app := newTestAppForAutomate(t)
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "radarr.mock.local":
+				radarrHandler.ServeHTTP(rec, r)
+			case "mock.silo.local":
+				siloHandler.ServeHTTP(rec, r)
+			default:
+				rec.WriteHeader(http.StatusOK)
+				_, _ = rec.Write([]byte(`{}`))
+			}
+			return rec.Result(), nil
+		}),
+	}
+	app.httpCli = cli
+	app.siloCli = cli
+	now := time.Date(2026, 12, 3, 19, 0, 0, 0, time.UTC)
+	app.mu.Lock()
+	app.state.SiloBaseURL = "https://mock.silo.local"
+	app.state.SiloAPIKey = "silo-key"
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.Profile = &MDBListProfile{UserID: 1, Username: "tester", IsSupporter: true, Plan: "Standard"}
+	app.state.CachedLists = []MDBListMeta{{ID: 920, Name: "Classics"}}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies"}
+	app.state.Rules[920] = &ListSyncRule{ListID: 920, Enabled: true, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{ID: "ord-601", ListID: 920, AutomateID: 1, Title: "Silent Search Movie", Year: 2001, TMDBID: 601, RadarrMovieID: 201, ReleaseDate: "2001-05-01", Status: AutomateOrderStatusSearching, OrderedAt: now.Add(-2 * time.Minute).Format(time.RFC3339)},
+		{ID: "ord-602", ListID: 920, AutomateID: 1, Title: "Downtime Imported", Year: 2002, TMDBID: 602, RadarrMovieID: 202, Status: AutomateOrderStatusDownloading, OrderedAt: now.Add(-10 * time.Minute).Format(time.RFC3339)},
+	}
+	app.mu.Unlock()
+
+	// Poll 1: silent movie 601 gets retry 1; unmatched movie 602 stays in indexing grace window (<15s).
+	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
+		t.Fatalf("poll 1 failed: %v", err)
+	}
+	app.mu.RLock()
+	o601 := app.state.AutomateOrders[0]
+	o602 := app.state.AutomateOrders[1]
+	hist1 := append([]AutomateHistoryEntry(nil), app.state.AutomateHistory...)
+	app.mu.RUnlock()
+	if o601.SearchRetryCount != 1 || o601.Status != AutomateOrderStatusSearching {
+		t.Fatalf("expected SearchRetryCount=1 on ord-601, got %+v", o601)
+	}
+	if o602.Status != AutomateOrderStatusIndexing {
+		t.Fatalf("expected ord-602 in indexing grace window instead of immediate completed_unmatched, got %+v", o602)
+	}
+	for _, h := range hist1 {
+		if h.Kind == "completed_unmatched" {
+			t.Fatalf("did not expect completed_unmatched during 15s grace window, got %+v", hist1)
+		}
+	}
+
+	// Poll 2 (+2m): silent movie 601 gets retry 2; Silo now resolves tmdb_id=602 cleanly.
+	mu.Lock()
+	siloHas602 = true
+	mu.Unlock()
+	if err := app.pollActiveAutomateOrders(context.Background(), now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("poll 2 failed: %v", err)
+	}
+	app.mu.RLock()
+	o601 = app.state.AutomateOrders[0]
+	o602 = app.state.AutomateOrders[1]
+	app.mu.RUnlock()
+	if o601.SearchRetryCount != 2 {
+		t.Fatalf("expected SearchRetryCount=2 on ord-601, got %+v", o601)
+	}
+	if o602.Status != AutomateOrderStatusComplete || o602.SiloContentID != "mov-602" {
+		t.Fatalf("expected ord-602 completed once Silo matched TMDB ID, got %+v", o602)
+	}
+
+	// Poll 3 (+4m): silent movie 601 exhausted 2 search retries -> deleted + quarantined (not_found).
+	if err := app.pollActiveAutomateOrders(context.Background(), now.Add(4*time.Minute)); err != nil {
+		t.Fatalf("poll 3 failed: %v", err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	app.fillUpMu.Lock()
+	app.fillUpMu.Unlock()
+	mu.Lock()
+	dels := append([]int(nil), deletedMovies...)
+	cmds := append([]int(nil), searchCommands...)
+	mu.Unlock()
+	if len(cmds) != 2 || cmds[0] != 201 || cmds[1] != 201 {
+		t.Fatalf("expected 2 follow-up MoviesSearch commands for radarrMovieID 201, got %v", cmds)
+	}
+	if len(dels) != 1 || dels[0] != 201 {
+		t.Fatalf("expected radarrMovieID 201 deleted after 2 search retries, got %v", dels)
+	}
+	app.mu.RLock()
+	o601 = app.state.AutomateOrders[0]
+	qEntry, okQ := app.state.AutomateQuarantine["movie:601"]
+	app.mu.RUnlock()
+	if o601.Status != AutomateOrderStatusUnavailable || !okQ || qEntry.Reason != AutomateQuarantineReasonNotFound || qEntry.Strikes != 1 {
+		t.Fatalf("expected unavailable order + not_found quarantine strike 1, got ord=%+v q=%+v", o601, qEntry)
+	}
+}
+
+func TestAutomateTwoTierQuarantineAndNewReleaseProtection(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+	app.mu.Lock()
+	defer app.mu.Unlock()
+
+	// 1. Unreleased future movie: NEVER placed into quarantine.
+	app.recordAutomateQuarantineLocked("movie", 8001, "Future Movie", 2027, 10, "Upcoming", AutomateQuarantineReasonNotFound, "2027-02-01", now)
+	if app.isTMDBOnUnavailableCooldownLocked(8001, now) {
+		t.Fatalf("future unreleased movie must never enter quarantine")
+	}
+
+	// 2. Brand-new release (10 days old <= 45d): capped at 24h even on strike 2+.
+	app.recordAutomateQuarantineLocked("movie", 8002, "Fresh Release", 2026, 10, "New Movies", AutomateQuarantineReasonNotFound, "2026-11-23", now)
+	app.recordAutomateQuarantineLocked("movie", 8002, "Fresh Release", 2026, 10, "New Movies", AutomateQuarantineReasonNotFound, "2026-11-23", now.Add(25*time.Hour))
+	qFresh := app.state.AutomateQuarantine["movie:8002"]
+	if qFresh.Strikes != 1 {
+		t.Fatalf("new release <=45d must stay at strike 1 / 24h cap without escalating to 7d/30d, got %+v", qFresh)
+	}
+	if !app.isTMDBOnUnavailableCooldownLocked(8002, now.Add(48*time.Hour)) {
+		t.Fatalf("expected fresh release to be within 24h pause right after second attempt")
+	}
+	if app.isTMDBOnUnavailableCooldownLocked(8002, now.Add(50*time.Hour)) {
+		t.Fatalf("expected fresh release 24h pause to expire cleanly after 24h")
+	}
+
+	// 3. Catalog movie (>45d old): Strike 1 = 7d, Strike 2 = 30d, cleared on delivery.
+	app.recordAutomateQuarantineLocked("movie", 8003, "Catalog Movie", 2015, 10, "Top Movies", AutomateQuarantineReasonNotFound, "2015-05-01", now)
+	if !app.isTMDBOnUnavailableCooldownLocked(8003, now.Add(6*24*time.Hour)) {
+		t.Fatalf("strike 1 quarantine must still block at day 6")
+	}
+	if app.isTMDBOnUnavailableCooldownLocked(8003, now.Add(8*24*time.Hour)) {
+		t.Fatalf("strike 1 7-day quarantine must expire by day 8")
+	}
+	app.recordAutomateQuarantineLocked("movie", 8003, "Catalog Movie", 2015, 10, "Top Movies", AutomateQuarantineReasonImportFailed, "2015-05-01", now.Add(8*24*time.Hour))
+	if qCat := app.state.AutomateQuarantine["movie:8003"]; qCat.Strikes != 2 {
+		t.Fatalf("expected strike 2 for catalog movie, got %+v", qCat)
+	}
+	if !app.isTMDBOnUnavailableCooldownLocked(8003, now.Add(28*24*time.Hour)) {
+		t.Fatalf("strike 2 30-day quarantine must still block 20 days later")
+	}
+	app.clearAutomateQuarantineLocked("movie", 8003)
+	if app.isTMDBOnUnavailableCooldownLocked(8003, now.Add(28*24*time.Hour)) {
+		t.Fatalf("quarantine must clear immediately when title succeeds")
+	}
+}
+
+func TestRadarrProfileBuilderCreateUpdateAndCopyFormats(t *testing.T) {
+	var (
+		mu              sync.Mutex
+		existingProfile map[string]any
+		lastMethod      string
+		lastPayload     map[string]any
+	)
+
+	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/qualityprofile/schema":
+			_, _ = w.Write([]byte(`{
+				"name": "",
+				"upgradeAllowed": false,
+				"cutoff": 1,
+				"language": {"id": 1, "name": "English"},
+				"items": [
+					{"quality": {"id": 1, "name": "SDTV"}, "items": [], "allowed": false},
+					{"quality": {"id": 4, "name": "WEBDL-720p"}, "items": [], "allowed": false},
+					{"quality": {"id": 5, "name": "WEBDL-1080p"}, "items": [], "allowed": false},
+					{"quality": {"id": 9, "name": "Bluray-2160p"}, "items": [], "allowed": false}
+				]
+			}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/qualityprofile":
+			profiles := []map[string]any{
+				{
+					"id":                    4,
+					"name":                  "TRaSH-1080p",
+					"upgradeAllowed":        true,
+					"cutoff":                5,
+					"minFormatScore":        10,
+					"cutoffFormatScore":     1000,
+					"minUpgradeFormatScore": 50,
+					"language":              map[string]any{"id": 1, "name": "Original"},
+					"formatItems": []map[string]any{
+						{"format": 77, "name": "x265 (no HDR)", "score": -10000},
+					},
+				},
+			}
+			mu.Lock()
+			if existingProfile != nil {
+				profiles = append(profiles, existingProfile)
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(profiles)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/customformat":
+			_, _ = w.Write([]byte(`[{"id": 77, "name": "x265 (no HDR)"}]`))
+		case (r.Method == http.MethodPost && r.URL.Path == "/api/v3/qualityprofile") || (r.Method == http.MethodPut && r.URL.Path == "/api/v3/qualityprofile/12"):
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			body["id"] = 12
+			mu.Lock()
+			lastMethod = r.Method + " " + r.URL.Path
+			lastPayload = body
+			existingProfile = body
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 12, "name": "Nexus Automate"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	app := newTestAppForAutomate(t)
+	app.httpCli = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			radarrHandler.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+	app.mu.Lock()
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.Profile = &MDBListProfile{UserID: 1, Username: "tester", IsSupporter: true, Plan: "Standard"}
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies"}
+	app.mu.Unlock()
+
+	mux := app.buildHTTPMux()
+
+	// 1. Create "Nexus Automate" copying Custom Formats from profile 4 and setting as default.
+	reqBody := `{"min_quality":"WEBDL-720p","max_quality":"WEBDL-1080p","allow_upgrades":true,"copy_from_profile_id":4,"set_as_default":true}`
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/automate/radarr/profile", strings.NewReader(reqBody)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/automate/radarr/profile status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	mu.Lock()
+	m1 := lastMethod
+	p1 := lastPayload
+	mu.Unlock()
+	if m1 != "POST /api/v3/qualityprofile" || p1["name"] != "Nexus Automate" {
+		t.Fatalf("expected POST create Nexus Automate profile, got method=%s payload=%+v", m1, p1)
+	}
+	if jsonNumberToInt(p1["cutoff"]) != 5 || jsonNumberToInt(p1["minFormatScore"]) != 10 {
+		t.Fatalf("expected cutoff=5 and copied minFormatScore=10, got %+v", p1)
+	}
+	items, _ := p1["items"].([]any)
+	if len(items) != 4 || items[0].(map[string]any)["allowed"] != false || items[1].(map[string]any)["allowed"] != true || items[2].(map[string]any)["allowed"] != true || items[3].(map[string]any)["allowed"] != false {
+		t.Fatalf("unexpected enabled quality range: %+v", items)
+	}
+	app.mu.RLock()
+	defID := app.state.Radarr.DefaultQualityProfileID
+	app.mu.RUnlock()
+	if defID != 12 {
+		t.Fatalf("expected default_quality_profile_id updated to 12, got %d", defID)
+	}
+
+	// 2. Update existing "Nexus Automate" profile via PUT.
+	reqUpdate := `{"min_quality":"WEBDL-720p","max_quality":"WEBDL-720p","allow_upgrades":false,"copy_from_profile_id":0,"set_as_default":false}`
+	rec2 := httptest.NewRecorder()
+	mux.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/api/automate/radarr/profile", strings.NewReader(reqUpdate)))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("second POST /api/automate/radarr/profile status=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	mu.Lock()
+	m2 := lastMethod
+	mu.Unlock()
+	if m2 != "PUT /api/v3/qualityprofile/12" {
+		t.Fatalf("expected PUT update on existing profile 12, got %s", m2)
+	}
+}
+
+func TestMDBListOpenRedirectAndFreeTierSoftLock(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.mu.Lock()
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.Profile = &MDBListProfile{
+		UserID:      99,
+		Username:    "free-user",
+		IsSupporter: false,
+		Plan:        "Free",
+	}
+	app.mu.Unlock()
+
+	mux := app.buildHTTPMux()
+
+	// 1. Safe /api/mdblist/open redirects strictly to https://mdblist.com/...
+	for _, tc := range []struct {
+		target string
+		code   int
+		loc    string
+	}{
+		{"/lists/top", http.StatusFound, "https://mdblist.com/lists/top"},
+		{"https://mdblist.com/lists/user/123", http.StatusFound, "https://mdblist.com/lists/user/123"},
+		{"https://evil.com/phish", http.StatusBadRequest, ""},
+		{"http://mdblist.com/lists/top", http.StatusBadRequest, ""},
+		{"//evil.com/lists", http.StatusBadRequest, ""},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/mdblist/open?url="+url.QueryEscape(tc.target), nil))
+		if rec.Code != tc.code {
+			t.Fatalf("GET /api/mdblist/open?url=%s status=%d want=%d body=%s", tc.target, rec.Code, tc.code, rec.Body.String())
+		}
+		if tc.loc != "" && rec.Header().Get("Location") != tc.loc {
+			t.Fatalf("GET /api/mdblist/open?url=%s location=%q want=%q", tc.target, rec.Header().Get("Location"), tc.loc)
+		}
+	}
+
+	// 2. Free-tier soft lock rejects all Sync and Automate mutations with 403 Forbidden.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPut, "/api/rules", `{"rules":[]}`},
+		{http.MethodPost, "/api/sync", `{}`},
+		{http.MethodPut, "/api/automate/config", `{"pause_enabled":false}`},
+		{http.MethodPut, "/api/automate/rule", `{"list_id":1,"automate_enabled":true}`},
+		{http.MethodPost, "/api/automate/run", `{}`},
+		{http.MethodPost, "/api/automate/radarr/profile", `{"min_quality":"WEBDL-720p","max_quality":"WEBDL-1080p"}`},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("Free-tier %s %s status=%d want=403 body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
 	}
 }

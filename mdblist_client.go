@@ -505,6 +505,22 @@ func (a *App) isSupporterTierLocked() bool {
 	return a.state.RateLimit.Limit > 1000
 }
 
+func (a *App) isConfirmedFreeTierLocked() bool {
+	if a.state.Profile != nil {
+		return !a.isSupporterTierLocked()
+	}
+	if a.state.RateLimit.Limit > 0 && a.state.RateLimit.Limit <= 1000 {
+		return true
+	}
+	return false
+}
+
+func (a *App) isConfirmedFreeTier() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.isConfirmedFreeTierLocked()
+}
+
 func (a *App) hasMissingPostersLocked() bool {
 	for _, cl := range a.state.CachedLists {
 		if cl.Category == "watchlist" || cl.ID == WatchlistListID {
@@ -958,6 +974,7 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 	a.state.Achievements = achPtr
 	a.state.CachedLists = allLists
 	a.state.LastRefreshAt = time.Now().UTC().Format(time.RFC3339)
+	a.state.AutomateListExhausted = make(map[int]bool)
 	for _, l := range allLists {
 		if _, exists := a.state.Rules[l.ID]; !exists {
 			a.state.Rules[l.ID] = &ListSyncRule{

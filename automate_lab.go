@@ -357,6 +357,7 @@ func (a *App) DeleteAllTaggedMovies(ctx context.Context) ([]AutomateTaggedMovie,
 	a.state.AutomateOrders = nil
 	a.state.AutomateOrderHistory = make(map[int][]AutomateOrderEntry)
 	a.state.AutomateUnavailableCooldowns = make(map[int]string)
+	a.state.AutomateQuarantine = make(map[string]AutomateQuarantineEntry)
 	a.state.AutomateListExhausted = make(map[int]bool)
 	a.state.AutomatePacer = AutomatePacerState{
 		ActiveCycleReplacements: make(map[string]int),

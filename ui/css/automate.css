@@ -911,8 +911,28 @@ html.light .btn-beta-delete {
   border: 1px solid var(--border);
   border-radius: 10px;
   overflow: auto;
-  max-height: 460px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
   background: var(--card);
+}
+
+#masterPanelAutomate.automate-history-mode {
+  overflow: hidden;
+}
+
+#masterPanelAutomate.automate-history-mode > .automate-panel-header {
+  flex: 0 0 auto;
+}
+
+#masterPanelAutomate.automate-history-mode > #automateHistoryPane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#masterPanelAutomate.automate-history-mode .automate-history-toolbar {
+  flex: 0 0 auto;
 }
 
 .automate-history-table {
@@ -1418,9 +1438,9 @@ button.ui-backdrop-option.active .ui-backdrop-option-title {
   z-index: 205;
 }
 
-.automate-setup-modal-box {
-  width: 100%;
-  max-width: 780px;
+#automateListSetupModal .automate-setup-modal-box {
+  width: min(860px, 94vw);
+  max-width: 860px;
   height: auto;
   max-height: 88vh;
 }
@@ -1442,9 +1462,24 @@ button.ui-backdrop-option.active .ui-backdrop-option-title {
 .automate-setup-body {
   padding: 16px 20px 20px;
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.automate-setup-body .field,
+.automate-rule-fields .field,
+.automate-filter-row .field {
+  min-width: 0;
+}
+
+.automate-setup-body input,
+.automate-setup-body select {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .automate-setup-footer-row {
@@ -1575,5 +1610,43 @@ button.ui-backdrop-option.active .ui-backdrop-option-title {
 
 html.light .stats-table th {
   background: rgba(15, 23, 42, 0.04);
+}
+
+.radarr-profile-builder {
+  margin-top: 6px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.radarr-profile-builder-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.radarr-profile-builder-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.radarr-profile-builder-sub {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  line-height: 1.4;
+}
+
+.radarr-profile-builder-checks {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
 }
 

@@ -104,10 +104,13 @@ const (
 	MaxSettleMinutes               = 40
 	MinPauseWindowMinutes          = 180
 	MaxPauseWindowMinutes          = 540
-	MaxAutomateReplacementsPerCycle = 5
+	MaxAutomateReplacementsPerCycle = 25
 	MaxAutomateHistoryEntries       = 250
 	MaxRecentAutomateRuns           = 25
 	AutomateTagLabel                = "nexus-automate"
+
+	AutomateQuarantineReasonNotFound     = "not_found"
+	AutomateQuarantineReasonImportFailed = "import_failed"
 
 	AutomateMediaMovies = "movies"
 	AutomateMediaShows  = "shows"
@@ -147,6 +150,13 @@ type ArrQualityProfile struct {
 	Name string `json:"name"`
 }
 
+// ArrQualityOption describes a selectable quality or quality group from Radarr's quality profile schema.
+type ArrQualityOption struct {
+	ID      int    `json:"id"`
+	Name    string `json:"name"`
+	IsGroup bool   `json:"is_group,omitempty"`
+}
+
 // ArrRootFolder describes a root folder discovered from Radarr or Sonarr.
 type ArrRootFolder struct {
 	ID        int    `json:"id"`
@@ -175,6 +185,7 @@ type ArrServerProbeResult struct {
 	HasNexusTag     bool                `json:"has_nexus_tag"`
 	RootFolders     []ArrRootFolder     `json:"root_folders,omitempty"`
 	QualityProfiles []ArrQualityProfile `json:"quality_profiles,omitempty"`
+	QualityOptions  []ArrQualityOption  `json:"quality_options,omitempty"`
 	CheckedAt       string              `json:"checked_at,omitempty"`
 	Error           string              `json:"error,omitempty"`
 }
@@ -204,6 +215,22 @@ type AutomateOrderEntry struct {
 	Simulated bool   `json:"simulated,omitempty"`
 }
 
+// AutomateQuarantineEntry tracks persistent 2-tier cooldown/quarantine state for unavailable or import-failed titles.
+type AutomateQuarantineEntry struct {
+	Key             string `json:"key"`
+	MediaType       string `json:"media_type"`
+	TMDBID          int    `json:"tmdb_id"`
+	Title           string `json:"title,omitempty"`
+	Year            int    `json:"year,omitempty"`
+	SourceListID    int    `json:"source_list_id,omitempty"`
+	SourceListTitle string `json:"source_list_title,omitempty"`
+	Reason          string `json:"reason"` // "not_found" | "import_failed"
+	Strikes         int    `json:"strikes"`
+	LastAttemptAt   string `json:"last_attempt_at"`
+	CooldownUntil   string `json:"cooldown_until"`
+	ReleaseDate     string `json:"release_date,omitempty"`
+}
+
 // AutomateOrderRecord persists full lifecycle tracking for an individual Nexus Automate order.
 type AutomateOrderRecord struct {
 	ID                  string  `json:"id"`
@@ -227,6 +254,10 @@ type AutomateOrderRecord struct {
 	SizeBytes           int64   `json:"size_bytes,omitempty"`
 	Attempt             int     `json:"attempt,omitempty"`
 	ReplacedFromTMDBID  int     `json:"replaced_from_tmdb_id,omitempty"`
+	ReleaseDate         string  `json:"release_date,omitempty"`
+	SearchRetryCount    int     `json:"search_retry_count,omitempty"`
+	LastSearchRetryAt   string  `json:"last_search_retry_at,omitempty"`
+	BlocklistRetryCount int     `json:"blocklist_retry_count,omitempty"`
 	SearchDoneAt        string  `json:"search_done_at,omitempty"`
 	LastQueueBytesLeft  float64 `json:"last_queue_bytes_left,omitempty"`
 	LastQueueProgressAt string  `json:"last_queue_progress_at,omitempty"`
@@ -793,6 +824,7 @@ type PluginState struct {
 	TMDBAPIKey                   string                       `json:"tmdb_api_key,omitempty"`
 	SiloBaseURL                  string                       `json:"silo_base_url"`
 	AutoSyncOnEvent              *bool                        `json:"auto_sync_on_event"`
+	OpenMDBListInBrowser         *bool                        `json:"open_mdblist_in_browser,omitempty"`
 	DebugLogging                 bool                         `json:"debug_logging"`
 	DebugAndSimulate             bool                         `json:"debug_and_simulate"`
 	DryRunMode                   bool                         `json:"dry_run_mode"`
@@ -811,9 +843,10 @@ type PluginState struct {
 	DateTimeSettings             *DateTimeSettings            `json:"date_time_settings,omitempty"`
 	AutomateHistory              []AutomateHistoryEntry       `json:"automate_history,omitempty"`
 	AutomateOrderHistory         map[int][]AutomateOrderEntry `json:"automate_order_history,omitempty"`
-	AutomateOrders               []AutomateOrderRecord        `json:"automate_orders,omitempty"`
-	AutomateUnavailableCooldowns map[int]string               `json:"automate_unavailable_cooldowns,omitempty"`
-	AutomateListExhausted        map[int]bool                 `json:"automate_list_exhausted,omitempty"`
+	AutomateOrders               []AutomateOrderRecord               `json:"automate_orders,omitempty"`
+	AutomateUnavailableCooldowns map[int]string                      `json:"automate_unavailable_cooldowns,omitempty"`
+	AutomateQuarantine           map[string]AutomateQuarantineEntry  `json:"automate_quarantine,omitempty"`
+	AutomateListExhausted        map[int]bool                        `json:"automate_list_exhausted,omitempty"`
 	LastAutomateRun              *AutomateRunSummary          `json:"last_automate_run,omitempty"`
 	RecentAutomateRuns           []AutomateRunSummary         `json:"recent_automate_runs,omitempty"`
 	AutomateStats                AutomateStatsState           `json:"automate_stats,omitempty"`
@@ -905,6 +938,7 @@ type StateResponse struct {
 	Credentials            []CredentialStatus          `json:"credentials"`
 	CredentialsCheckedAt   string                      `json:"credentials_checked_at"`
 	AutoSyncOnEvent        bool                        `json:"auto_sync_on_event"`
+	OpenMDBListInBrowser   bool                        `json:"open_mdblist_in_browser"`
 	DebugLogging           bool                        `json:"debug_logging"`
 	DebugAndSimulate       bool                        `json:"debug_and_simulate"`
 	DryRunMode             bool                        `json:"dry_run_mode"`

@@ -180,6 +180,9 @@ func (a *App) loadState() {
 	if a.state.AutoSyncOnEvent == nil {
 		a.state.AutoSyncOnEvent = boolPtr(true)
 	}
+	if a.state.OpenMDBListInBrowser == nil {
+		a.state.OpenMDBListInBrowser = boolPtr(true)
+	}
 	if a.state.AutomateDryRun == nil && a.isPrereleaseBuild() {
 		a.state.AutomateDryRun = boolPtr(true)
 		migrated = true
@@ -225,6 +228,27 @@ func (a *App) loadState() {
 	}
 	if a.state.AutomateUnavailableCooldowns == nil {
 		a.state.AutomateUnavailableCooldowns = make(map[int]string)
+	}
+	if a.state.AutomateQuarantine == nil {
+		a.state.AutomateQuarantine = make(map[string]AutomateQuarantineEntry)
+	}
+	for tmdbID, cdUntil := range a.state.AutomateUnavailableCooldowns {
+		if tmdbID <= 0 || strings.TrimSpace(cdUntil) == "" {
+			continue
+		}
+		qKey := automateQuarantineKey("movie", tmdbID)
+		if _, exists := a.state.AutomateQuarantine[qKey]; !exists {
+			a.state.AutomateQuarantine[qKey] = AutomateQuarantineEntry{
+				Key:           qKey,
+				MediaType:     "movie",
+				TMDBID:        tmdbID,
+				Reason:        AutomateQuarantineReasonNotFound,
+				Strikes:       1,
+				LastAttemptAt: nowStrOrDefault(a.nowUTCLocked()),
+				CooldownUntil: cdUntil,
+			}
+			migrated = true
+		}
 	}
 	if a.state.AutomateListExhausted == nil {
 		a.state.AutomateListExhausted = make(map[int]bool)
@@ -475,6 +499,17 @@ func (a *App) isAutoSyncOnEventEnabled() bool {
 		return true
 	}
 	return *a.state.AutoSyncOnEvent
+}
+
+func (a *App) isOpenMDBListInBrowserEnabledLocked() bool {
+	if a.state.OpenMDBListInBrowser == nil {
+		return true
+	}
+	return *a.state.OpenMDBListInBrowser
+}
+
+func nowStrOrDefault(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
 }
 
 func (a *App) refreshHostCache() {
