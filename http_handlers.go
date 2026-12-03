@@ -68,6 +68,12 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		_, _ = w.Write([]byte(html))
 	})
 
+	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		a.EnsureCredentialsValidated(r.Context())
 		creds, checkedAt := a.SnapshotCredentials()
@@ -216,6 +222,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutomateConfig:               autoCfg,
 			AutomatePacer:                pacerCopy,
 			AutomateWatched:              watchedCfg,
+			DateTimeSettings:             normalizeDateTimeSettings(a.state.DateTimeSettings),
 			AutomateHistory:              historyCopy,
 			AutomateSiloProfiles:         profilesCopy,
 			AutomateQuietHoursActive:     quietActive,
@@ -360,6 +367,67 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		w.WriteHeader(http.StatusAccepted)
 	})
 
+	mux.HandleFunc("PUT /api/settings/datetime", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Timezone          *string `json:"timezone"`
+			FirstDayOfWeek    *string `json:"first_day_of_week"`
+			TimeFormat        *string `json:"time_format"`
+			ShortDateFormat   *string `json:"short_date_format"`
+			LongDateFormat    *string `json:"long_date_format"`
+			ShowRelativeDates *bool   `json:"show_relative_dates"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body.Timezone != nil {
+			tz := strings.TrimSpace(*body.Timezone)
+			if tz != "" && !strings.EqualFold(tz, "auto") {
+				if _, loadErr := time.LoadLocation(tz); loadErr != nil {
+					http.Error(w, fmt.Sprintf("invalid IANA timezone %q", tz), http.StatusBadRequest)
+					return
+				}
+			}
+		}
+
+		a.mu.Lock()
+		cur := normalizeDateTimeSettings(a.state.DateTimeSettings)
+		if body.Timezone != nil {
+			cur.Timezone = strings.TrimSpace(*body.Timezone)
+		}
+		if body.FirstDayOfWeek != nil {
+			cur.FirstDayOfWeek = strings.TrimSpace(*body.FirstDayOfWeek)
+		}
+		if body.TimeFormat != nil {
+			cur.TimeFormat = strings.TrimSpace(*body.TimeFormat)
+		}
+		if body.ShortDateFormat != nil {
+			cur.ShortDateFormat = strings.TrimSpace(*body.ShortDateFormat)
+		}
+		if body.LongDateFormat != nil {
+			cur.LongDateFormat = strings.TrimSpace(*body.LongDateFormat)
+		}
+		if body.ShowRelativeDates != nil {
+			cur.ShowRelativeDates = *body.ShowRelativeDates
+		}
+		saved := normalizeDateTimeSettings(&cur)
+		a.state.DateTimeSettings = &saved
+		a.cacheEpoch++
+		err := a.saveStateLocked()
+		a.mu.Unlock()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		a.wakeAutomatePacer()
+		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Date & Time settings (tz=%s, week=%s, time=%s, short=%s, relative=%v)", saved.Timezone, saved.FirstDayOfWeek, saved.TimeFormat, saved.ShortDateFormat, saved.ShowRelativeDates), "")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                 true,
+			"date_time_settings": saved,
+		})
+	})
+
 	mux.HandleFunc("PUT /api/rules", func(w http.ResponseWriter, r *http.Request) {
 		var incoming ListSyncRule
 		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
@@ -403,6 +471,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			incoming.AutomateRootFolder = existing.AutomateRootFolder
 			incoming.AutomateDailyLimit = existing.AutomateDailyLimit
 			incoming.AutomateDeleteWatched = existing.AutomateDeleteWatched
+			if incoming.AutomateUnmonitorCompleted == nil {
+				incoming.AutomateUnmonitorCompleted = existing.AutomateUnmonitorCompleted
+			}
 			if strings.TrimSpace(incoming.AutomateMedia) == "" {
 				incoming.AutomateMedia = NormalizeAutomateMedia(existing.AutomateMedia, DefaultAutomateMediaForMeta(meta, hasMeta))
 			} else {
@@ -536,9 +607,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			MinFreeDiskGB   *int    `json:"min_free_disk_gb"`
 		}
 		type watchedConfigPatch struct {
-			Mode              *string `json:"mode"`
-			SelectedProfileID *string `json:"selected_profile_id"`
-			GracePeriodHours  *int    `json:"grace_period_hours"`
+			Mode               *string `json:"mode"`
+			SelectedProfileID  *string `json:"selected_profile_id"`
+			GracePeriodHours   *int    `json:"grace_period_hours"`
+			GracePeriodMinutes *int    `json:"grace_period_minutes"`
 		}
 		var body struct {
 			Radarr             *arrConfigPatch     `json:"radarr"`
@@ -597,8 +669,12 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			if body.AutomateWatched.SelectedProfileID != nil {
 				ws.SelectedProfileID = *body.AutomateWatched.SelectedProfileID
 			}
-			if body.AutomateWatched.GracePeriodHours != nil {
+			if body.AutomateWatched.GracePeriodMinutes != nil {
+				ws.GracePeriodMinutes = *body.AutomateWatched.GracePeriodMinutes
+				ws.GracePeriodHours = ws.GracePeriodMinutes / 60
+			} else if body.AutomateWatched.GracePeriodHours != nil {
 				ws.GracePeriodHours = *body.AutomateWatched.GracePeriodHours
+				ws.GracePeriodMinutes = ws.GracePeriodHours * 60
 			}
 			a.state.AutomateWatched = normalizeAutomateWatchedSettings(ws)
 		}
@@ -645,7 +721,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Disable Global Quota set to %v", disableGlobalVal), "")
 		}
 		if body.Radarr != nil || body.Sonarr != nil || body.AutomateConfig != nil || body.AutomateWatched != nil {
-			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, pause=%v, settle=%dm, watched=%s/%dh)", radCfg.Enabled, sonCfg.Enabled, savedAutoCfg.PauseEnabled, savedAutoCfg.SettleMinutes, savedWatched.Mode, savedWatched.GracePeriodHours), "")
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, pause=%v, settle=%dm, watched=%s/%dm)", radCfg.Enabled, sonCfg.Enabled, savedAutoCfg.PauseEnabled, savedAutoCfg.SettleMinutes, savedWatched.Mode, savedWatched.GracePeriodMinutes), "")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -750,6 +826,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			"summary":           summary,
 			"last_automate_run": summary,
 			"automate_dry_run":  summary.DryRun,
+			"notice":            summary.Notice,
 		})
 	})
 
@@ -759,9 +836,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutomateEnabled          *bool    `json:"automate_enabled"`
 			AutomateQualityProfileID int      `json:"automate_quality_profile_id"`
 			AutomateRootFolder       string   `json:"automate_root_folder"`
-			AutomateDailyLimit       int      `json:"automate_daily_limit"`
-			AutomateDeleteWatched    bool     `json:"automate_delete_watched"`
-			AutomateMedia            *string  `json:"automate_media"`
+			AutomateDailyLimit         int      `json:"automate_daily_limit"`
+			AutomateDeleteWatched      bool     `json:"automate_delete_watched"`
+			AutomateUnmonitorCompleted *bool    `json:"automate_unmonitor_completed"`
+			AutomateMedia              *string  `json:"automate_media"`
 			AutomateGetMode          *string  `json:"automate_get_mode"`
 			AutomateMinVotes         *int     `json:"automate_min_votes"`
 			AutomateMinIMDb          *float64 `json:"automate_min_imdb"`
@@ -814,6 +892,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			rule.AutomateDailyLimit = normalizeListDailyLimit(rule.AutomateDailyLimit)
 		}
 		rule.AutomateDeleteWatched = body.AutomateDeleteWatched
+		if body.AutomateUnmonitorCompleted != nil {
+			rule.AutomateUnmonitorCompleted = boolPtr(*body.AutomateUnmonitorCompleted)
+		} else if rule.AutomateUnmonitorCompleted == nil {
+			rule.AutomateUnmonitorCompleted = boolPtr(true)
+		}
 		if body.AutomateMedia != nil {
 			rule.AutomateMedia = NormalizeAutomateMedia(*body.AutomateMedia, defMedia)
 		} else {
@@ -1061,6 +1144,24 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			"ok":            true,
 			"deleted_count": len(deleted),
 			"deleted":       deleted,
+		})
+	})
+
+	mux.HandleFunc("POST /api/automate/lab/clear-simulated", func(w http.ResponseWriter, r *http.Request) {
+		if !a.isPrereleaseBuild() {
+			http.Error(w, "Beta/Dev Test Lab unavailable on production builds", http.StatusForbidden)
+			return
+		}
+		ordersPurged, histPurged, err := a.ClearSimulatedAutomateData()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":             true,
+			"orders_purged":  ordersPurged,
+			"history_purged": histPurged,
 		})
 	})
 

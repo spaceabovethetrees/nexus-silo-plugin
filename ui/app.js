@@ -8,7 +8,7 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.4.0-beta.6", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "15:00", pause_end_local: "00:00", settle_minutes: 25, min_free_disk_gb: 100 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24 }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, lab_clock_offset_sec: 0, lab_virtual_now: "", is_prerelease: true, automate_dry_run: true, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.5.0-beta.1", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "15:00", pause_end_local: "00:00", settle_minutes: 25, min_free_disk_gb: 100 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24, grace_period_minutes: 1440 }, date_time_settings: { timezone: "auto", first_day_of_week: "monday", time_format: "24h", short_date_format: "DD/MM/YYYY", long_date_format: "dddd, D MMMM, YYYY", show_relative_dates: true }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, lab_clock_offset_sec: 0, lab_virtual_now: "", is_prerelease: true, automate_dry_run: true, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let activeAutomateSubTab = "lists";
 let activeAutomateHistoryFilter = "all";
 let highlightedAutomateListId = null;
@@ -75,16 +75,181 @@ function escapeHtml(s) {
     .replace(/'/g, "&#39;");
 }
 
+let siloAccessToken = null;
+let pluginAccessExpiresAt = Date.now() + 300 * 1000;
+let pluginSessionRefreshPromise = null;
+let lastSessionCheckAt = Date.now();
+let lastTabHiddenAt = 0;
+let sessionRedirecting = false;
+let sessionLifecycleInitialized = false;
+
+function isPluginProxyContext() {
+  return window.location.pathname.includes("/plugin-content/");
+}
+
+function readSiloStorage(key) {
+  try {
+    if ((key === "profile_id" || key === "profile_token") && sessionStorage.getItem("silo-profile-scope") === "tab") {
+      const epoch = localStorage.getItem("silo-profile-epoch") || "";
+      if ((sessionStorage.getItem("silo-tab-profile:epoch") || "") === epoch) {
+        const val = sessionStorage.getItem("silo-tab-profile:" + key);
+        if (val !== null) return val;
+      }
+    }
+    return localStorage.getItem(key);
+  } catch (_) {
+    return null;
+  }
+}
+
+function buildSiloAuthHeaders(accessToken) {
+  const headers = {
+    Accept: "application/json",
+    Authorization: `Bearer ${accessToken}`,
+    "X-Silo-Client-Family": "web"
+  };
+  const profileId = readSiloStorage("profile_id");
+  if (profileId) headers["X-Profile-Id"] = profileId;
+  const profileToken = readSiloStorage("profile_token");
+  if (profileToken) headers["X-Profile-Token"] = profileToken;
+  const deviceId = readSiloStorage("silo-device-id");
+  if (deviceId) headers["X-Silo-Device-Id"] = deviceId;
+  return headers;
+}
+
+async function callSiloPluginLaunch(accessToken) {
+  if (!accessToken) return false;
+  try {
+    const res = await fetch("/api/v2/auth/plugin-launch", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: buildSiloAuthHeaders(accessToken)
+    });
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => null);
+    const expiresSec = Number(data?.expires_in || 300);
+    pluginAccessExpiresAt = Date.now() + Math.max(60, expiresSec) * 1000;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function refreshPluginSession() {
+  if (!isPluginProxyContext()) return false;
+  if (pluginSessionRefreshPromise) return pluginSessionRefreshPromise;
+  pluginSessionRefreshPromise = (async () => {
+    if (siloAccessToken) {
+      const reused = await callSiloPluginLaunch(siloAccessToken);
+      if (reused) return true;
+      siloAccessToken = null;
+    }
+    const refreshToken = readSiloStorage("refresh_token");
+    if (!refreshToken) return false;
+    try {
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "X-Silo-Client-Family": "web"
+      };
+      const deviceId = readSiloStorage("silo-device-id");
+      if (deviceId) headers["X-Silo-Device-Id"] = deviceId;
+      const refRes = await fetch("/api/v2/auth/refresh", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers,
+        body: JSON.stringify({ refresh_token: refreshToken })
+      });
+      if (!refRes.ok) return false;
+      const refData = await refRes.json().catch(() => null);
+      if (!refData || !refData.access_token) return false;
+      siloAccessToken = refData.access_token;
+      if (refData.refresh_token) {
+        try { localStorage.setItem("refresh_token", refData.refresh_token); } catch (_) {}
+      }
+      return await callSiloPluginLaunch(siloAccessToken);
+    } catch (_) {
+      return false;
+    }
+  })().finally(() => {
+    pluginSessionRefreshPromise = null;
+  });
+  return pluginSessionRefreshPromise;
+}
+
+function redirectToSiloPluginList() {
+  if (sessionRedirecting) return;
+  sessionRedirecting = true;
+  setActionStatus(t("sessionExpired"), "err", true);
+  const base = getSiloOrigin();
+  setTimeout(() => {
+    window.location.href = base ? `${base}/admin/plugins` : "/admin/plugins";
+  }, 900);
+}
+
+async function validateAndRefreshPluginSession(fromTabReturn = false) {
+  if (!isPluginProxyContext() || sessionRedirecting) return;
+  const now = Date.now();
+  if (!fromTabReturn && now - lastSessionCheckAt < 15000) return;
+  if (fromTabReturn && now - lastSessionCheckAt < 2500) return;
+  lastSessionCheckAt = now;
+
+  if (now >= pluginAccessExpiresAt - 90000) {
+    await refreshPluginSession();
+  }
+  try {
+    const res = await apiFetch("api/ping");
+    if (fromTabReturn && res && res.ok && stateLoadedOnce) {
+      const awayMs = lastTabHiddenAt > 0 ? (now - lastTabHiddenAt) : 0;
+      if (awayMs >= 20000) {
+        loadState(false, { skipJobPollKick: true }).catch(() => {});
+      }
+    }
+  } catch (_) {}
+}
+
+function initSafariSessionKeepAlive() {
+  if (sessionLifecycleInitialized) return;
+  sessionLifecycleInitialized = true;
+  setInterval(() => {
+    if (document.visibilityState === "visible") {
+      validateAndRefreshPluginSession(false);
+    }
+  }, 25000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      lastTabHiddenAt = Date.now();
+    } else if (document.visibilityState === "visible") {
+      validateAndRefreshPluginSession(true);
+    }
+  });
+  window.addEventListener("focus", () => {
+    if (document.visibilityState === "visible") {
+      validateAndRefreshPluginSession(true);
+    }
+  });
+  window.addEventListener("pageshow", ev => {
+    if (ev.persisted) {
+      validateAndRefreshPluginSession(true);
+    }
+  });
+}
+
 async function apiFetch(relPath, opts) {
   const p = window.location.pathname;
   const prefix = p.includes("/plugin-content/") ? (p.endsWith("/") ? p : p + "/") : "";
-  const res = await fetch(prefix + relPath, Object.assign({ cache: "no-store" }, opts || {}));
+  const fetchOpts = Object.assign({ cache: "no-store", credentials: "same-origin" }, opts || {});
+  let res = await fetch(prefix + relPath, fetchOpts);
   if (res.status === 401) {
-    setActionStatus(t("sessionExpired"), "err", true);
-    const base = getSiloOrigin();
-    setTimeout(() => {
-      window.location.href = base ? `${base}/admin/plugins` : "/admin/plugins";
-    }, 900);
+    const recovered = await refreshPluginSession();
+    if (recovered) {
+      res = await fetch(prefix + relPath, fetchOpts);
+    }
+    if (res.status === 401) {
+      redirectToSiloPluginList();
+    }
   }
   return res;
 }
@@ -99,18 +264,156 @@ function t(key, vars) {
   return s;
 }
 
-function formatClock(isoStr) {
-  if (!isoStr) return "";
+let dateTimeDraft = null;
+let dateTimeDirty = false;
+
+function normalizeDateTimeSettingsClient(raw) {
+  const src = raw || {};
+  const tz = String(src.timezone || "auto").trim() || "auto";
+  const firstDay = String(src.first_day_of_week || "monday").toLowerCase() === "sunday" ? "sunday" : "monday";
+  const timeFmt = String(src.time_format || "24h").toLowerCase() === "12h" ? "12h" : "24h";
+  const shortAllowed = ["DD/MM/YYYY", "DD.MM.YYYY", "YYYY-MM-DD", "MM/DD/YYYY", "DD MMM YYYY", "MMM D YYYY"];
+  const shortFmt = shortAllowed.includes(src.short_date_format) ? src.short_date_format : "DD/MM/YYYY";
+  const longAllowed = ["dddd, D MMMM, YYYY", "dddd, MMMM D, YYYY"];
+  const longFmt = longAllowed.includes(src.long_date_format) ? src.long_date_format : "dddd, D MMMM, YYYY";
+  return {
+    timezone: tz,
+    first_day_of_week: firstDay,
+    time_format: timeFmt,
+    short_date_format: shortFmt,
+    long_date_format: longFmt,
+    show_relative_dates: src.show_relative_dates !== false
+  };
+}
+
+function getEffectiveDateTimeSettings() {
+  if (dateTimeDraft) return normalizeDateTimeSettingsClient(dateTimeDraft);
+  return normalizeDateTimeSettingsClient(state?.date_time_settings);
+}
+
+function resolveEffectiveTimeZone(dt) {
+  const tz = String(dt?.timezone || "auto").trim();
+  if (!tz || tz.toLowerCase() === "auto") return undefined;
+  try {
+    new Intl.DateTimeFormat(currentLang || "en", { timeZone: tz }).format(new Date());
+    return tz;
+  } catch (_) {
+    return undefined;
+  }
+}
+
+function getCalendarPartsInZone(d, timeZone, locale) {
+  const opts = {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  };
+  if (timeZone) opts.timeZone = timeZone;
+  const parts = new Intl.DateTimeFormat("en-GB", opts).formatToParts(d);
+  const map = {};
+  for (const p of parts) map[p.type] = p.value;
+
+  const loc = locale || currentLang || "en";
+  const monthShort = new Intl.DateTimeFormat(loc, { month: "short", ...(timeZone ? { timeZone } : {}) }).format(d);
+  const monthLong = new Intl.DateTimeFormat(loc, { month: "long", ...(timeZone ? { timeZone } : {}) }).format(d);
+  const weekdayLong = new Intl.DateTimeFormat(loc, { weekday: "long", ...(timeZone ? { timeZone } : {}) }).format(d);
+
+  return {
+    yyyy: map.year,
+    mm: map.month,
+    dd: map.day,
+    dNum: String(Number(map.day)),
+    yearNum: Number(map.year),
+    monthNum: Number(map.month),
+    dayNum: Number(map.day),
+    hourNum: Number(map.hour),
+    minNum: Number(map.minute),
+    monthShort,
+    monthLong,
+    weekdayLong
+  };
+}
+
+function formatNexusTimeOnly(d, dt, timeZone) {
+  const is12h = dt.time_format === "12h";
+  const opts = {
+    hour: is12h ? "numeric" : "2-digit",
+    minute: "2-digit",
+    hour12: is12h
+  };
+  if (!is12h) opts.hourCycle = "h23";
+  if (timeZone) opts.timeZone = timeZone;
+  return new Intl.DateTimeFormat(currentLang || "en", opts).format(d);
+}
+
+function formatNexusTimeHHMM(hhmm, overrideSettings = null) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || "").trim());
+  if (!m) return hhmm || "";
+  const dt = overrideSettings ? normalizeDateTimeSettingsClient(overrideSettings) : getEffectiveDateTimeSettings();
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  const sample = new Date(Date.UTC(2026, 2, 25, hh, mm, 0));
+  return formatNexusTimeOnly(sample, dt, "UTC");
+}
+
+function formatNexusDateTime(isoStr, options = {}) {
+  if (!isoStr) return options.mode === "time" ? "" : "—";
   const d = new Date(isoStr);
-  if (isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString(currentLang, { hour: "2-digit", minute: "2-digit" });
+  if (isNaN(d.getTime())) return options.mode === "time" ? "" : "—";
+
+  const dt = options.settings ? normalizeDateTimeSettingsClient(options.settings) : getEffectiveDateTimeSettings();
+  const tz = resolveEffectiveTimeZone(dt);
+  const mode = options.mode || "datetime";
+
+  if (mode === "time") {
+    return formatNexusTimeOnly(d, dt, tz);
+  }
+
+  const p = getCalendarPartsInZone(d, tz, currentLang);
+  const timeStr = formatNexusTimeOnly(d, dt, tz);
+
+  let dateStr = "";
+  const useRelative = options.showRelative !== undefined ? options.showRelative : dt.show_relative_dates;
+  if (useRelative && mode !== "longdate") {
+    const nowP = getCalendarPartsInZone(new Date(), tz, currentLang);
+    const dUtc = Date.UTC(p.yearNum, p.monthNum - 1, p.dayNum);
+    const nowUtc = Date.UTC(nowP.yearNum, nowP.monthNum - 1, nowP.dayNum);
+    const dayDiff = Math.round((dUtc - nowUtc) / 86400000);
+    if (dayDiff === 0) dateStr = t("dtRelativeToday");
+    else if (dayDiff === -1) dateStr = t("dtRelativeYesterday");
+    else if (dayDiff === 1) dateStr = t("dtRelativeTomorrow");
+  }
+
+  if (!dateStr) {
+    if (mode === "longdate") {
+      dateStr = dt.long_date_format === "dddd, MMMM D, YYYY"
+        ? `${p.weekdayLong}, ${p.monthLong} ${p.dNum}, ${p.yyyy}`
+        : `${p.weekdayLong}, ${p.dNum} ${p.monthLong}, ${p.yyyy}`;
+    } else {
+      switch (dt.short_date_format) {
+        case "DD.MM.YYYY": dateStr = `${p.dd}.${p.mm}.${p.yyyy}`; break;
+        case "YYYY-MM-DD": dateStr = `${p.yyyy}-${p.mm}-${p.dd}`; break;
+        case "MM/DD/YYYY": dateStr = `${p.mm}/${p.dd}/${p.yyyy}`; break;
+        case "DD MMM YYYY": dateStr = `${p.dd} ${p.monthShort} ${p.yyyy}`; break;
+        case "MMM D YYYY": dateStr = `${p.monthShort} ${p.dNum} ${p.yyyy}`; break;
+        default: dateStr = `${p.dd}/${p.mm}/${p.yyyy}`; break;
+      }
+    }
+  }
+
+  if (mode === "date" || mode === "longdate") return dateStr;
+  return `${dateStr} ${timeStr}`;
+}
+
+function formatClock(isoStr) {
+  return formatNexusDateTime(isoStr, { mode: "time" });
 }
 
 function formatDateTime(isoStr) {
-  if (!isoStr) return "—";
-  const d = new Date(isoStr);
-  if (isNaN(d.getTime())) return "—";
-  return d.toLocaleString(currentLang, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  return formatNexusDateTime(isoStr, { mode: "datetime" });
 }
 
 function resolveSupportedTag(candidate) {
@@ -156,36 +459,19 @@ async function onSelectLang(tag) {
   renderTabs();
   renderStatusFilter();
   render();
+  if (document.getElementById("masterSettingsModal")?.classList.contains("open")) {
+    if (activeMasterTab === "datetime") renderDateTimePreview();
+    if (activeMasterTab === "automate") renderAutomatePanel();
+    if (activeMasterTab === "scheduler") renderSchedulerPanel();
+    if (activeMasterTab === "status") renderStatusPanel();
+  }
 }
 
 function applyStaticTranslations() {
   document.getElementById("backLink").textContent = t("back");
-  document.getElementById("btnSupport").textContent = t("supportBtn");
-  document.getElementById("issueModalTitle").textContent = t("issueModalTitle");
-  document.getElementById("issueModalSub").textContent = t("issueModalSub");
-  document.getElementById("issueTypeLabel").textContent = t("issueTypeLabel");
-  document.getElementById("optIssueSelect").textContent = t("optIssueSelect");
-  document.getElementById("optIssueBug").textContent = t("optIssueBug");
-  document.getElementById("optIssueFeature").textContent = t("optIssueFeature");
-  document.getElementById("issueTitleLabel").textContent = t("issueTitleLabel");
-  document.getElementById("issueTitleInput").placeholder = t("issueTitlePlaceholder");
-  document.getElementById("issueStep1Label").textContent = t("issueStep1Label");
-  document.getElementById("issueStep1Input").placeholder = t("issueStep1Placeholder");
-  document.getElementById("issueStep2Label").textContent = t("issueStep2Label");
-  document.getElementById("issueStep2Input").placeholder = t("issueStep2Placeholder");
-  document.getElementById("issueStep3Label").textContent = t("issueStep3Label");
-  document.getElementById("issueStep3Input").placeholder = t("issueStep3Placeholder");
-  document.getElementById("issueFeat1Label").textContent = t("issueFeat1Label");
-  document.getElementById("issueFeat1Input").placeholder = t("issueFeat1Placeholder");
-  document.getElementById("issueFeat2Label").textContent = t("issueFeat2Label");
-  document.getElementById("issueFeat2Input").placeholder = t("issueFeat2Placeholder");
-  document.getElementById("issueLogSummary").innerHTML = t("issueLogSummary");
-  const prevOpen = document.getElementById("issueLogPreview").style.display === "block";
-  document.getElementById("btnToggleLogPreview").textContent = t(prevOpen ? "btnHideLogPreview" : "btnShowLogPreview");
-  document.getElementById("issueCancelBtn").textContent = t("issueCancelBtn");
-  document.getElementById("issueCopyOnlyBtn").textContent = t("issueCopyOnlyBtn");
-  document.getElementById("issueSubmitBtn").textContent = t("issueSubmitBtn");
-  validateIssueForm();
+  const prevOpen = document.getElementById("issueLogPreview")?.style.display === "block";
+  const btnPrev = document.getElementById("btnToggleLogPreview");
+  if (btnPrev) btnPrev.textContent = t(prevOpen ? "btnHideLogPreview" : "btnShowLogPreview");
 
   document.getElementById("lblAutoEvent").textContent = t("autoSyncEventLabel");
   renderDryRunPill();
@@ -531,74 +817,6 @@ async function triggerManualSyncFromScheduler() {
   renderSchedulerPanel();
 }
 
-function openIssueModal() {
-  const sel = document.getElementById("issueTypeSelect");
-  if (sel) sel.value = "";
-  for (const id of ["issueTitleInput", "issueStep1Input", "issueStep2Input", "issueStep3Input", "issueFeat1Input", "issueFeat2Input"]) {
-    const el = document.getElementById(id);
-    if (el) el.value = "";
-  }
-  const prev = document.getElementById("issueLogPreview");
-  if (prev) {
-    prev.style.display = "none";
-    prev.textContent = "";
-  }
-  const btnPrev = document.getElementById("btnToggleLogPreview");
-  if (btnPrev) btnPrev.textContent = t("btnShowLogPreview");
-  onIssueTypeChange();
-  document.getElementById("issueModal").classList.add("open");
-}
-
-function closeIssueModal() {
-  document.getElementById("issueModal").classList.remove("open");
-}
-
-function onIssueTypeChange() {
-  const kind = document.getElementById("issueTypeSelect")?.value || "";
-  const bugBox = document.getElementById("issueBugBoxes");
-  const featBox = document.getElementById("issueFeatureBoxes");
-  if (bugBox) bugBox.style.display = kind === "bug" ? "flex" : "none";
-  if (featBox) featBox.style.display = kind === "enhancement" ? "flex" : "none";
-  validateIssueForm();
-}
-
-function validateIssueForm() {
-  const kind = document.getElementById("issueTypeSelect")?.value || "";
-  const title = (document.getElementById("issueTitleInput")?.value || "").trim();
-  const msgEl = document.getElementById("issueValidationMsg");
-  const copyBtn = document.getElementById("issueCopyOnlyBtn");
-  const subBtn = document.getElementById("issueSubmitBtn");
-
-  let ok = Boolean(kind) && title.length > 0;
-  let missingReason = "";
-
-  if (!kind) {
-    missingReason = t("issueValSelectType");
-  } else if (!title) {
-    missingReason = t("issueValEnterTitle");
-  } else if (kind === "bug") {
-    const s1 = (document.getElementById("issueStep1Input")?.value || "").trim();
-    const s2 = (document.getElementById("issueStep2Input")?.value || "").trim();
-    const s3 = (document.getElementById("issueStep3Input")?.value || "").trim();
-    if (!s1 || !s2 || !s3) {
-      ok = false;
-      missingReason = t("issueValFillBug");
-    }
-  } else if (kind === "enhancement") {
-    const f1 = (document.getElementById("issueFeat1Input")?.value || "").trim();
-    const f2 = (document.getElementById("issueFeat2Input")?.value || "").trim();
-    if (!f1 || !f2) {
-      ok = false;
-      missingReason = t("issueValFillFeat");
-    }
-  }
-
-  if (msgEl) msgEl.textContent = ok ? t("issueValReady") : missingReason;
-  if (copyBtn) copyBtn.disabled = !ok;
-  if (subBtn) subBtn.disabled = !ok;
-  return ok;
-}
-
 async function fetchAnonymizedLogText() {
   const res = await apiFetch("api/logs/anonymized");
   if (!res || !res.ok) return t("logFetchError");
@@ -621,87 +839,20 @@ async function toggleIssueLogPreview() {
   prev.textContent = await fetchAnonymizedLogText();
 }
 
-async function composeIssueMarkdownAndTitle() {
-  const NL = String.fromCharCode(10);
-  const kind = document.getElementById("issueTypeSelect").value;
-  const titleInput = document.getElementById("issueTitleInput").value.trim();
-  const prefix = kind === "enhancement" ? "[Feature] " : "[Bug] ";
-  const finalTitle = titleInput.startsWith("[") ? titleInput : (prefix + titleInput);
-
-  let detailsSection = "";
-  if (kind === "enhancement") {
-    const f1 = document.getElementById("issueFeat1Input").value.trim();
-    const f2 = document.getElementById("issueFeat2Input").value.trim();
-    detailsSection = [
-      "### Feature Request",
-      "**1. Requested feature:**",
-      f1,
-      "",
-      "**2. Problem solved & expected behavior:**",
-      f2
-    ].join(NL);
-  } else {
-    const s1 = document.getElementById("issueStep1Input").value.trim();
-    const s2 = document.getElementById("issueStep2Input").value.trim();
-    const s3 = document.getElementById("issueStep3Input").value.trim();
-    detailsSection = [
-      "### Bug Report",
-      "**1. What did you do?**",
-      s1,
-      "",
-      "**2. What did you expect to happen?**",
-      s2,
-      "",
-      "**3. What happened instead?**",
-      s3
-    ].join(NL);
+async function copyDiagnosticsReport() {
+  const btn = document.getElementById("btnCopyDiagnostics");
+  if (btn) btn.disabled = true;
+  try {
+    const anonLog = await fetchAnonymizedLogText();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(anonLog);
+    }
+    setActionStatus(`✓ ${t("githubDiagCopiedToast")}`, "ok", false);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
   }
-
-  const anonLog = await fetchAnonymizedLogText();
-  const body = [
-    detailsSection,
-    "",
-    "### Screenshots (Optional)",
-    "_Drag and drop any screenshots directly here if helpful._",
-    "",
-    "### Anonymized Diagnostic Log (24h)",
-    "> Please review the entire report and anonymized log below before submitting.",
-    "",
-    "```text",
-    anonLog.slice(0, 3800),
-    "```"
-  ].join(NL);
-
-  return { kind, finalTitle, body };
-}
-
-async function copyIssueReportOnly() {
-  if (!validateIssueForm()) return;
-  const { body } = await composeIssueMarkdownAndTitle();
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    await navigator.clipboard.writeText(body);
-  }
-  setActionStatus("✓ " + t("issueCopiedOnlyToast"), "ok", false);
-}
-
-async function submitGitHubIssue() {
-  if (!validateIssueForm()) return;
-  const { kind, finalTitle, body } = await composeIssueMarkdownAndTitle();
-  const label = kind === "enhancement" ? "enhancement" : "bug";
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    try { await navigator.clipboard.writeText(body); } catch (_) {}
-  }
-  const maxUrlBody = 3200;
-  const urlBody = body.length > maxUrlBody
-    ? body.slice(0, maxUrlBody) + "\n```\n\n_(Full report + anonymized log copied to clipboard — paste above if truncated.)_"
-    : body;
-  const url = new URL("https://github.com/spaceabovethetrees/nexus-silo-plugin/issues/new");
-  url.searchParams.set("title", finalTitle);
-  url.searchParams.set("labels", label);
-  url.searchParams.set("body", urlBody);
-  setActionStatus("✓ " + t("issueCopiedOpenToast"), "ok", false);
-  window.open(url.toString(), "_blank", "noopener,noreferrer");
-  closeIssueModal();
 }
 
 function getCredentialEntry(id) {
@@ -2262,11 +2413,6 @@ document.addEventListener("keydown", ev => {
       closeEmojiPickerPopover();
       return;
     }
-    const rnModal = document.getElementById("releaseNotesModal");
-    if (rnModal && rnModal.classList.contains("open")) {
-      closeReleaseNotesModal();
-      return;
-    }
     closeDiscoverPopover();
     closeMasterSettingsModal();
     closePosterModal();
@@ -2937,21 +3083,24 @@ function renderReleaseNotes(md) {
   }).join("");
 }
 
-async function openReleaseNotesModal() {
-  const modal = document.getElementById("releaseNotesModal");
-  const bodyEl = document.getElementById("releaseNotesBody");
-  const badgeEl = document.getElementById("releaseNotesVersionBadge");
-  if (!modal || !bodyEl) return;
+let whatsNewLoadedVersion = "";
 
+async function loadWhatsNewSection() {
+  const bodyEl = document.getElementById("whatsNewBody");
+  const badgeEl = document.getElementById("whatsNewVersionBadge");
+  if (!bodyEl) return;
+
+  const activeVer = state.plugin_version ? `v${String(state.plugin_version).replace(/^v/i, "")}` : "";
   if (badgeEl) {
-    const activeVer = state.plugin_version ? `v${String(state.plugin_version).replace(/^v/i, "")}` : "";
     badgeEl.textContent = activeVer;
     badgeEl.style.display = activeVer ? "inline-flex" : "none";
   }
 
-  bodyEl.innerHTML = `<div class="rn-empty">Loading release notes...</div>`;
-  modal.classList.add("open");
+  if (whatsNewLoadedVersion && whatsNewLoadedVersion === activeVer && bodyEl.innerHTML.trim() && !bodyEl.querySelector(".rn-empty")) {
+    return;
+  }
 
+  bodyEl.innerHTML = `<div class="rn-empty">${spinnerHTML()} Loading release notes...</div>`;
   try {
     const res = await apiFetch("api/changelog");
     if (!res.ok) {
@@ -2959,19 +3108,16 @@ async function openReleaseNotesModal() {
       return;
     }
     const data = await res.json();
-    if (badgeEl && data && data.version) {
-      badgeEl.textContent = `v${String(data.version).replace(/^v/i, "")}`;
+    const resolvedVer = data && data.version ? `v${String(data.version).replace(/^v/i, "")}` : activeVer;
+    if (badgeEl && resolvedVer) {
+      badgeEl.textContent = resolvedVer;
       badgeEl.style.display = "inline-flex";
     }
+    whatsNewLoadedVersion = resolvedVer;
     bodyEl.innerHTML = renderReleaseNotes(data && data.markdown ? data.markdown : "");
   } catch (_) {
     bodyEl.innerHTML = `<div class="rn-empty">Failed to load release notes.</div>`;
   }
-}
-
-function closeReleaseNotesModal() {
-  const modal = document.getElementById("releaseNotesModal");
-  if (modal) modal.classList.remove("open");
 }
 
 // --- Front-Page Search, Discover & Like Popover ---
@@ -4039,20 +4185,196 @@ function closeEmojiPickerPopover() {
   activeEmojiPickerPrefix = null;
 }
 
+function populateGracePeriodSelectOptions() {
+  const sel = document.getElementById("watchedGraceSelect");
+  if (!sel) return;
+  const prev = sel.value;
+  const opts = [
+    ["0", t("automateGraceInstant")],
+    ["5", t("automateGraceMinutes", { count: 5 })],
+    ["10", t("automateGraceMinutes", { count: 10 })],
+    ["15", t("automateGraceMinutes", { count: 15 })],
+    ["20", t("automateGraceMinutes", { count: 20 })],
+    ["30", t("automateGraceMinutes", { count: 30 })],
+    ["45", t("automateGraceMinutes", { count: 45 })],
+    ["60", t("automateGraceHour1")],
+    ["120", t("automateGraceHours", { count: 2 })],
+    ["180", t("automateGraceHours", { count: 3 })],
+    ["360", t("automateGraceHours", { count: 6 })],
+    ["720", t("automateGraceHours", { count: 12 })],
+    ["1440", t("automateGraceHours", { count: 24 })],
+    ["2880", t("automateGraceHours", { count: 48 })],
+    ["4320", t("automateGraceHours", { count: 72 })]
+  ];
+  sel.innerHTML = opts.map(([val, lbl]) => `<option value="${val}">${escapeHtml(lbl)}</option>`).join("");
+  if (prev !== "" && opts.some(([v]) => v === prev)) {
+    sel.value = prev;
+  }
+}
+
+function getAllIANATimezones() {
+  const fallback = [
+    "UTC", "Africa/Cairo", "Africa/Johannesburg", "America/Anchorage", "America/Argentina/Buenos_Aires",
+    "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Mexico_City", "America/New_York",
+    "America/Phoenix", "America/Sao_Paulo", "America/Toronto", "Asia/Bangkok", "Asia/Dubai", "Asia/Hong_Kong",
+    "Asia/Kolkata", "Asia/Seoul", "Asia/Shanghai", "Asia/Singapore", "Asia/Tokyo", "Australia/Melbourne",
+    "Australia/Sydney", "Europe/Amsterdam", "Europe/Athens", "Europe/Berlin", "Europe/Brussels",
+    "Europe/Copenhagen", "Europe/Dublin", "Europe/Helsinki", "Europe/Istanbul", "Europe/Lisbon",
+    "Europe/London", "Europe/Madrid", "Europe/Oslo", "Europe/Paris", "Europe/Prague", "Europe/Rome",
+    "Europe/Stockholm", "Europe/Vienna", "Europe/Warsaw", "Europe/Zurich", "Pacific/Auckland", "Pacific/Honolulu"
+  ];
+  try {
+    if (typeof Intl.supportedValuesOf === "function") {
+      const list = Intl.supportedValuesOf("timeZone");
+      if (Array.isArray(list) && list.length > 0) return list;
+    }
+  } catch (_) {}
+  return fallback;
+}
+
+function populateTimezoneDropdown(selectedTz) {
+  const sel = document.getElementById("dtTimezoneSelect");
+  if (!sel) return;
+  let browserTz = "";
+  try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) {}
+  const autoLabel = browserTz ? `${t("dtTimezoneAuto")} (${browserTz})` : t("dtTimezoneAuto");
+  const zones = getAllIANATimezones();
+  const cur = String(selectedTz || "auto").trim() || "auto";
+  const opts = [`<option value="auto" ${cur === "auto" ? "selected" : ""}>${escapeHtml(autoLabel)}</option>`];
+  const seen = new Set(["auto"]);
+  if (cur !== "auto" && !zones.includes(cur)) {
+    zones.unshift(cur);
+  }
+  for (const z of zones) {
+    if (seen.has(z)) continue;
+    seen.add(z);
+    opts.push(`<option value="${escapeHtml(z)}" ${cur === z ? "selected" : ""}>${escapeHtml(z.replace(/_/g, " "))}</option>`);
+  }
+  sel.innerHTML = opts.join("");
+}
+
+function readDateTimeSettingsFromUI() {
+  return normalizeDateTimeSettingsClient({
+    timezone: document.getElementById("dtTimezoneSelect")?.value || "auto",
+    first_day_of_week: document.getElementById("dtFirstDaySelect")?.value || "monday",
+    time_format: document.getElementById("dtTimeFormatSelect")?.value || "24h",
+    short_date_format: document.getElementById("dtShortDateSelect")?.value || "DD/MM/YYYY",
+    long_date_format: document.getElementById("dtLongDateSelect")?.value || "dddd, D MMMM, YYYY",
+    show_relative_dates: Boolean(document.getElementById("dtShowRelativeChk")?.checked)
+  });
+}
+
+function renderDateTimePreview() {
+  const dt = dateTimeDraft ? normalizeDateTimeSettingsClient(dateTimeDraft) : getEffectiveDateTimeSettings();
+  const nowIso = new Date().toISOString();
+  const tzBadge = document.getElementById("dtPreviewTzBadge");
+  if (tzBadge) {
+    let browserTz = "";
+    try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) {}
+    tzBadge.textContent = dt.timezone === "auto"
+      ? (browserTz ? `${t("dtTimezoneAuto")} (${browserTz})` : t("dtTimezoneAuto"))
+      : dt.timezone;
+  }
+  setTextById("dtPreviewShortVal", formatNexusDateTime(nowIso, { mode: "datetime", settings: dt }));
+  setTextById("dtPreviewLongVal", formatNexusDateTime(nowIso, { mode: "longdate", settings: dt }));
+  const qStart = state?.automate_config?.pause_start_local || "15:00";
+  const qEnd = state?.automate_config?.pause_end_local || "00:00";
+  setTextById("dtPreviewQuietVal", `${formatNexusTimeHHMM(qStart, dt)} – ${formatNexusTimeHHMM(qEnd, dt)}`);
+}
+
+function populateDateTimeSettingsUI() {
+  const dt = getEffectiveDateTimeSettings();
+  populateTimezoneDropdown(dt.timezone);
+  const fDay = document.getElementById("dtFirstDaySelect");
+  if (fDay) fDay.value = dt.first_day_of_week;
+  const tFmt = document.getElementById("dtTimeFormatSelect");
+  if (tFmt) tFmt.value = dt.time_format;
+  const sFmt = document.getElementById("dtShortDateSelect");
+  if (sFmt) sFmt.value = dt.short_date_format;
+  const lFmt = document.getElementById("dtLongDateSelect");
+  if (lFmt) lFmt.value = dt.long_date_format;
+  const relChk = document.getElementById("dtShowRelativeChk");
+  if (relChk) relChk.checked = dt.show_relative_dates !== false;
+  renderDateTimePreview();
+}
+
+function onDateTimeInputChange() {
+  dateTimeDraft = readDateTimeSettingsFromUI();
+  dateTimeDirty = true;
+  renderDateTimePreview();
+}
+
+function refreshAllVisibleTimestamps() {
+  renderKPIs();
+  renderPersonalOverview();
+  renderSchedulerPanel();
+  renderStatusPanel();
+  renderAutomateToolbarStatusBadges();
+  renderAutomateLastRunSummary();
+  if (activeAutomateSubTab === "history") renderAutomateHistoryTab();
+  if (activeAutomateSubTab === "lab") renderAutomateLabTab();
+}
+
 function applyMasterSettingsTranslations() {
   setTextById("masterTabGeneral", t("masterTabGeneral"));
+  setTextById("masterTabDateTime", t("masterTabDateTime"));
+  setTextById("masterTabUiLanguage", t("masterTabUiLanguage"));
   setTextById("masterTabPoster", t("masterTabPoster"));
   setTextById("masterTabTmdb", t("masterTabTmdb"));
   setTextById("masterTabAutomate", t("masterTabAutomate"));
   setTextById("masterTabScheduler", t("masterTabScheduler"));
   setTextById("masterTabStatus", t("masterTabStatus"));
+  setTextById("masterTabWhatsNew", t("masterTabWhatsNew"));
+  setTextById("masterTabGithub", t("masterTabGithub"));
   setTextById("masterTabAbout", t("masterTabAbout"));
+
   setTextById("generalPanelTitle", t("generalPanelTitle"));
   setTextById("generalPanelSub", t("generalPanelSub"));
   setTextById("generalDebugTitle", t("generalDebugTitle"));
   setTextById("generalDebugDesc", t("generalDebugDesc"));
   setTextById("generalDryRunTitle", t("generalDryRunTitle"));
   setTextById("generalDryRunDesc", t("generalDryRunDesc"));
+
+  setTextById("dateTimePanelTitle", t("dateTimePanelTitle"));
+  setTextById("dateTimePanelSub", t("dateTimePanelSub"));
+  setTextById("dtPreviewTitle", t("dtPreviewTitle"));
+  setTextById("dtPreviewShortLbl", t("dtPreviewShortLbl"));
+  setTextById("dtPreviewLongLbl", t("dtPreviewLongLbl"));
+  setTextById("dtPreviewQuietLbl", t("dtPreviewQuietLbl"));
+  setTextById("lblDtTimezone", t("dtTimezoneLbl"));
+  setTextById("lblDtFirstDay", t("dtFirstDayLbl"));
+  setTextById("optDtMonday", t("dtMonday"));
+  setTextById("optDtSunday", t("dtSunday"));
+  setTextById("lblDtTimeFormat", t("dtTimeFormatLbl"));
+  setTextById("optDtTime24h", t("dtTime24hOpt"));
+  setTextById("optDtTime12h", t("dtTime12hOpt"));
+  setTextById("lblDtShortDate", t("dtShortDateLbl"));
+  setTextById("lblDtLongDate", t("dtLongDateLbl"));
+  setTextById("lblDtRelativeDates", t("dtRelativeLbl"));
+  setTextById("dtShowRelativeDesc", t("dtRelativeDesc"));
+  setTextById("dtTimezoneNote", t("dtTimezoneNote"));
+
+  setTextById("uiLangPanelTitle", t("uiLangPanelTitle"));
+  setTextById("uiLangPanelSub", t("uiLangPanelSub"));
+  setTextById("lblUiLanguageSelect", t("uiLangSelectLbl"));
+  setTextById("uiLangInstantHint", t("uiLangInstantHint"));
+
+  setTextById("whatsNewTitle", t("whatsNewTitle"));
+  setTextById("whatsNewSub", t("whatsNewSub"));
+
+  setTextById("githubPanelTitle", t("githubPanelTitle"));
+  setTextById("githubPanelSub", t("githubPanelSub"));
+  setTextById("githubLinksTitle", t("githubLinksTitle"));
+  setTextById("githubLinksSub", t("githubLinksSub"));
+  setTextById("githubRepoLink", `${t("githubRepoBtn")} ↗`);
+  setTextById("githubBugLink", `${t("optIssueBug")} ↗`);
+  setTextById("githubFeatureLink", `${t("optIssueFeature")} ↗`);
+  setTextById("githubDiagTitle", t("githubDiagTitle"));
+  setTextById("githubDiagBadge", t("githubDiagBadge"));
+  setTextById("githubDiagDesc", t("githubDiagDesc"));
+  setTextById("btnCopyDiagnostics", t("githubCopyDiagBtn"));
+  const prevOpen = document.getElementById("issueLogPreview")?.style.display === "block";
+  setTextById("btnToggleLogPreview", t(prevOpen ? "btnHideLogPreview" : "btnShowLogPreview"));
 
   setTextById("automatePanelTitle", t("automatePanelTitle"));
   setTextById("automatePanelSub", t("automatePanelSub"));
@@ -4124,6 +4446,7 @@ function applyMasterSettingsTranslations() {
   setTextById("labSimTitle", t("automateLabSimTitle"));
   setTextById("lblLabSimList", t("automateLabSimListLbl"));
   setTextById("btnLabRunWatchdog", t("automateLabRunWatchdogBtn"));
+  setTextById("btnLabClearSimulated", t("automateLabClearSimulatedBtn"));
   setTextById("labCleanupTitle", t("automateLabCleanupTitle"));
   setTextById("labCleanupDesc", t("automateLabCleanupDesc"));
   setTextById("btnLabDeleteList", t("automateLabDeleteListBtn"));
@@ -4172,8 +4495,8 @@ function applyMasterSettingsTranslations() {
   setTextById("aboutBrandTitle", t("aboutBrandTitle"));
   setTextById("aboutArchNote", t("aboutArchNote"));
   setTextById("aboutGithubLink", `${t("aboutGithubBtn")} ↗`);
-  setTextById("aboutReleaseNotesBtn", t("aboutReleaseNotesBtn"));
-  setTextById("aboutIssuesLink", `${t("aboutIssuesBtn")} ↗`);
+  setTextById("aboutReleaseNotesBtn", t("masterTabWhatsNew"));
+  setTextById("aboutIssuesLink", t("masterTabGithub"));
   setTextById("aboutLicenseLbl", t("aboutLicenseLbl"));
   setTextById("aboutLicenseText", t("aboutLicenseText"));
   setTextById("aboutNoticeLbl", t("aboutNoticeLbl"));
@@ -4186,8 +4509,10 @@ function applyMasterSettingsTranslations() {
   setTextById("aboutAckTwemoji", t("aboutAckTwemoji"));
   setTextById("aboutAckImaging", t("aboutAckImaging"));
 
+  populateGracePeriodSelectOptions();
   populateAboutPanel();
   renderGeneralPanel();
+  populateDateTimeSettingsUI();
   populateTMDBSettingsUI();
   renderStatusPanel();
   updateMasterFooterButtons();
@@ -4195,7 +4520,6 @@ function applyMasterSettingsTranslations() {
 
 function applyPosterStudioTranslations() {
   setTextById("masterSettingsTitle", t("masterSettingsTitle"));
-  setTextById("masterSettingsSub", t("masterSettingsSub"));
   setTextById("masterTabPoster", t("masterTabPoster"));
   setTextById("btnRegenerateAllPosters", t("regenAllPostersBtn"));
   setTextById("lblMasterPosterEnabled", t("masterPosterEnabledLbl"));
@@ -5331,23 +5655,28 @@ function refreshStudioPreview(prefix, immediate = false) {
 function updateMasterFooterButtons() {
   const saveBtn = document.getElementById("btnMasterSettingsSave");
   const cancelBtn = document.getElementById("btnMasterSettingsCancel");
-  const showSave = activeMasterTab === "poster" || activeMasterTab === "tmdb";
+  const showSave = activeMasterTab === "poster" || activeMasterTab === "tmdb" || activeMasterTab === "datetime";
   if (saveBtn) saveBtn.classList.toggle("hidden", !showSave);
   if (cancelBtn) cancelBtn.textContent = showSave ? t("cancelBtn") : t("logClose");
 }
 
 function switchMasterTab(tab) {
-  const valid = ["general", "poster", "tmdb", "automate", "scheduler", "status", "about"].includes(tab) ? tab : "poster";
+  const validTabs = ["general", "datetime", "uilanguage", "poster", "tmdb", "automate", "scheduler", "status", "whatsnew", "github", "about"];
+  const valid = validTabs.includes(tab) ? tab : "poster";
   activeMasterTab = valid;
   closeEmojiPickerPopover();
 
   const tabMap = {
     general: ["masterTabGeneral", "masterPanelGeneral"],
+    datetime: ["masterTabDateTime", "masterPanelDateTime"],
+    uilanguage: ["masterTabUiLanguage", "masterPanelUiLanguage"],
     poster: ["masterTabPoster", "masterPanelPoster"],
     tmdb: ["masterTabTmdb", "masterPanelTmdb"],
     automate: ["masterTabAutomate", "masterPanelAutomate"],
     scheduler: ["masterTabScheduler", "masterPanelScheduler"],
     status: ["masterTabStatus", "masterPanelStatus"],
+    whatsnew: ["masterTabWhatsNew", "masterPanelWhatsNew"],
+    github: ["masterTabGithub", "masterPanelGithub"],
     about: ["masterTabAbout", "masterPanelAbout"]
   };
   for (const [key, [btnId, panelId]] of Object.entries(tabMap)) {
@@ -5356,6 +5685,7 @@ function switchMasterTab(tab) {
     document.getElementById(panelId)?.classList.toggle("hidden", !isAct);
   }
   if (valid === "general") renderGeneralPanel();
+  if (valid === "datetime") populateDateTimeSettingsUI();
   if (valid === "tmdb") populateTMDBSettingsUI();
   if (valid === "automate") {
     renderAutomatePanel();
@@ -5365,6 +5695,7 @@ function switchMasterTab(tab) {
   }
   if (valid === "scheduler") renderSchedulerPanel();
   if (valid === "status") renderStatusPanel();
+  if (valid === "whatsnew") loadWhatsNewSection();
   if (valid === "about") populateAboutPanel();
   updateMasterFooterButtons();
 }
@@ -5765,7 +6096,7 @@ async function saveAutomateWatchedConfig() {
   const btn = document.getElementById("btnSaveWatchedConfig");
   const mode = (document.getElementById("watchedModeSelect")?.value || "admin_only").trim();
   const selProf = (document.getElementById("watchedProfileSelect")?.value || "").trim();
-  const graceHours = Number(document.getElementById("watchedGraceSelect")?.value ?? 24);
+  const graceMinutes = Number(document.getElementById("watchedGraceSelect")?.value ?? 1440);
   if (btn) btn.disabled = true;
   try {
     const res = await apiFetch("api/automate/config", {
@@ -5775,7 +6106,8 @@ async function saveAutomateWatchedConfig() {
         automate_watched: {
           mode,
           selected_profile_id: selProf,
-          grace_period_hours: graceHours
+          grace_period_minutes: graceMinutes,
+          grace_period_hours: Math.floor(graceMinutes / 60)
         }
       })
     });
@@ -5840,8 +6172,14 @@ function populateArrConfigUI() {
   const ws = state?.automate_watched || {};
   const wMode = document.getElementById("watchedModeSelect");
   if (wMode) wMode.value = ws.mode || "admin_only";
+  populateGracePeriodSelectOptions();
   const wGrace = document.getElementById("watchedGraceSelect");
-  if (wGrace) wGrace.value = String(typeof ws.grace_period_hours === "number" ? ws.grace_period_hours : 24);
+  if (wGrace) {
+    const mins = typeof ws.grace_period_minutes === "number"
+      ? ws.grace_period_minutes
+      : (typeof ws.grace_period_hours === "number" ? ws.grace_period_hours * 60 : 1440);
+    wGrace.value = String(mins);
+  }
   onWatchedModeChange(ws.mode || "admin_only");
 
   const disableCard = document.getElementById("automateDisableGlobalCard");
@@ -6175,6 +6513,7 @@ function renderAutomateLastRunSummary() {
   }).join("") : "";
 
   const errBanner = run.error ? `<div class="automate-summary-err">${escapeHtml(run.error)}</div>` : "";
+  const noticeBanner = (!run.error && run.notice) ? `<div class="automate-summary-notice">${escapeHtml(run.notice)}</div>` : "";
 
   box.innerHTML = `
     <div class="automate-summary-head">
@@ -6186,6 +6525,7 @@ function renderAutomateLastRunSummary() {
       <span class="automate-summary-meta">${escapeHtml(totalsText)}</span>
     </div>
     ${errBanner}
+    ${noticeBanner}
     ${listRows ? `<div class="automate-summary-list">${listRows}</div>` : ""}
   `;
 }
@@ -6216,10 +6556,15 @@ async function runAutomateNow() {
     renderAutomateListsTab();
     const sum = data && (data.summary || data.last_automate_run);
     const ordered = Number(sum?.total_ordered || 0);
-    const msg = sum?.dry_run
-      ? t("automateRunCompletedDry", { count: ordered })
-      : t("automateRunCompletedLive", { count: ordered });
-    setActionStatus(`✓ ${msg}`, "ok", false);
+    const notice = String(data?.notice || sum?.notice || "").trim();
+    if (ordered === 0 && notice) {
+      setActionStatus(notice, "warn", false);
+    } else {
+      const msg = sum?.dry_run
+        ? t("automateRunCompletedDry", { count: ordered })
+        : t("automateRunCompletedLive", { count: ordered });
+      setActionStatus(`✓ ${msg}`, "ok", false);
+    }
     if (document.getElementById("logsModal")?.classList.contains("open")) {
       await loadLogs();
     }
@@ -6491,12 +6836,31 @@ function buildAutomateLiveStatusBoxHTML(rule) {
     ? `<div class="automate-order-chips">${orders.map(formatOrderChipLabel).join("")}</div>`
     : "";
 
+  let readyCnt = 0;
+  let pendingDelCnt = 0;
+  let watchedDeletedCnt = 0;
+  for (const o of orders) {
+    const st = String(o.status || "").toLowerCase();
+    if (st === "complete" || st === "complete_unmatched") readyCnt++;
+    else if (st === "pending_delete") pendingDelCnt++;
+    else if (st === "deleted") watchedDeletedCnt++;
+  }
+  const breakdownParts = [];
+  if (readyCnt > 0) breakdownParts.push(t("automateStatusReadyCount", { count: readyCnt }));
+  if (pendingDelCnt > 0) breakdownParts.push(t("automateStatusPendingDelCount", { count: pendingDelCnt }));
+  if (watchedDeletedCnt > 0) breakdownParts.push(t("automateStatusWatchedDeletedCount", { count: watchedDeletedCnt }));
+  if (activeCount > 0) breakdownParts.push(t("automateStatusActiveCount", { count: activeCount }));
+  const breakdownStr = breakdownParts.join(" · ");
+
   return `
     <div id="automateLiveStatus-${listId}" class="automate-live-status-box ${boxCls}">
       <div class="automate-live-status-top">
         <span class="automate-live-status-msg">${showSpinner ? `${spinnerHTML()} ` : ""}${escapeHtml(statusMsg)}</span>
-        <span class="badge automate-live-complete-pill">${escapeHtml(t("automateCompleteCounter", { done: completeCount, limit: dailyLimit }))}</span>
+        <div class="automate-live-status-pills">
+          <span class="badge automate-live-complete-pill" title="${escapeHtml(breakdownStr)}">${escapeHtml(t("automateCompleteCounter", { done: completeCount, limit: dailyLimit }))}</span>
+        </div>
       </div>
+      ${breakdownStr ? `<div class="automate-live-breakdown">${escapeHtml(breakdownStr)}</div>` : ""}
       ${progressHTML}
       ${completeBannerHTML}
       ${chipsHTML}
@@ -6747,10 +7111,16 @@ function renderAutomateListsTab() {
           </div>
         </div>
         <div class="automate-rule-footer" style="margin-top:8px;">
-          <label class="chk-row">
-            <input type="checkbox" id="autoDeleteWatched-${lid}" ${rule.automate_delete_watched ? "checked" : ""} />
-            <span>${escapeHtml(t("automateDeleteWatchedLbl"))}</span>
-          </label>
+          <div class="automate-rule-checks">
+            <label class="chk-row">
+              <input type="checkbox" id="autoDeleteWatched-${lid}" ${rule.automate_delete_watched ? "checked" : ""} />
+              <span>${escapeHtml(t("automateDeleteWatchedLbl"))}</span>
+            </label>
+            <label class="chk-row">
+              <input type="checkbox" id="autoUnmonitorCompleted-${lid}" ${rule.automate_unmonitor_completed !== false ? "checked" : ""} />
+              <span>${escapeHtml(t("automateUnmonitorCompletedLbl"))}</span>
+            </label>
+          </div>
           <div class="automate-toolbar-right">
             <button type="button" id="btnAutoPreview-${lid}" class="sm" onclick="openCandidatePreviewModal(${lid})">
               ${escapeHtml(t("automatePreviewBtn"))}
@@ -6790,6 +7160,7 @@ async function saveAutomateListRule(listId) {
     const yearMinVal = Math.max(0, Math.round(Number(document.getElementById(`autoYearMin-${listId}`)?.value || 0) || 0));
     const yearMaxVal = Math.max(0, Math.round(Number(document.getElementById(`autoYearMax-${listId}`)?.value || 0) || 0));
     const delWatched = Boolean(document.getElementById(`autoDeleteWatched-${listId}`)?.checked);
+    const unmonitorCompleted = Boolean(document.getElementById(`autoUnmonitorCompleted-${listId}`)?.checked);
 
     const res = await apiFetch("api/automate/rule", {
       method: "PUT",
@@ -6808,6 +7179,7 @@ async function saveAutomateListRule(listId) {
         automate_year_min: yearMinVal,
         automate_year_max: yearMaxVal,
         automate_delete_watched: delWatched,
+        automate_unmonitor_completed: unmonitorCompleted,
         configure: true
       })
     });
@@ -7030,6 +7402,30 @@ async function labRunWatchdogNow() {
   await labSimulate("run_watchdog");
 }
 
+async function labClearSimulatedData() {
+  if (!state || !state.is_prerelease) return;
+  const btn = document.getElementById("btnLabClearSimulated");
+  const resEl = document.getElementById("labSimResultText");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("api/automate/lab/clear-simulated", { method: "POST" });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const total = Number(data?.orders_purged || 0) + Number(data?.history_purged || 0);
+    await loadState(false, { skipJobPollKick: true });
+    renderAutomateListsTab();
+    renderAutomateLabTab();
+    if (activeAutomateSubTab === "history") renderAutomateHistoryTab();
+    const msg = t("automateLabClearedSimulatedToast", { count: total });
+    if (resEl) resEl.textContent = msg;
+    setActionStatus(`✓ ${msg}`, "ok", false);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function openBetaDeleteFromLab() {
   const listId = Number(document.getElementById("labDeleteListSelect")?.value || 0);
   if (!listId) return;
@@ -7203,8 +7599,8 @@ function formatStatusTimestampParts(isoStr) {
   const d = new Date(isoStr);
   if (isNaN(d.getTime())) return { time: "—", date: "—" };
   return {
-    time: d.toLocaleTimeString(currentLang, { hour: "2-digit", minute: "2-digit" }),
-    date: d.toLocaleDateString(currentLang, { day: "2-digit", month: "short", year: "numeric" })
+    time: formatNexusDateTime(isoStr, { mode: "time" }),
+    date: formatNexusDateTime(isoStr, { mode: "date", showRelative: false })
   };
 }
 
@@ -7307,7 +7703,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.4.0-beta.6").trim();
+  const rawVer = String(state.plugin_version || "1.5.0-beta.1").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }
@@ -7438,6 +7834,8 @@ function openMasterSettingsModal(initialTab = "poster") {
   closeArtworkSearchPopover("master");
   tmdbDraft = { ...getEffectiveTMDBSettings() };
   tmdbDirty = false;
+  dateTimeDraft = { ...normalizeDateTimeSettingsClient(state?.date_time_settings) };
+  dateTimeDirty = false;
   closeEmojiPickerPopover();
   applyPosterStudioTranslations();
   applyMasterSettingsTranslations();
@@ -7487,6 +7885,8 @@ function closeMasterSettingsModal() {
   } else {
     tmdbDraft = null;
   }
+  dateTimeDraft = null;
+  dateTimeDirty = false;
 }
 
 async function saveMasterSettings() {
@@ -7494,6 +7894,29 @@ async function saveMasterSettings() {
   if (btn) btn.disabled = true;
   try {
     let savedPoster = false;
+    let savedDateTime = false;
+    if (dateTimeDirty || activeMasterTab === "datetime") {
+      const dtPayload = readDateTimeSettingsFromUI();
+      const dtRes = await apiFetch("api/settings/datetime", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dtPayload)
+      });
+      if (!dtRes.ok) {
+        setActionStatus(await dtRes.text(), "err", false);
+        return;
+      }
+      const dtData = await dtRes.json();
+      if (dtData && dtData.date_time_settings) {
+        state.date_time_settings = dtData.date_time_settings;
+      } else {
+        state.date_time_settings = dtPayload;
+      }
+      dateTimeDraft = null;
+      dateTimeDirty = false;
+      savedDateTime = true;
+    }
+
     if (tmdbDirty || activeMasterTab === "tmdb") {
       const tmdbPayload = getEffectiveTMDBSettings();
       const tRes = await apiFetch("api/tmdb/settings", {
@@ -7548,6 +7971,9 @@ async function saveMasterSettings() {
     }
 
     closeMasterSettingsModal();
+    if (savedDateTime) {
+      refreshAllVisibleTimestamps();
+    }
     if (savedPoster) {
       patchAllActiveCardPosters();
       startJobPolling();
@@ -7721,6 +8147,7 @@ async function savePosterModal() {
 }
 
 async function init() {
+  initSafariSessionKeepAlive();
   try {
     const [idxRes, enRes] = await Promise.all([apiFetch("locales/index.json"), apiFetch("locales/en.json")]);
     if (idxRes.ok) availableLocales = await idxRes.json();

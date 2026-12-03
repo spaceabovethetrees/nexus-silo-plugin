@@ -28,10 +28,7 @@
           <span id="lblAutoEvent"></span>
           <button type="button" id="swAutoEvent" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleAutoEvent()"></button>
         </div>
-        <button id="btnSupport" class="sm" onclick="openIssueModal()">GitHub / Issues</button>
         <button id="btnLogs" class="sm" onclick="openLogsModal()">Logs</button>
-        <button id="openReleaseNotesBtn" type="button" class="btn btn-secondary sm" onclick="openReleaseNotesModal()">Release Notes</button>
-        <select id="langSelect" class="lang-select" aria-label="Language" onchange="onSelectLang(this.value)"></select>
       </div>
     </div>
   </header>
@@ -265,86 +262,12 @@
     </div>
   </div>
 
-  <!-- GitHub Issue Reporting Modal -->
-  <div id="issueModal" class="modal-backdrop" onclick="if(event.target===this) closeIssueModal()">
-    <div class="modal" role="dialog" aria-modal="true">
-      <div class="modal-header">
-        <div>
-          <strong id="issueModalTitle">Report Bug or Request Feature</strong>
-          <div id="issueModalSub" class="modal-subtitle">Prepares an issue on GitHub (spaceabovethetrees/nexus-silo-plugin)</div>
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="sm" aria-label="Close" onclick="closeIssueModal()">✕</button>
-        </div>
-      </div>
-      <div class="modal-body">
-        <div class="issue-grid">
-          <div>
-            <div class="field-label" id="issueTypeLabel">Type *</div>
-            <select id="issueTypeSelect" class="full-width" onchange="onIssueTypeChange()">
-              <option value="" id="optIssueSelect" selected disabled>Select type...</option>
-              <option value="bug" id="optIssueBug">Bug Report</option>
-              <option value="enhancement" id="optIssueFeature">Feature Request</option>
-            </select>
-          </div>
-          <div>
-            <div class="field-label" id="issueTitleLabel">Title *</div>
-            <input type="text" id="issueTitleInput" class="full-width" placeholder="Short summary of the issue or feature request..." oninput="validateIssueForm()" />
-          </div>
-        </div>
-
-        <div id="issueBugBoxes" class="issue-boxes" style="display:none;">
-          <div>
-            <div class="field-label" id="issueStep1Label">1. What did you do? *</div>
-            <textarea id="issueStep1Input" class="issue-textarea issue-textarea-sm" placeholder="Describe the exact action you performed..." oninput="validateIssueForm()"></textarea>
-          </div>
-          <div>
-            <div class="field-label" id="issueStep2Label">2. What did you expect to happen? *</div>
-            <textarea id="issueStep2Input" class="issue-textarea issue-textarea-sm" placeholder="Describe the expected behavior..." oninput="validateIssueForm()"></textarea>
-          </div>
-          <div>
-            <div class="field-label" id="issueStep3Label">3. What happened instead? *</div>
-            <textarea id="issueStep3Input" class="issue-textarea issue-textarea-sm" placeholder="Describe what actually happened (errors, missing sync, etc.)..." oninput="validateIssueForm()"></textarea>
-          </div>
-        </div>
-
-        <div id="issueFeatureBoxes" class="issue-boxes" style="display:none;">
-          <div>
-            <div class="field-label" id="issueFeat1Label">1. Which feature would you like? *</div>
-            <textarea id="issueFeat1Input" class="issue-textarea issue-textarea-md" placeholder="Describe the feature or improvement..." oninput="validateIssueForm()"></textarea>
-          </div>
-          <div>
-            <div class="field-label" id="issueFeat2Label">2. What problem does it solve / how should it work? *</div>
-            <textarea id="issueFeat2Input" class="issue-textarea issue-textarea-md" placeholder="Explain the use case and expected behavior..." oninput="validateIssueForm()"></textarea>
-          </div>
-        </div>
-
-        <div class="issue-hint" id="issueLogNotice">
-          <div id="issueLogSummary"></div>
-          <div>
-            <button type="button" class="sm" id="btnToggleLogPreview" onclick="toggleIssueLogPreview()"></button>
-          </div>
-          <pre id="issueLogPreview" class="issue-log-preview" style="display:none;"></pre>
-        </div>
-
-        <div id="issueValidationMsg" class="issue-validation-msg"></div>
-
-        <div class="issue-footer">
-          <button type="button" class="sm" id="issueCancelBtn" onclick="closeIssueModal()"></button>
-          <button type="button" class="sm" id="issueCopyOnlyBtn" onclick="copyIssueReportOnly()" disabled></button>
-          <button type="button" class="primary sm" id="issueSubmitBtn" onclick="submitGitHubIssue()" disabled></button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Master Settings Modal -->
+  <!-- Settings Modal -->
   <div id="masterSettingsModal" class="modal-backdrop" onclick="if(event.target===this) closeMasterSettingsModal()">
     <div class="modal-box master-settings-box" role="dialog" aria-modal="true" aria-labelledby="masterSettingsTitle">
-      <div class="modal-head">
-        <div>
-          <h2 id="masterSettingsTitle">Master Settings</h2>
-          <p id="masterSettingsSub">Global defaults for Nexus features</p>
+      <div class="modal-head settings-modal-head">
+        <div class="settings-modal-title-wrap">
+          <h2 id="masterSettingsTitle" class="settings-modal-title">Settings</h2>
         </div>
         <div class="modal-head-actions">
           <button type="button" class="sm" aria-label="Close" onclick="closeMasterSettingsModal()">✕</button>
@@ -353,12 +276,16 @@
       <div class="master-settings-layout">
         <aside class="master-settings-nav" aria-label="Settings modules">
           <button type="button" id="masterTabGeneral" class="master-nav-item" onclick="switchMasterTab('general')">General</button>
+          <button type="button" id="masterTabDateTime" class="master-nav-item" onclick="switchMasterTab('datetime')">Date &amp; Time</button>
+          <button type="button" id="masterTabUiLanguage" class="master-nav-item" onclick="switchMasterTab('uilanguage')">UI &amp; Language</button>
           <button type="button" id="masterTabPoster" class="master-nav-item active" onclick="switchMasterTab('poster')">Poster Designer</button>
-          <button type="button" id="masterTabTmdb" class="master-nav-item" onclick="switchMasterTab('tmdb')">TMDb</button>
+          <button type="button" id="masterTabTmdb" class="master-nav-item" onclick="switchMasterTab('tmdb')">TMDB</button>
           <button type="button" id="masterTabAutomate" class="master-nav-item" onclick="switchMasterTab('automate')">Automate</button>
           <button type="button" id="masterTabScheduler" class="master-nav-item" onclick="switchMasterTab('scheduler')">Scheduler</button>
           <div class="master-nav-divider" role="separator"></div>
           <button type="button" id="masterTabStatus" class="master-nav-item" onclick="switchMasterTab('status')">Status</button>
+          <button type="button" id="masterTabWhatsNew" class="master-nav-item" onclick="switchMasterTab('whatsnew')">What's New</button>
+          <button type="button" id="masterTabGithub" class="master-nav-item" onclick="switchMasterTab('github')">GitHub &amp; Issues</button>
           <button type="button" id="masterTabAbout" class="master-nav-item" onclick="switchMasterTab('about')">About</button>
         </aside>
         <div class="master-settings-content">
@@ -392,6 +319,98 @@
                 </div>
                 <button type="button" id="swGeneralDryRunMode" role="switch" aria-checked="false" class="silo-switch" onclick="toggleDryRunMode()" aria-labelledby="generalDryRunTitle"></button>
               </div>
+            </div>
+          </div>
+
+          <div id="masterPanelDateTime" class="master-panel master-scroll-panel hidden">
+            <div class="master-panel-head">
+              <h3 id="dateTimePanelTitle">Date &amp; Time</h3>
+              <p id="dateTimePanelSub" class="master-panel-sub">Configure timezone, calendar week start, and global date/time formatting across Nexus.</p>
+            </div>
+
+            <div class="studio-section datetime-preview-card">
+              <div class="datetime-preview-head">
+                <span id="dtPreviewTitle" class="general-card-title">Live Preview</span>
+                <span id="dtPreviewTzBadge" class="badge">Auto</span>
+              </div>
+              <div class="datetime-preview-grid">
+                <div class="datetime-preview-item">
+                  <span id="dtPreviewShortLbl" class="datetime-preview-label">Short Date &amp; Time</span>
+                  <strong id="dtPreviewShortVal" class="datetime-preview-value">—</strong>
+                </div>
+                <div class="datetime-preview-item">
+                  <span id="dtPreviewLongLbl" class="datetime-preview-label">Long Date</span>
+                  <strong id="dtPreviewLongVal" class="datetime-preview-value">—</strong>
+                </div>
+                <div class="datetime-preview-item">
+                  <span id="dtPreviewQuietLbl" class="datetime-preview-label">Quiet Hours Sample</span>
+                  <strong id="dtPreviewQuietVal" class="datetime-preview-value">—</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="studio-section datetime-form-card">
+              <div class="datetime-grid-2">
+                <div class="field">
+                  <label id="lblDtTimezone" for="dtTimezoneSelect">Timezone</label>
+                  <select id="dtTimezoneSelect" class="full-width" onchange="onDateTimeInputChange()"></select>
+                </div>
+                <div class="field">
+                  <label id="lblDtFirstDay" for="dtFirstDaySelect">First Day of Week</label>
+                  <select id="dtFirstDaySelect" class="full-width" onchange="onDateTimeInputChange()">
+                    <option value="monday" id="optDtMonday">Monday</option>
+                    <option value="sunday" id="optDtSunday">Sunday</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label id="lblDtTimeFormat" for="dtTimeFormatSelect">Time Format</label>
+                  <select id="dtTimeFormatSelect" class="full-width" onchange="onDateTimeInputChange()">
+                    <option value="24h" id="optDtTime24h">17:00 / 17:30 (24-hour)</option>
+                    <option value="12h" id="optDtTime12h">5:00 PM / 5:30 PM (12-hour)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label id="lblDtShortDate" for="dtShortDateSelect">Short Date Format</label>
+                  <select id="dtShortDateSelect" class="full-width" onchange="onDateTimeInputChange()">
+                    <option value="DD/MM/YYYY">25/03/2014 (DD/MM/YYYY)</option>
+                    <option value="DD.MM.YYYY">25.03.2014 (DD.MM.YYYY)</option>
+                    <option value="YYYY-MM-DD">2014-03-25 (YYYY-MM-DD)</option>
+                    <option value="MM/DD/YYYY">03/25/2014 (MM/DD/YYYY)</option>
+                    <option value="DD MMM YYYY">25 Mar 2014 (DD MMM YYYY)</option>
+                    <option value="MMM D YYYY">Mar 25 2014 (MMM D YYYY)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label id="lblDtLongDate" for="dtLongDateSelect">Long Date Format</label>
+                  <select id="dtLongDateSelect" class="full-width" onchange="onDateTimeInputChange()">
+                    <option value="dddd, D MMMM, YYYY">Tuesday, 25 March, 2014</option>
+                    <option value="dddd, MMMM D, YYYY">Tuesday, March 25, 2014</option>
+                  </select>
+                </div>
+                <div class="field datetime-relative-field">
+                  <label id="lblDtRelativeDates" for="dtShowRelativeChk">Relative Dates</label>
+                  <label class="chk-row">
+                    <input type="checkbox" id="dtShowRelativeChk" onchange="onDateTimeInputChange()" />
+                    <span id="dtShowRelativeDesc">Show Today / Yesterday / Tomorrow when within ±1 day</span>
+                  </label>
+                </div>
+              </div>
+              <p id="dtTimezoneNote" class="automate-inline-note">Backend Quiet Hours and Smart Pacer schedules automatically use the selected IANA timezone.</p>
+            </div>
+          </div>
+
+          <div id="masterPanelUiLanguage" class="master-panel master-scroll-panel hidden">
+            <div class="master-panel-head">
+              <h3 id="uiLangPanelTitle">UI &amp; Language</h3>
+              <p id="uiLangPanelSub" class="master-panel-sub">Select the display language for Nexus. Changes apply immediately without reloading.</p>
+            </div>
+
+            <div class="studio-section general-setting-card">
+              <div class="field">
+                <label id="lblUiLanguageSelect" for="langSelect">Display Language (37 languages)</label>
+                <select id="langSelect" class="full-width lang-select-settings" aria-label="Language" onchange="onSelectLang(this.value)"></select>
+              </div>
+              <p id="uiLangInstantHint" class="automate-inline-note">Translates all labels, dates, tooltips, and settings panels immediately across the entire interface.</p>
             </div>
           </div>
 
@@ -895,13 +914,21 @@
                   <div class="field">
                     <label id="lblWatchedGrace" for="watchedGraceSelect">Grace period before deletion</label>
                     <select id="watchedGraceSelect" class="full-width">
-                      <option value="0">Instant (0h)</option>
-                      <option value="3">3 hours</option>
-                      <option value="6">6 hours</option>
-                      <option value="12">12 hours</option>
-                      <option value="24">24 hours</option>
-                      <option value="48">48 hours</option>
-                      <option value="72">72 hours</option>
+                      <option value="0">Instant (0m)</option>
+                      <option value="5">5 minutes</option>
+                      <option value="10">10 minutes</option>
+                      <option value="15">15 minutes</option>
+                      <option value="20">20 minutes</option>
+                      <option value="30">30 minutes</option>
+                      <option value="45">45 minutes</option>
+                      <option value="60">1 hour</option>
+                      <option value="120">2 hours</option>
+                      <option value="180">3 hours</option>
+                      <option value="360">6 hours</option>
+                      <option value="720">12 hours</option>
+                      <option value="1440">24 hours</option>
+                      <option value="2880">48 hours</option>
+                      <option value="4320">72 hours</option>
                     </select>
                   </div>
                   <p id="watchedProfileNote" class="automate-inline-note"></p>
@@ -987,6 +1014,7 @@
                     <button type="button" id="btnLabSimMarkWatched" class="sm" onclick="labSimulate('mark_watched')">Mark Watched</button>
                     <button type="button" id="btnLabSimFastForward" class="sm" onclick="labSimulate('fast_forward_grace')">Fast-Forward Grace</button>
                     <button type="button" id="btnLabRunWatchdog" class="sm primary" onclick="labRunWatchdogNow()">Run Watchdog Now</button>
+                    <button type="button" id="btnLabClearSimulated" class="sm" onclick="labClearSimulatedData()">Clear Simulated Data</button>
                   </div>
                   <p id="labSimResultText" class="automate-inline-note"></p>
                 </div>
@@ -1081,6 +1109,51 @@
             </div>
           </div>
 
+          <div id="masterPanelWhatsNew" class="master-panel master-scroll-panel hidden">
+            <div class="master-panel-head whatsnew-panel-head">
+              <div class="release-notes-title-row">
+                <h3 id="whatsNewTitle">Release notes</h3>
+                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.1</span>
+              </div>
+              <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
+            </div>
+            <div id="whatsNewBody" class="release-notes-body settings-release-notes-body"></div>
+          </div>
+
+          <div id="masterPanelGithub" class="master-panel master-scroll-panel hidden">
+            <div class="master-panel-head">
+              <h3 id="githubPanelTitle">GitHub &amp; Issues</h3>
+              <p id="githubPanelSub" class="master-panel-sub">Report bugs, request features, or copy anonymized diagnostics (strictly credential-free).</p>
+            </div>
+
+            <div class="studio-section github-links-card">
+              <h4 id="githubLinksTitle" class="automate-server-title">Repository &amp; Issue Templates</h4>
+              <p id="githubLinksSub" class="automate-server-sub">Open the Nexus repository or launch a pre-structured GitHub issue template directly.</p>
+              <div class="about-quick-links">
+                <a id="githubRepoLink" class="about-link-btn" href="https://github.com/spaceabovethetrees/nexus-silo-plugin" target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a>
+                <a id="githubBugLink" class="about-link-btn" href="https://github.com/spaceabovethetrees/nexus-silo-plugin/issues/new?template=bug_report.md" target="_blank" rel="noopener noreferrer">Bug Report ↗</a>
+                <a id="githubFeatureLink" class="about-link-btn" href="https://github.com/spaceabovethetrees/nexus-silo-plugin/issues/new?template=feature_request.md" target="_blank" rel="noopener noreferrer">Feature Request ↗</a>
+              </div>
+            </div>
+
+            <div class="studio-section github-diag-card">
+              <div class="general-card-row">
+                <div class="general-card-copy">
+                  <div class="general-card-title-row">
+                    <span id="githubDiagTitle" class="general-card-title">Anonymized Diagnostics</span>
+                    <span id="githubDiagBadge" class="badge ok">Credential-Free</span>
+                  </div>
+                  <p id="githubDiagDesc" class="general-card-desc">Copies your system version, configuration summary, and anonymized 24h diagnostic log with all API keys and secrets automatically redacted.</p>
+                </div>
+                <div class="github-diag-actions">
+                  <button type="button" id="btnCopyDiagnostics" class="sm primary" onclick="copyDiagnosticsReport()">Copy Diagnostics</button>
+                  <button type="button" id="btnToggleLogPreview" class="sm" onclick="toggleIssueLogPreview()">Show Log Preview</button>
+                </div>
+              </div>
+              <pre id="issueLogPreview" class="issue-log-preview" style="display:none;"></pre>
+            </div>
+          </div>
+
           <div id="masterPanelAbout" class="master-panel master-scroll-panel hidden">
             <div class="about-hero-card">
               <div class="about-brand-row">
@@ -1102,15 +1175,15 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.4.0-beta.6</span>
+                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.1</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>
               </div>
               <div class="about-quick-links">
                 <a id="aboutGithubLink" class="about-link-btn" href="https://github.com/spaceabovethetrees/nexus-silo-plugin" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-                <button type="button" id="aboutReleaseNotesBtn" class="sm" onclick="openReleaseNotesModal()">Release Notes</button>
-                <a id="aboutIssuesLink" class="about-link-btn" href="https://github.com/spaceabovethetrees/nexus-silo-plugin/issues" target="_blank" rel="noopener noreferrer">GitHub Issues ↗</a>
+                <button type="button" id="aboutReleaseNotesBtn" class="sm" onclick="switchMasterTab('whatsnew')">What's New</button>
+                <button type="button" id="aboutIssuesLink" class="sm" onclick="switchMasterTab('github')">GitHub &amp; Issues</button>
               </div>
             </div>
 
@@ -1412,25 +1485,6 @@
         <button type="button" id="btnPosterModalCancel" class="sm" onclick="closePosterModal()">Cancel</button>
         <button type="button" id="btnPosterModalSave" class="primary sm" onclick="savePosterModal()">Save &amp; Apply</button>
       </div>
-    </div>
-  </div>
-
-  <!-- Embedded Release Notes Modal (English-only) -->
-  <div id="releaseNotesModal" class="modal-backdrop" onclick="if(event.target===this) closeReleaseNotesModal()">
-    <div class="modal-box release-notes-box" role="dialog" aria-modal="true" aria-labelledby="releaseNotesTitle">
-      <div class="modal-head">
-        <div>
-          <div class="release-notes-title-row">
-            <h2 id="releaseNotesTitle">Release Notes</h2>
-            <span id="releaseNotesVersionBadge" class="badge"></span>
-          </div>
-          <p>Nexus changelog (embedded offline)</p>
-        </div>
-        <div class="modal-head-actions">
-          <button type="button" class="sm primary" id="btnReleaseNotesClose" onclick="closeReleaseNotesModal()">Close</button>
-        </div>
-      </div>
-      <div id="releaseNotesBody" class="release-notes-body"></div>
     </div>
   </div>
 

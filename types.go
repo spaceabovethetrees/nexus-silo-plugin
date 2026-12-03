@@ -293,9 +293,20 @@ type SiloProfileRef struct {
 
 // AutomateWatchedSettings configures global household watched-detection and grace-period cleanup rules.
 type AutomateWatchedSettings struct {
-	Mode              string `json:"mode"`                        // "admin_only", "single_profile", "all_profiles"
-	SelectedProfileID string `json:"selected_profile_id,omitempty"`
-	GracePeriodHours  int    `json:"grace_period_hours"`          // 0, 3, 6, 12, 24, 48, 72
+	Mode               string `json:"mode"`                           // "admin_only", "single_profile", "all_profiles"
+	SelectedProfileID  string `json:"selected_profile_id,omitempty"`
+	GracePeriodHours   int    `json:"grace_period_hours"`             // legacy hours field, kept synced
+	GracePeriodMinutes int    `json:"grace_period_minutes"`           // 0, 5, 10, 15, 20, 30, 45, 60, 120, 180, 360, 720, 1440, 2880, 4320
+}
+
+// DateTimeSettings configures global timezone and Radarr-style date/time presentation.
+type DateTimeSettings struct {
+	Timezone          string `json:"timezone"`            // "auto" default, or IANA timezone e.g. "Europe/Copenhagen"
+	FirstDayOfWeek    string `json:"first_day_of_week"`   // "monday" default | "sunday"
+	TimeFormat        string `json:"time_format"`         // "24h" default | "12h"
+	ShortDateFormat   string `json:"short_date_format"`   // "DD/MM/YYYY" default, "DD.MM.YYYY", "YYYY-MM-DD", "MM/DD/YYYY", "DD MMM YYYY", "MMM D YYYY"
+	LongDateFormat    string `json:"long_date_format"`    // "dddd, D MMMM, YYYY" default | "dddd, MMMM D, YYYY"
+	ShowRelativeDates bool   `json:"show_relative_dates"` // default true
 }
 
 // AutomateHistoryEntry records a persistent Automate action for the History tab.
@@ -359,6 +370,8 @@ type AutomateListRunResult struct {
 	SkippedUnreleased int      `json:"skipped_unreleased,omitempty"`
 	QuotaUsed24h      int      `json:"quota_used_24h"`
 	DailyLimit        int      `json:"daily_limit"`
+	SkipReason        string   `json:"skip_reason,omitempty"`
+	SkipDetail        string   `json:"skip_detail,omitempty"`
 	Error             string   `json:"error,omitempty"`
 }
 
@@ -372,6 +385,7 @@ type AutomateRunSummary struct {
 	TotalOrdered int                     `json:"total_ordered"`
 	TotalSkipped int                     `json:"total_skipped"`
 	SonarrPaused bool                    `json:"sonarr_paused"`
+	Notice       string                  `json:"notice,omitempty"`
 	ListResults  []AutomateListRunResult `json:"list_results,omitempty"`
 	Error        string                  `json:"error,omitempty"`
 }
@@ -736,9 +750,10 @@ type ListSyncRule struct {
 	AutomateConfigured       bool          `json:"automate_configured"`
 	AutomateQualityProfileID int           `json:"automate_quality_profile_id,omitempty"`
 	AutomateRootFolder       string        `json:"automate_root_folder,omitempty"`
-	AutomateDailyLimit       int           `json:"automate_daily_limit,omitempty"`
-	AutomateDeleteWatched    bool          `json:"automate_delete_watched,omitempty"`
-	AutomateMedia            string        `json:"automate_media,omitempty"`
+	AutomateDailyLimit         int           `json:"automate_daily_limit,omitempty"`
+	AutomateDeleteWatched      bool          `json:"automate_delete_watched,omitempty"`
+	AutomateUnmonitorCompleted *bool         `json:"automate_unmonitor_completed,omitempty"`
+	AutomateMedia              string        `json:"automate_media,omitempty"`
 	AutomateGetMode          string        `json:"automate_get_mode,omitempty"`
 	AutomateMinVotes         int           `json:"automate_min_votes,omitempty"`
 	AutomateMinIMDb          float64       `json:"automate_min_imdb,omitempty"`
@@ -773,6 +788,7 @@ type PluginState struct {
 	AutomateConfig               AutomateGlobalConfig         `json:"automate_config"`
 	AutomatePacer                AutomatePacerState           `json:"automate_pacer"`
 	AutomateWatched              AutomateWatchedSettings      `json:"automate_watched"`
+	DateTimeSettings             *DateTimeSettings            `json:"date_time_settings,omitempty"`
 	AutomateHistory              []AutomateHistoryEntry       `json:"automate_history,omitempty"`
 	AutomateOrderHistory         map[int][]AutomateOrderEntry `json:"automate_order_history,omitempty"`
 	AutomateOrders               []AutomateOrderRecord        `json:"automate_orders,omitempty"`
@@ -900,6 +916,7 @@ type StateResponse struct {
 	AutomateConfig               AutomateGlobalConfig            `json:"automate_config"`
 	AutomatePacer                AutomatePacerState              `json:"automate_pacer"`
 	AutomateWatched              AutomateWatchedSettings         `json:"automate_watched"`
+	DateTimeSettings             DateTimeSettings                `json:"date_time_settings"`
 	AutomateHistory              []AutomateHistoryEntry          `json:"automate_history,omitempty"`
 	AutomateSiloProfiles         []SiloProfileRef                `json:"automate_silo_profiles,omitempty"`
 	AutomateQuietHoursActive     bool                            `json:"automate_quiet_hours_active"`

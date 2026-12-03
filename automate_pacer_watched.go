@@ -14,6 +14,10 @@ import (
 // --- Quiet Hours Helpers ---
 
 func computeQuietHoursBounds(nowUTC time.Time, cfg AutomateGlobalConfig) (active bool, startUTC, endUTC time.Time) {
+	return computeQuietHoursBoundsInTZ(nowUTC, cfg, "")
+}
+
+func computeQuietHoursBoundsInTZ(nowUTC time.Time, cfg AutomateGlobalConfig, tzName string) (active bool, startUTC, endUTC time.Time) {
 	norm := normalizeAutomateGlobalConfig(cfg)
 	if !norm.PauseEnabled {
 		return false, time.Time{}, time.Time{}
@@ -23,8 +27,8 @@ func computeQuietHoursBounds(nowUTC time.Time, cfg AutomateGlobalConfig) (active
 	if !okS || !okE {
 		return false, time.Time{}, time.Time{}
 	}
-	locNow := nowUTC.In(time.Local)
-	loc := locNow.Location()
+	loc := resolveDateTimeLocation(tzName)
+	locNow := nowUTC.In(loc)
 	y, m, d := locNow.Date()
 
 	makeLocal := func(dayOffset, mins int) time.Time {
@@ -66,20 +70,21 @@ func computeQuietHoursBounds(nowUTC time.Time, cfg AutomateGlobalConfig) (active
 }
 
 func (a *App) isInQuietHoursLocked(nowUTC time.Time) bool {
-	active, _, _ := computeQuietHoursBounds(nowUTC, a.state.AutomateConfig)
+	active, _, _ := computeQuietHoursBoundsInTZ(nowUTC, a.state.AutomateConfig, a.effectiveTimezoneLocked())
 	return active
 }
 
 func (a *App) isInQuietHours(nowUTC time.Time) bool {
 	a.mu.RLock()
 	cfg := a.state.AutomateConfig
+	tz := a.effectiveTimezoneLocked()
 	a.mu.RUnlock()
-	active, _, _ := computeQuietHoursBounds(nowUTC, cfg)
+	active, _, _ := computeQuietHoursBoundsInTZ(nowUTC, cfg, tz)
 	return active
 }
 
 func (a *App) getQuietHoursStatusLocked(nowUTC time.Time) (bool, string) {
-	active, _, endUTC := computeQuietHoursBounds(nowUTC, a.state.AutomateConfig)
+	active, _, endUTC := computeQuietHoursBoundsInTZ(nowUTC, a.state.AutomateConfig, a.effectiveTimezoneLocked())
 	if !active || endUTC.IsZero() {
 		return false, ""
 	}
@@ -158,10 +163,14 @@ func (a *App) hasActiveOrdersForListLocked(listID int) bool {
 }
 
 func computePacerGap(nowUTC time.Time, cfg AutomateGlobalConfig, remainingReadyLists int) time.Duration {
+	return computePacerGapInTZ(nowUTC, cfg, remainingReadyLists, "")
+}
+
+func computePacerGapInTZ(nowUTC time.Time, cfg AutomateGlobalConfig, remainingReadyLists int, tzName string) time.Duration {
 	if remainingReadyLists <= 0 {
 		remainingReadyLists = 1
 	}
-	active, nextStartUTC, _ := computeQuietHoursBounds(nowUTC, cfg)
+	active, nextStartUTC, _ := computeQuietHoursBoundsInTZ(nowUTC, cfg, tzName)
 	if active {
 		return 60 * time.Minute
 	}
@@ -311,7 +320,10 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	res, runErr := a.runAutomateSingleList(ctx, chosen.rule.ListID, "pacer", cycleID, 0, 1, 0)
 
 	afterNow := a.nowUTC()
-	gap := computePacerGap(afterNow, cfg, len(ready))
+	a.mu.RLock()
+	tzName := a.effectiveTimezoneLocked()
+	a.mu.RUnlock()
+	gap := computePacerGapInTZ(afterNow, cfg, len(ready), tzName)
 	a.mu.Lock()
 	a.state.AutomatePacer.NextListEligibleAt = afterNow.UTC().Add(gap).Format(time.RFC3339)
 	if strings.Contains(strings.ToLower(res.Error), "disk space below minimum") {
@@ -662,6 +674,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 	a.mu.RLock()
 	watchedCfg := normalizeAutomateWatchedSettings(a.state.AutomateWatched)
 	radarrCfg := a.state.Radarr
+	tzLoc := resolveDateTimeLocation(a.effectiveTimezoneLocked())
 	hasSilo := strings.TrimSpace(a.state.SiloAPIKey) != ""
 	profiles := append([]SiloProfileRef(nil), a.cachedSiloProfiles...)
 	ordersSnap := append([]AutomateOrderRecord(nil), a.state.AutomateOrders...)
@@ -800,13 +813,13 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		if watched {
 			if isComp {
 				ord.WatchedSatisfiedAt = nowStr
-				delAt := now.UTC().Add(time.Duration(watchedCfg.GracePeriodHours) * time.Hour)
+				delAt := now.UTC().Add(time.Duration(watchedCfg.GracePeriodMinutes) * time.Minute)
 				ord.DeleteEligibleAt = delAt.Format(time.RFC3339)
 				ord.Status = AutomateOrderStatusPendingDelete
-				if watchedCfg.GracePeriodHours == 0 {
+				if watchedCfg.GracePeriodMinutes == 0 {
 					ord.StatusDetail = fmt.Sprintf("Watched — queued for immediate cleanup: %s", label)
 				} else {
-					ord.StatusDetail = fmt.Sprintf("Watched — scheduled for deletion at %s: %s", delAt.In(time.Local).Format("15:04"), label)
+					ord.StatusDetail = fmt.Sprintf("Watched — scheduled for deletion at %s: %s", delAt.In(tzLoc).Format("15:04"), label)
 				}
 				ord.UpdatedAt = nowStr
 				changed = true
@@ -965,6 +978,7 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 		}
 	}
 	watchedCfg := normalizeAutomateWatchedSettings(a.state.AutomateWatched)
+	tzLoc := resolveDateTimeLocation(a.effectiveTimezoneLocked())
 
 	findOrder := func(matchStatus func(string) bool) *AutomateOrderRecord {
 		for i := len(a.state.AutomateOrders) - 1; i >= 0; i-- {
@@ -1002,6 +1016,7 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 				Status:        AutomateOrderStatusUnavailable,
 				StatusDetail:  "Title Simulated Unavailable Noir (1949) was not available (simulated 0 releases)",
 				FailureReason: "0 releases found (simulated)",
+				Simulated:     true,
 				OrderedAt:     nowStr,
 				CompletedAt:   nowStr,
 				UpdatedAt:     nowStr,
@@ -1015,6 +1030,7 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 			ord.Status = AutomateOrderStatusUnavailable
 			ord.StatusDetail = fmt.Sprintf("Title %s was not available (simulated 0 releases)", label)
 			ord.FailureReason = "0 releases found (simulated)"
+			ord.Simulated = true
 			ord.CompletedAt = nowStr
 			ord.UpdatedAt = nowStr
 			a.markOrderHistoryOutcomeLocked(ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusUnavailable)
@@ -1038,6 +1054,7 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 				Status:        AutomateOrderStatusFailed,
 				StatusDetail:  "Simulated Failed Unpack (1955) failed (SABnzbd unpack failed)",
 				FailureReason: "SABnzbd unpack failed (simulated)",
+				Simulated:     true,
 				OrderedAt:     nowStr,
 				CompletedAt:   nowStr,
 				UpdatedAt:     nowStr,
@@ -1051,6 +1068,7 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 			ord.Status = AutomateOrderStatusFailed
 			ord.StatusDetail = fmt.Sprintf("%s failed (SABnzbd unpack failed - simulated)", label)
 			ord.FailureReason = "SABnzbd unpack failed (simulated)"
+			ord.Simulated = true
 			ord.CompletedAt = nowStr
 			ord.UpdatedAt = nowStr
 			a.markOrderHistoryOutcomeLocked(ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusFailed)
@@ -1073,6 +1091,7 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 				Status:        AutomateOrderStatusCompleteUnmatched,
 				StatusDetail:  "Simulated Local Noir (1957) indexed in Silo (unmatched local file)",
 				ProgressPct:   100,
+				Simulated:     true,
 				OrderedAt:     nowStr,
 				CompletedAt:   nowStr,
 				UpdatedAt:     nowStr,
@@ -1086,6 +1105,7 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 			ord.SiloContentID = fmt.Sprintf("local-sim-%d", ord.TMDBID)
 			ord.ProgressPct = 100
 			ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file - simulated)", label)
+			ord.Simulated = true
 			ord.CompletedAt = nowStr
 			ord.UpdatedAt = nowStr
 			a.markOrderHistoryOutcomeLocked(ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusCompleteUnmatched)
@@ -1093,10 +1113,11 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 			resultMsg = fmt.Sprintf("Simulated unmatched completion for %s", label)
 		}
 	case "mark_watched":
+		graceLabel := formatGraceDurationLabel(watchedCfg.GracePeriodMinutes)
 		ord := findOrder(func(s string) bool { return isAutomateOrderCompleteStatus(s) })
 		if ord == nil {
 			simID := 990004
-			delAt := now.UTC().Add(time.Duration(watchedCfg.GracePeriodHours) * time.Hour)
+			delAt := now.UTC().Add(time.Duration(watchedCfg.GracePeriodMinutes) * time.Minute)
 			newOrd := AutomateOrderRecord{
 				ID:                 fmt.Sprintf("sim-%d-%d", listID, simID),
 				ListID:             listID,
@@ -1107,9 +1128,10 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 				TMDBID:             simID,
 				SiloContentID:      fmt.Sprintf("movie-tmdb-%d", simID),
 				Status:             AutomateOrderStatusPendingDelete,
-				StatusDetail:       fmt.Sprintf("Watched (simulated) — scheduled for deletion at %s", delAt.In(time.Local).Format("15:04")),
+				StatusDetail:       fmt.Sprintf("Watched (simulated) — scheduled for deletion at %s", delAt.In(tzLoc).Format("15:04")),
 				FailureReason:      "lab_sim_watched",
 				ProgressPct:        100,
+				Simulated:          true,
 				OrderedAt:          nowStr,
 				CompletedAt:        nowStr,
 				WatchedSatisfiedAt: nowStr,
@@ -1118,18 +1140,19 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 			}
 			a.recordAutomateOrderLifecycleLocked(newOrd, now)
 			a.appendAutomateHistoryLocked(now, "simulated", listID, listName, newOrd.Title, newOrd.Year, simID, newOrd.StatusDetail, true)
-			resultMsg = fmt.Sprintf("Simulated watched mark on %s (%dh grace)", newOrd.Title, watchedCfg.GracePeriodHours)
+			resultMsg = fmt.Sprintf("Simulated watched mark on %s (%s grace)", newOrd.Title, graceLabel)
 		} else {
 			label := formatMovieTitleYear(ord.Title, ord.Year)
-			delAt := now.UTC().Add(time.Duration(watchedCfg.GracePeriodHours) * time.Hour)
+			delAt := now.UTC().Add(time.Duration(watchedCfg.GracePeriodMinutes) * time.Minute)
 			ord.Status = AutomateOrderStatusPendingDelete
 			ord.FailureReason = "lab_sim_watched"
+			ord.Simulated = true
 			ord.WatchedSatisfiedAt = nowStr
 			ord.DeleteEligibleAt = delAt.Format(time.RFC3339)
-			ord.StatusDetail = fmt.Sprintf("Watched (simulated) — scheduled for deletion at %s: %s", delAt.In(time.Local).Format("15:04"), label)
+			ord.StatusDetail = fmt.Sprintf("Watched (simulated) — scheduled for deletion at %s: %s", delAt.In(tzLoc).Format("15:04"), label)
 			ord.UpdatedAt = nowStr
 			a.appendAutomateHistoryLocked(now, "simulated", ord.ListID, listName, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail, true)
-			resultMsg = fmt.Sprintf("Marked %s as watched (%dh grace)", label, watchedCfg.GracePeriodHours)
+			resultMsg = fmt.Sprintf("Marked %s as watched (%s grace)", label, graceLabel)
 		}
 	case "fast_forward_grace":
 		var earliest time.Time
@@ -1255,4 +1278,112 @@ func (a *App) DeleteAllTaggedMovies(ctx context.Context) ([]AutomateTaggedMovie,
 
 	trace.Finish(fmt.Sprintf("Deleted %d %s movie(s) across all Automate lists", len(allDeleted), AutomateTagLabel), nil)
 	return allDeleted, nil
+}
+
+func formatGraceDurationLabel(mins int) string {
+	if mins <= 0 {
+		return "0m"
+	}
+	if mins >= 60 && mins%60 == 0 {
+		return fmt.Sprintf("%dh", mins/60)
+	}
+	return fmt.Sprintf("%dm", mins)
+}
+
+func isSimulatedOrderRecord(ord AutomateOrderRecord) bool {
+	return ord.Simulated ||
+		strings.HasPrefix(ord.ID, "sim-") ||
+		ord.CycleID == "lab-sim" ||
+		strings.HasPrefix(ord.SiloContentID, "local-sim-") ||
+		ord.FailureReason == "lab_sim_watched"
+}
+
+func isSimulatedOrderEntry(ent AutomateOrderEntry) bool {
+	return ent.Simulated || ent.CycleID == "lab-sim"
+}
+
+func isSimulatedHistoryEntry(ent AutomateHistoryEntry) bool {
+	return ent.Simulated || strings.EqualFold(ent.Kind, "simulated")
+}
+
+// purgeSimulatedAutomateDataLocked removes simulated records from AutomateOrders and AutomateOrderHistory
+// (for targetListIDs if non-nil, or all lists when nil), and optionally from AutomateHistory.
+func (a *App) purgeSimulatedAutomateDataLocked(targetListIDs map[int]bool, includeHistory bool) (int, int) {
+	removedOrders := 0
+	if len(a.state.AutomateOrders) > 0 {
+		kept := a.state.AutomateOrders[:0]
+		for _, ord := range a.state.AutomateOrders {
+			inTarget := targetListIDs == nil || targetListIDs[ord.ListID]
+			if inTarget && isSimulatedOrderRecord(ord) {
+				removedOrders++
+				continue
+			}
+			kept = append(kept, ord)
+		}
+		if removedOrders > 0 {
+			a.state.AutomateOrders = append([]AutomateOrderRecord(nil), kept...)
+		}
+	}
+
+	removedOrderEntries := 0
+	for lid, entries := range a.state.AutomateOrderHistory {
+		if targetListIDs != nil && !targetListIDs[lid] {
+			continue
+		}
+		kept := entries[:0]
+		dropped := 0
+		for _, ent := range entries {
+			if isSimulatedOrderEntry(ent) {
+				dropped++
+				continue
+			}
+			kept = append(kept, ent)
+		}
+		if dropped > 0 {
+			removedOrderEntries += dropped
+			if len(kept) == 0 {
+				delete(a.state.AutomateOrderHistory, lid)
+			} else {
+				a.state.AutomateOrderHistory[lid] = append([]AutomateOrderEntry(nil), kept...)
+			}
+		}
+	}
+
+	removedHist := 0
+	if includeHistory && len(a.state.AutomateHistory) > 0 {
+		kept := a.state.AutomateHistory[:0]
+		for _, ent := range a.state.AutomateHistory {
+			inTarget := targetListIDs == nil || targetListIDs[ent.ListID]
+			if inTarget && isSimulatedHistoryEntry(ent) {
+				removedHist++
+				continue
+			}
+			kept = append(kept, ent)
+		}
+		if removedHist > 0 {
+			a.state.AutomateHistory = append([]AutomateHistoryEntry(nil), kept...)
+		}
+	}
+
+	if includeHistory && targetListIDs == nil && len(a.state.LabSimulatedWatches) > 0 {
+		a.state.LabSimulatedWatches = make(map[string]map[string]string)
+	}
+	return removedOrders + removedOrderEntries, removedHist
+}
+
+// ClearSimulatedAutomateData purges all simulated orders, quota history, and Test Lab history entries.
+func (a *App) ClearSimulatedAutomateData() (int, int, error) {
+	if !a.isPrereleaseBuild() {
+		return 0, 0, fmt.Errorf("Beta Test Lab is only available in prerelease builds")
+	}
+	a.mu.Lock()
+	ordersPurged, histPurged := a.purgeSimulatedAutomateDataLocked(nil, true)
+	a.cacheEpoch++
+	err := a.saveStateLocked()
+	a.mu.Unlock()
+	if err != nil {
+		return ordersPurged, histPurged, err
+	}
+	a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Cleared simulated Automate data (orders=%d, history=%d)", ordersPurged, histPurged), "")
+	return ordersPurged, histPurged, nil
 }

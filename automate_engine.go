@@ -249,11 +249,15 @@ func normalizeAutomateWatchedSettings(ws AutomateWatchedSettings) AutomateWatche
 		out.Mode = AutomateWatchedModeAdminOnly
 	}
 	out.SelectedProfileID = strings.TrimSpace(out.SelectedProfileID)
-	switch out.GracePeriodHours {
-	case 0, 3, 6, 12, 24, 48, 72:
-	default:
-		out.GracePeriodHours = 24
+	if out.GracePeriodMinutes == 0 && out.GracePeriodHours > 0 {
+		out.GracePeriodMinutes = out.GracePeriodHours * 60
 	}
+	switch out.GracePeriodMinutes {
+	case 0, 5, 10, 15, 20, 30, 45, 60, 120, 180, 360, 720, 1440, 2880, 4320:
+	default:
+		out.GracePeriodMinutes = 1440
+	}
+	out.GracePeriodHours = out.GracePeriodMinutes / 60
 	return out
 }
 
@@ -461,6 +465,49 @@ func (a *App) arrGetJSON(ctx context.Context, trace *RunTrace, serviceName, base
 func (a *App) arrPostJSON(ctx context.Context, trace *RunTrace, serviceName, baseURL, apiKey string, allowInsecureSSL bool, endpoint string, reqBody any, out any) error {
 	_, err := a.arrRequestJSON(ctx, trace, http.MethodPost, serviceName, baseURL, apiKey, allowInsecureSSL, endpoint, reqBody, out)
 	return err
+}
+
+// arrPutJSON executes a PUT request against Radarr or Sonarr. Never invoked in Dry Run mode.
+func (a *App) arrPutJSON(ctx context.Context, trace *RunTrace, serviceName, baseURL, apiKey string, allowInsecureSSL bool, endpoint string, reqBody any, out any) error {
+	_, err := a.arrRequestJSON(ctx, trace, http.MethodPut, serviceName, baseURL, apiKey, allowInsecureSSL, endpoint, reqBody, out)
+	return err
+}
+
+// isAutomateUnmonitorCompleted returns true unless explicitly disabled on the list rule.
+func isAutomateUnmonitorCompleted(r *ListSyncRule) bool {
+	if r == nil || r.AutomateUnmonitorCompleted == nil {
+		return true
+	}
+	return *r.AutomateUnmonitorCompleted
+}
+
+// unmonitorRadarrMovie updates a Radarr movie to monitored=false strictly if it carries nexusTagID.
+func (a *App) unmonitorRadarrMovie(ctx context.Context, trace *RunTrace, radarrCfg ArrServerConfig, radarrMovieID int, nexusTagID int) error {
+	if radarrMovieID <= 0 || nexusTagID <= 0 {
+		return fmt.Errorf("invalid radarrMovieID=%d or nexusTagID=%d", radarrMovieID, nexusTagID)
+	}
+	endpoint := fmt.Sprintf("/api/v3/movie/%d", radarrMovieID)
+	var movieObj map[string]any
+	if err := a.arrGetJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, endpoint, &movieObj); err != nil {
+		return err
+	}
+	hasTag := false
+	if rawTags, ok := movieObj["tags"].([]any); ok {
+		for _, tv := range rawTags {
+			if n, okNum := tv.(float64); okNum && int(n) == nexusTagID {
+				hasTag = true
+				break
+			}
+		}
+	}
+	if !hasTag {
+		return fmt.Errorf("refusing to modify Radarr movie %d without %s tag", radarrMovieID, AutomateTagLabel)
+	}
+	if mon, ok := movieObj["monitored"].(bool); ok && !mon {
+		return nil
+	}
+	movieObj["monitored"] = false
+	return a.arrPutJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, endpoint, movieObj, nil)
 }
 
 // arrDelete executes a DELETE request against Radarr or Sonarr. Never invoked in Dry Run mode.
@@ -732,6 +779,9 @@ func (a *App) applyAutomateRuleFieldsLocked(existing *ListSyncRule, incoming *Li
 	if incoming.AutomateEnabled || incoming.AutomateConfigured {
 		incoming.AutomateDailyLimit = normalizeListDailyLimit(incoming.AutomateDailyLimit)
 		incoming.AutomatePriority = normalizeAutomatePriority(incoming.AutomatePriority)
+		if incoming.AutomateUnmonitorCompleted == nil {
+			incoming.AutomateUnmonitorCompleted = boolPtr(true)
+		}
 	}
 	return nil
 }
@@ -1060,7 +1110,7 @@ func (a *App) buildAutomateListRuntimeLocked(now time.Time) map[int]AutomateList
 				if inWindow {
 					info.CompleteTodayCount++
 				}
-			} else if inWindow && isAutomateOrderCompleteStatus(ord.Status) {
+			} else if inWindow && (isAutomateOrderCompleteStatus(ord.Status) || strings.EqualFold(ord.Status, AutomateOrderStatusDeleted)) {
 				info.CompleteTodayCount++
 			}
 			if inWindow && ord.ReplacedFromTMDBID > 0 {
@@ -2125,10 +2175,14 @@ func (a *App) executeAutomateListPass(
 	}, "evaluating Automate list")
 
 	if effectiveRemaining <= 0 {
+		skipCode := "list_quota"
 		reason := fmt.Sprintf("list quota reached (%d/%d)", used24h, dailyLimit)
 		if !disableGlobalQuota && globalRemaining <= 0 && listRemaining > 0 {
+			skipCode = "global_quota"
 			reason = fmt.Sprintf("global daily movie quota reached (%d/%d)", globalUsed24h, globalMovieLimit)
 		}
+		res.SkipReason = skipCode
+		res.SkipDetail = reason
 		trace.Skip("Quota cap reached before candidate scan", fmt.Sprintf("automate=#%d list=#%d (%s): %s", rule.AutomateID, rule.ListID, title, reason), map[string]any{
 			"automate_id": rule.AutomateID,
 			"list_id":     rule.ListID,
@@ -2305,13 +2359,26 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 	}
 	defer a.automateRunMu.Unlock()
 
-	if !dryRun && trig != "manual" && !strings.HasPrefix(trig, "lab_") && a.isInQuietHours(now) {
+	if !dryRun && !strings.HasPrefix(trig, "lab_") && a.isInQuietHours(now) {
+		a.mu.RLock()
+		_, untilISO := a.getQuietHoursStatusLocked(now)
+		tzLoc := resolveDateTimeLocation(a.effectiveTimezoneLocked())
+		a.mu.RUnlock()
+		untilStr := ""
+		if untilT, ok := parseFlexTime(untilISO); ok {
+			untilStr = untilT.In(tzLoc).Format("15:04")
+		}
+		notice := "Quiet Hours active — ordering paused"
+		if untilStr != "" {
+			notice = fmt.Sprintf("Quiet Hours active until %s — ordering paused", untilStr)
+		}
 		summary := AutomateRunSummary{
 			Timestamp:    now.Format(time.RFC3339),
 			Trigger:      trig,
 			Mode:         modeLabel,
 			DryRun:       dryRun,
 			SonarrPaused: !automateSonarrExecutionEnabled,
+			Notice:       notice,
 		}
 		a.writeLog("INFO", "AUTOMATE", "Automate ordering paused during Quiet Hours", "trigger="+trig)
 		return summary, nil
@@ -2448,6 +2515,9 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 	for _, rule := range activeConfigured {
 		if !dryRun {
 			a.mu.Lock()
+			if !strings.HasPrefix(trig, "lab_") {
+				a.purgeSimulatedAutomateDataLocked(map[int]bool{rule.ListID: true}, false)
+			}
 			if a.state.AutomatePacer.ActiveCycleReplacements == nil {
 				a.state.AutomatePacer.ActiveCycleReplacements = make(map[string]int)
 			}
@@ -2471,12 +2541,54 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 		summary.ListResults = append(summary.ListResults, res)
 	}
 
+	if summary.TotalOrdered == 0 && len(summary.ListResults) > 0 {
+		summary.Notice = summarizeZeroOrderedReason(summary.ListResults)
+	}
+
 	saveSummary(summary)
 	trace.Finish(
 		fmt.Sprintf("Automate cycle completed (%s): %d movie(s) across %d list(s), %d skipped", modeLabel, summary.TotalOrdered, len(summary.ListResults), summary.TotalSkipped),
 		nil,
 	)
 	return summary, nil
+}
+
+func summarizeZeroOrderedReason(results []AutomateListRunResult) string {
+	var hasGlobal, hasListQuota bool
+	var quotaDetail, errDetail string
+	for _, lr := range results {
+		switch lr.SkipReason {
+		case "global_quota":
+			hasGlobal = true
+			if quotaDetail == "" {
+				quotaDetail = lr.SkipDetail
+			}
+		case "list_quota":
+			hasListQuota = true
+			if quotaDetail == "" {
+				quotaDetail = lr.SkipDetail
+			}
+		}
+		if errDetail == "" && strings.TrimSpace(lr.Error) != "" {
+			errDetail = strings.TrimSpace(lr.Error)
+		}
+	}
+	if hasGlobal && !hasListQuota {
+		return fmt.Sprintf("0 orders placed: %s", quotaDetail)
+	}
+	if hasListQuota && !hasGlobal {
+		if len(results) == 1 && quotaDetail != "" {
+			return fmt.Sprintf("0 orders placed: %s", quotaDetail)
+		}
+		return "0 orders placed: all active lists have reached their 24h daily quota"
+	}
+	if hasGlobal && hasListQuota {
+		return "0 orders placed: 24h global/list quotas reached"
+	}
+	if errDetail != "" {
+		return fmt.Sprintf("0 orders placed: %s", errDetail)
+	}
+	return "0 orders placed: no eligible candidates (already in Silo/Radarr, unreleased, or on cooldown)"
 }
 
 // runAutomateSingleList executes an Automate pass for a single list (used by Track 2 Smart Pacer and Fill-Up engine).
@@ -2488,8 +2600,14 @@ func (a *App) runAutomateSingleList(ctx context.Context, listID int, trigger str
 	a.automateRunMu.Lock()
 	defer a.automateRunMu.Unlock()
 
-	if !dryRun && !strings.HasPrefix(trigger, "lab_") && trigger != "manual" && a.isInQuietHours(now) {
-		return AutomateListRunResult{ListID: listID}, nil
+	if !dryRun && !strings.HasPrefix(trigger, "lab_") && a.isInQuietHours(now) {
+		return AutomateListRunResult{ListID: listID, SkipReason: "quiet_hours", SkipDetail: "Quiet Hours active"}, nil
+	}
+
+	if !dryRun && !strings.HasPrefix(trigger, "lab_") {
+		a.mu.Lock()
+		a.purgeSimulatedAutomateDataLocked(map[int]bool{listID: true}, false)
+		a.mu.Unlock()
 	}
 
 	a.mu.RLock()
@@ -2942,6 +3060,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	a.mu.RLock()
 	ordersSnapshot := append([]AutomateOrderRecord(nil), a.state.AutomateOrders...)
 	listNames := make(map[int]string, len(a.state.Rules))
+	unmonitorLists := make(map[int]bool, len(a.state.Rules))
 	metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
 	for _, cl := range a.state.CachedLists {
 		metaMap[cl.ID] = cl
@@ -2950,6 +3069,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		if r != nil {
 			n, _, _ := resolveAutomateRuleTitle(r, metaMap)
 			listNames[lid] = n
+			unmonitorLists[lid] = isAutomateUnmonitorCompleted(r)
 		}
 	}
 	a.mu.RUnlock()
@@ -3095,6 +3215,13 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusComplete})
 					historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, "Downloaded and indexed in Silo"})
 					trace.Step(fmt.Sprintf("Order complete: %s (list #%d, tmdb=%d)", label, ord.ListID, ord.TMDBID), "downloaded and indexed in Silo")
+				}
+				if unmonitorLists[ord.ListID] && radMov.Monitored && tagErr == nil && nexusTagID > 0 && hasArrTag(radMov.Tags, nexusTagID) {
+					if uErr := a.unmonitorRadarrMovie(ctx, trace, radarrCfg, radMov.ID, nexusTagID); uErr != nil {
+						trace.Warn(fmt.Sprintf("Failed unmonitoring completed movie %s in Radarr", label), uErr.Error())
+					} else {
+						trace.Step(fmt.Sprintf("Unmonitored completed movie in Radarr: %s", label), fmt.Sprintf("radarrMovieId=%d", radMov.ID))
+					}
 				}
 				continue
 			}
@@ -3450,10 +3577,10 @@ func (a *App) GetListTaggedMovies(ctx context.Context, listID int) ([]AutomateTa
 	return matched, nil
 }
 
-// DeleteListTaggedMovies deletes all verified nexus-automate movies for listID from Radarr disk,
-// confirms removal from Radarr and Silo (matching both TMDB and local title+year), triggers a single
-// fallback Silo scan after 30s if still present, and performs a FULL state reset for listID so
-// stale unavailable/failed records never block the list status bar.
+// DeleteListTaggedMovies deletes all verified nexus-automate movies for listID from Radarr disk
+// and immediately resets list state/orders/quotas synchronously so the UI responds right away,
+// while running Silo catalog removal polling, fallback scan, and single-list collection sync
+// asynchronously in the background.
 func (a *App) DeleteListTaggedMovies(ctx context.Context, listID int) ([]AutomateTaggedMovie, error) {
 	trace := a.StartRunTrace("AUTOMATE", "beta_delete_tagged", false)
 	tagged, err := a.GetListTaggedMovies(ctx, listID)
@@ -3477,7 +3604,6 @@ func (a *App) DeleteListTaggedMovies(ctx context.Context, listID int) ([]Automat
 	a.mu.RUnlock()
 
 	deletedTMDB := make(map[int]bool, len(tagged))
-	deletedRadarrIDs := make(map[int]bool, len(tagged))
 	type deletedTitleKey struct {
 		tmdbID int
 		title  string
@@ -3493,97 +3619,12 @@ func (a *App) DeleteListTaggedMovies(ctx context.Context, listID int) ([]Automat
 				return nil, delErr
 			}
 			deletedTMDB[m.TMDBID] = true
-			deletedRadarrIDs[m.RadarrMovieID] = true
 			deletedKeys = append(deletedKeys, deletedTitleKey{tmdbID: m.TMDBID, title: m.Title, year: m.Year})
 			trace.Step(fmt.Sprintf("Deleted %s from Radarr disk", formatMovieTitleYear(m.Title, m.Year)), fmt.Sprintf("radarrMovieId=%d tmdb=%d", m.RadarrMovieID, m.TMDBID))
 		}
-
-		// Confirm deleted movies are gone from Radarr.
-		for attempt := 0; attempt < 5; attempt++ {
-			movies, mErr := a.fetchRadarrMoviesAll(ctx, trace, radarrCfg)
-			if mErr == nil {
-				stillInRadarr := false
-				for _, m := range movies {
-					if deletedRadarrIDs[m.ID] || deletedTMDB[m.TMDBID] {
-						stillInRadarr = true
-						break
-					}
-				}
-				if !stillInRadarr {
-					break
-				}
-			}
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(250 * time.Millisecond):
-			}
-		}
-
-		waitWindow := a.siloScanWaitTimeout
-		if waitWindow <= 0 {
-			waitWindow = 30 * time.Second
-		}
-		pollInterval := 2 * time.Second
-		if waitWindow < 2*time.Second {
-			pollInterval = 50 * time.Millisecond
-		}
-
-		if hasSiloKey {
-			checkAllGoneFromSilo := func() (bool, error) {
-				lookup, sErr := a.buildSiloMovieCatalogLookup(ctx, trace)
-				if sErr != nil {
-					return false, sErr
-				}
-				for _, dk := range deletedKeys {
-					if _, found := findMovieInSiloLookup(lookup, dk.tmdbID, "", dk.title, dk.year); found {
-						return false, nil
-					}
-				}
-				return true, nil
-			}
-
-			deadline := time.Now().Add(waitWindow)
-			allGone := false
-			for {
-				gone, cErr := checkAllGoneFromSilo()
-				if cErr == nil && gone {
-					allGone = true
-					break
-				}
-				if time.Now().After(deadline) {
-					break
-				}
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-time.After(pollInterval):
-				}
-			}
-
-			if !allGone {
-				trace.Step("Deleted titles still present in Silo after 30s — triggering Silo library scan", fmt.Sprintf("list_id=%d", listID))
-				_ = a.triggerSiloLibraryScan(ctx, trace)
-				postScanDeadline := time.Now().Add(waitWindow)
-				for {
-					gone, cErr := checkAllGoneFromSilo()
-					if cErr == nil && gone {
-						break
-					}
-					if time.Now().After(postScanDeadline) {
-						break
-					}
-					select {
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					case <-time.After(pollInterval):
-					}
-				}
-			}
-		}
 	}
 
-	// Full state reset for listID: clear ALL orders (including stale unavailable/failed),
+	// Full state reset for listID immediately: clear ALL orders (including stale unavailable/failed),
 	// rolling quota history, cooldowns, exhausted marker, pacer cycle counters, and LastAutomateRun slice.
 	now := a.nowUTC()
 	a.mu.Lock()
@@ -3633,8 +3674,79 @@ func (a *App) DeleteListTaggedMovies(ctx context.Context, listID int) ([]Automat
 	_ = a.saveStateLocked()
 	a.mu.Unlock()
 
-	a.syncSingleList(ctx, listID, "automate_cleanup")
+	waitWindow := a.siloScanWaitTimeout
+	a.deleteCleanupWG.Add(1)
+	go func() {
+		defer a.deleteCleanupWG.Done()
+		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		bgTrace := a.StartRunTrace("AUTOMATE", "beta_delete_silo_cleanup", false)
 
-	trace.Finish(fmt.Sprintf("Deleted %d %s movie(s) and reset Automate state for list #%d", len(tagged), AutomateTagLabel, listID), nil)
+		if len(deletedKeys) > 0 && hasSiloKey {
+			w := waitWindow
+			if w <= 0 {
+				w = 30 * time.Second
+			}
+			pollInterval := 2 * time.Second
+			if w < 2*time.Second {
+				pollInterval = 50 * time.Millisecond
+			}
+			checkAllGoneFromSilo := func() (bool, error) {
+				lookup, sErr := a.buildSiloMovieCatalogLookup(bgCtx, bgTrace)
+				if sErr != nil {
+					return false, sErr
+				}
+				for _, dk := range deletedKeys {
+					if _, found := findMovieInSiloLookup(lookup, dk.tmdbID, "", dk.title, dk.year); found {
+						return false, nil
+					}
+				}
+				return true, nil
+			}
+			deadline := time.Now().Add(w)
+			allGone := false
+			for {
+				gone, cErr := checkAllGoneFromSilo()
+				if cErr == nil && gone {
+					allGone = true
+					break
+				}
+				if time.Now().After(deadline) {
+					break
+				}
+				select {
+				case <-bgCtx.Done():
+					bgTrace.Finish("Background Silo cleanup cancelled", bgCtx.Err())
+					return
+				case <-time.After(pollInterval):
+				}
+			}
+			if !allGone {
+				bgTrace.Step("Deleted titles still present in Silo after wait window — triggering Silo library scan", fmt.Sprintf("list_id=%d", listID))
+				_ = a.triggerSiloLibraryScan(bgCtx, bgTrace)
+				postScanDeadline := time.Now().Add(w)
+				for {
+					gone, cErr := checkAllGoneFromSilo()
+					if cErr == nil && gone {
+						break
+					}
+					if time.Now().After(postScanDeadline) {
+						break
+					}
+					select {
+					case <-bgCtx.Done():
+						bgTrace.Finish("Background Silo cleanup cancelled", bgCtx.Err())
+						return
+					case <-time.After(pollInterval):
+					}
+				}
+			}
+		}
+
+		a.syncSingleList(bgCtx, listID, "automate_cleanup")
+		bgTrace.Finish(fmt.Sprintf("Background Silo cleanup completed for list #%d", listID), nil)
+	}()
+
+	trace.Finish(fmt.Sprintf("Deleted %d %s movie(s) and reset Automate state for list #%d (Silo cleanup running in background)", len(tagged), AutomateTagLabel, listID), nil)
 	return tagged, nil
 }

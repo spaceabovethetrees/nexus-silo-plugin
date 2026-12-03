@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.nexus",
-  "version": "1.4.0-beta.6",
+  "version": "1.5.0-beta.1",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -100,6 +100,22 @@
             "method": "PUT",
             "path": "/api/settings",
             "access": "admin"
+          },
+          {
+            "id": "ping-get",
+            "method": "GET",
+            "path": "/api/ping",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "settings-datetime-put",
+            "method": "PUT",
+            "path": "/api/settings/datetime",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
           },
           {
             "id": "schedule",
@@ -510,6 +526,22 @@
       "method": "PUT",
       "path": "/api/settings",
       "access": "admin"
+    },
+    {
+      "id": "ping-get",
+      "method": "GET",
+      "path": "/api/ping",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "settings-datetime-put",
+      "method": "PUT",
+      "path": "/api/settings/datetime",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
     },
     {
       "id": "schedule",

@@ -86,6 +86,7 @@ type App struct {
 	cachedSiloProfiles    []SiloProfileRef
 	cachedSiloProfilesAt  time.Time
 	siloScanWaitTimeout   time.Duration
+	deleteCleanupWG       sync.WaitGroup
 	arrProbeMu            sync.RWMutex
 	arrProbeRunMu         sync.Mutex
 	radarrProbe           *ArrServerProbeResult

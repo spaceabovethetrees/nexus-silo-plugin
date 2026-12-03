@@ -33,6 +33,76 @@ func resolveStateDir() string {
 func boolPtr(v bool) *bool { return &v }
 func intPtr(v int) *int    { return &v }
 
+func defaultDateTimeSettings() DateTimeSettings {
+	return DateTimeSettings{
+		Timezone:          "auto",
+		FirstDayOfWeek:    "monday",
+		TimeFormat:        "24h",
+		ShortDateFormat:   "DD/MM/YYYY",
+		LongDateFormat:    "dddd, D MMMM, YYYY",
+		ShowRelativeDates: true,
+	}
+}
+
+func normalizeDateTimeSettings(src *DateTimeSettings) DateTimeSettings {
+	def := defaultDateTimeSettings()
+	if src == nil {
+		return def
+	}
+	out := *src
+	tz := strings.TrimSpace(out.Timezone)
+	if tz == "" || strings.EqualFold(tz, "auto") {
+		out.Timezone = "auto"
+	} else if loc, loadErr := time.LoadLocation(tz); loadErr == nil && loc != nil {
+		out.Timezone = tz
+	} else {
+		out.Timezone = "auto"
+	}
+	switch strings.ToLower(strings.TrimSpace(out.FirstDayOfWeek)) {
+	case "sunday":
+		out.FirstDayOfWeek = "sunday"
+	default:
+		out.FirstDayOfWeek = "monday"
+	}
+	switch strings.ToLower(strings.TrimSpace(out.TimeFormat)) {
+	case "12h":
+		out.TimeFormat = "12h"
+	default:
+		out.TimeFormat = "24h"
+	}
+	switch strings.TrimSpace(out.ShortDateFormat) {
+	case "DD/MM/YYYY", "DD.MM.YYYY", "YYYY-MM-DD", "MM/DD/YYYY", "DD MMM YYYY", "MMM D YYYY":
+		out.ShortDateFormat = strings.TrimSpace(out.ShortDateFormat)
+	default:
+		out.ShortDateFormat = def.ShortDateFormat
+	}
+	switch strings.TrimSpace(out.LongDateFormat) {
+	case "dddd, D MMMM, YYYY", "dddd, MMMM D, YYYY":
+		out.LongDateFormat = strings.TrimSpace(out.LongDateFormat)
+	default:
+		out.LongDateFormat = def.LongDateFormat
+	}
+	return out
+}
+
+func resolveDateTimeLocation(tzName string) *time.Location {
+	tz := strings.TrimSpace(tzName)
+	if tz == "" || strings.EqualFold(tz, "auto") {
+		return time.Local
+	}
+	if loc, err := time.LoadLocation(tz); err == nil && loc != nil {
+		return loc
+	}
+	return time.Local
+}
+
+func (a *App) effectiveTimezoneLocked() string {
+	if a.state.DateTimeSettings == nil {
+		return "auto"
+	}
+	return normalizeDateTimeSettings(a.state.DateTimeSettings).Timezone
+}
+
 func sameStringSet(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -124,10 +194,26 @@ func (a *App) loadState() {
 		a.state.AutomateConfig = normCfg
 		migrated = true
 	}
+	if a.state.AutomateWatched.Mode == "" && a.state.AutomateWatched.GracePeriodHours == 0 && a.state.AutomateWatched.GracePeriodMinutes == 0 {
+		a.state.AutomateWatched.GracePeriodMinutes = 1440
+		a.state.AutomateWatched.GracePeriodHours = 24
+		migrated = true
+	}
 	normWatched := normalizeAutomateWatchedSettings(a.state.AutomateWatched)
 	if normWatched != a.state.AutomateWatched {
 		a.state.AutomateWatched = normWatched
 		migrated = true
+	}
+	if a.state.DateTimeSettings == nil {
+		dt := defaultDateTimeSettings()
+		a.state.DateTimeSettings = &dt
+		migrated = true
+	} else {
+		normDT := normalizeDateTimeSettings(a.state.DateTimeSettings)
+		if normDT != *a.state.DateTimeSettings {
+			a.state.DateTimeSettings = &normDT
+			migrated = true
+		}
 	}
 	if a.state.AutomateOrderHistory == nil {
 		a.state.AutomateOrderHistory = make(map[int][]AutomateOrderEntry)
@@ -201,6 +287,10 @@ func (a *App) loadState() {
 			normPrio := normalizeAutomatePriority(r.AutomatePriority)
 			if r.AutomatePriority != normPrio {
 				r.AutomatePriority = normPrio
+				migrated = true
+			}
+			if r.AutomateUnmonitorCompleted == nil {
+				r.AutomateUnmonitorCompleted = boolPtr(true)
 				migrated = true
 			}
 		}

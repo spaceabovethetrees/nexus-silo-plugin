@@ -78,7 +78,7 @@ func (a *App) siloRequestWithTrace(ctx context.Context, trace *RunTrace, method,
 	}
 	if resp.StatusCode >= 400 {
 		apiErr := fmt.Errorf("Silo %s %s -> HTTP %d: %s", method, path, resp.StatusCode, string(respBytes))
-		if trace != nil {
+		if trace != nil && !(resp.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/api/v2/catalog/items/local-")) {
 			trace.APICall("SILO", method, path, resp.StatusCode, durMs, apiErr)
 		}
 		return respBytes, resp.StatusCode, apiErr
@@ -701,8 +701,11 @@ func (a *App) FetchAdminCompletedPlaybackForItem(ctx context.Context, trace *Run
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
-		raw, _, err := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/admin/playback-history?"+q.Encode(), nil, nil)
+		raw, statusCode, err := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/admin/playback-history?"+q.Encode(), nil, nil)
 		if err != nil {
+			if statusCode == http.StatusNotFound && strings.HasPrefix(strings.TrimSpace(contentID), "local-") {
+				return out, nil
+			}
 			return out, err
 		}
 		var page struct {
@@ -741,10 +744,13 @@ func (a *App) FetchProfileCatalogItemWatched(ctx context.Context, trace *RunTrac
 		return false, time.Time{}, nil
 	}
 	path := "/api/v2/catalog/items/" + url.PathEscape(contentID)
-	raw, _, reqErr := a.siloRequestWithTrace(ctx, trace, http.MethodGet, path, nil, map[string]string{
+	raw, statusCode, reqErr := a.siloRequestWithTrace(ctx, trace, http.MethodGet, path, nil, map[string]string{
 		"X-Profile-Id": strings.TrimSpace(profileID),
 	})
 	if reqErr != nil {
+		if statusCode == http.StatusNotFound && strings.HasPrefix(strings.TrimSpace(contentID), "local-") {
+			return false, time.Time{}, nil
+		}
 		return false, time.Time{}, reqErr
 	}
 	var detail struct {
