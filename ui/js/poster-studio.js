@@ -389,9 +389,11 @@ function populateGradientStyleSelect(selectEl) {
 let activeEmojiPickerPrefix = null;
 let activeMasterTab = "poster";
 let activeProviderSubTab = "tmdb";
-let tmdbDraft = null;
-let tmdbDirty = false;
 const stripLoadTokens = { master: 0, studio: 0 };
+const studioAutoSaveTimers = { master: null, studio: null };
+let masterSiloRegenTimer = null;
+let masterSiloRegenDirty = false;
+let studioSiloSyncListId = null;
 
 function populateEmojiPickerGrid(prefix) {
   const picker = document.getElementById("emojiPickerPopover");
@@ -415,14 +417,10 @@ function applyPosterStudioTranslations() {
   setTextById("masterTabPoster", t("masterTabPoster"));
   setTextById("btnRegenerateAllPosters", t("regenAllPostersBtn"));
   setTextById("lblMasterPosterEnabled", t("masterPosterEnabledLbl"));
-  setTextById("btnMasterSettingsCancel", t("cancelBtn"));
-  setTextById("btnMasterSettingsSave", t("saveSettingsBtn"));
 
   setTextById("posterModalTitle", t("posterModalTitle"));
   setTextById("lblPosterText", t("posterTextLbl"));
   setTextById("lblPosterAutoTitle", t("posterAutoTitleLbl"));
-  setTextById("btnPosterModalCancel", t("cancelBtn"));
-  setTextById("btnPosterModalSave", t("saveApplyBtn"));
 
   const btnIcoSrc = getEmojiIconURL("🎬", "1f3ac");
 
@@ -492,7 +490,6 @@ function applyPosterStudioTranslations() {
     updateArtworkControlsAvailability(p);
     updateArtworkStatusHint(p);
   }
-  updateMasterFooterButtons();
 }
 
 async function fetchPosterPreviewBlobURL(payload) {
@@ -910,6 +907,148 @@ function updateTemplateToolbarUI(prefix) {
   }
 }
 
+function scheduleMasterSiloPosterRegenerate() {
+  masterSiloRegenDirty = true;
+  if (masterSiloRegenTimer) clearTimeout(masterSiloRegenTimer);
+  masterSiloRegenTimer = setTimeout(() => {
+    masterSiloRegenTimer = null;
+    flushMasterSiloPosterRegenerate();
+  }, 1500);
+}
+
+async function flushMasterSiloPosterRegenerate() {
+  if (!masterSiloRegenDirty) return;
+  masterSiloRegenDirty = false;
+  if (masterSiloRegenTimer) {
+    clearTimeout(masterSiloRegenTimer);
+    masterSiloRegenTimer = null;
+  }
+  try {
+    const regRes = await apiFetch("api/poster/regenerate", { method: "POST" });
+    if (regRes.ok) {
+      startJobPolling();
+    }
+  } catch (_) {}
+}
+
+async function persistStudioConfigNow(prefix, opts = {}) {
+  const cfg = readStudioConfigFromControls(prefix);
+  if (prefix === "master") {
+    const ms = getMasterPosterSettings();
+    const enabledChk = Boolean(document.getElementById("masterPosterEnabledDefault")?.checked);
+    const selTplId = document.getElementById("masterTemplateSelect")?.value || ms.default_template_id || "nexus-standard";
+    const matchedTpl = selTplId !== UNSAVED_TEMPLATE_ID ? getAllPosterTemplates().find(x => x.id === selTplId) : null;
+    const nextDefaultId = matchedTpl && posterConfigsEqual(matchedTpl.config, cfg)
+      ? matchedTpl.id
+      : (ms.default_template_id || "nexus-standard");
+    const payload = {
+      schema_version: 2,
+      enabled_by_default: enabledChk,
+      default_template_id: nextDefaultId,
+      default_config: cfg,
+      templates: (ms.templates || []).filter(x => !x.built_in)
+    };
+    const res = await apiFetch("api/poster/settings?skip_job=1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      setActionStatus(await res.text(), "err", false);
+      return;
+    }
+    const data = await res.json();
+    if (data && data.poster_settings) state.poster_settings = data.poster_settings;
+    globalPosterEpoch++;
+    patchAllActiveCardPosters();
+    showSavedPill("masterSavedPill");
+    if (opts.skipSiloSync !== true) {
+      if (opts.immediateSiloSync) {
+        masterSiloRegenDirty = true;
+        flushMasterSiloPosterRegenerate();
+      } else {
+        scheduleMasterSiloPosterRegenerate();
+      }
+    }
+    return;
+  }
+
+  if (activePosterListId === null) return;
+  const listId = activePosterListId;
+  const r = getRule(listId);
+  const ms = getMasterPosterSettings();
+  const autoTitle = Boolean(document.getElementById("posterAutoTitleChk")?.checked);
+  const rawTxt = (document.getElementById("posterTextInput")?.value || "").trim();
+  const selTplId = document.getElementById("studioTemplateSelect")?.value || ms.default_template_id;
+  const effectiveTplId = selTplId === UNSAVED_TEMPLATE_ID
+    ? (ms.default_template_id || "nexus-standard")
+    : selTplId;
+
+  r.poster_enabled = true;
+  r.poster_auto_title = autoTitle;
+  r.poster_text = autoTitle ? "" : (rawTxt || getEffectiveRuleTitle(listId, r));
+
+  const matchesMasterDefault =
+    effectiveTplId === ms.default_template_id &&
+    posterConfigsEqual(ms.default_config, cfg);
+
+  if (matchesMasterDefault) {
+    r.poster_use_default = true;
+    r.poster_template_id = ms.default_template_id;
+    r.poster_custom = null;
+  } else {
+    r.poster_use_default = false;
+    r.poster_template_id = effectiveTplId;
+    r.poster_custom = cfg;
+  }
+
+  cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
+  await saveRule(r, { skipRender: true });
+  cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
+  preloadAndSwapCardPoster(listId, getCardPosterSrc(listId, r));
+  patchVisibleCardsFromState();
+  showSavedPill("posterSavedPill");
+  if (r.enabled && opts.skipSiloSync !== true) {
+    studioSiloSyncListId = listId;
+    if (opts.immediateSiloSync) {
+      studioSiloSyncListId = null;
+      syncNow(listId);
+    } else {
+      scheduleRuleSync(listId);
+    }
+  }
+}
+
+function scheduleStudioAutoSave(prefix, immediate = false) {
+  if (studioAutoSaveTimers[prefix]) {
+    clearTimeout(studioAutoSaveTimers[prefix]);
+    studioAutoSaveTimers[prefix] = null;
+  }
+  if (immediate) {
+    persistStudioConfigNow(prefix, { immediateSiloSync: false });
+    return;
+  }
+  studioAutoSaveTimers[prefix] = setTimeout(() => {
+    studioAutoSaveTimers[prefix] = null;
+    persistStudioConfigNow(prefix, { immediateSiloSync: false });
+  }, 500);
+}
+
+function flushStudioAutoSaveOnClose(prefix) {
+  if (studioAutoSaveTimers[prefix]) {
+    clearTimeout(studioAutoSaveTimers[prefix]);
+    studioAutoSaveTimers[prefix] = null;
+    persistStudioConfigNow(prefix, { immediateSiloSync: true });
+  } else if (prefix === "master" && masterSiloRegenDirty) {
+    flushMasterSiloPosterRegenerate();
+  } else if (prefix === "studio" && studioSiloSyncListId !== null) {
+    const lid = studioSiloSyncListId;
+    studioSiloSyncListId = null;
+    const r = getRule(lid);
+    if (r && r.enabled) scheduleRuleSync(lid);
+  }
+}
+
 function markStudioDirty(prefix) {
   const ctx = studioCtx[prefix];
   const cfg = readStudioConfigFromControls(prefix);
@@ -917,6 +1056,7 @@ function markStudioDirty(prefix) {
   ctx.currentTemplateId = UNSAVED_TEMPLATE_ID;
   populatePosterTemplateSelect(elByPrefix(prefix, "TemplateSelect"), UNSAVED_TEMPLATE_ID, prefix);
   updateTemplateToolbarUI(prefix);
+  scheduleStudioAutoSave(prefix, false);
 }
 
 function onTemplateSelect(prefix, val) {
@@ -930,15 +1070,17 @@ function onTemplateSelect(prefix, val) {
     }
     updateTemplateToolbarUI(prefix);
     refreshStudioPreview(prefix, true);
+    scheduleStudioAutoSave(prefix, true);
     return;
   }
   const tpl = getAllPosterTemplates().find(x => x.id === val);
   if (!tpl) return;
-  // Switching to a named template loads immediately while keeping unsavedDraft intact for undo.
+  // Switching to a named template applies and saves immediately while keeping unsavedDraft intact for undo.
   ctx.currentTemplateId = tpl.id;
   applyConfigToControls(prefix, tpl.config);
   updateTemplateToolbarUI(prefix);
   refreshStudioPreview(prefix, true);
+  scheduleStudioAutoSave(prefix, true);
 }
 
 async function saveCurrentAsTemplate(prefix) {
@@ -1660,6 +1802,7 @@ function openPosterModal(listId) {
 }
 
 function closePosterModal() {
+  flushStudioAutoSaveOnClose("studio");
   closeEmojiPickerPopover();
   closeArtworkSearchPopover("studio");
   const modal = document.getElementById("posterModal");
@@ -1669,54 +1812,6 @@ function closePosterModal() {
   if (studioCtx.studio.timer) {
     clearTimeout(studioCtx.studio.timer);
     studioCtx.studio.timer = null;
-  }
-}
-
-async function savePosterModal() {
-  if (activePosterListId === null) return;
-  const listId = activePosterListId;
-  const btn = document.getElementById("btnPosterModalSave");
-  if (btn) btn.disabled = true;
-  try {
-    const r = getRule(listId);
-    const ms = getMasterPosterSettings();
-    const cfg = readStudioConfigFromControls("studio");
-    const autoTitle = Boolean(document.getElementById("posterAutoTitleChk")?.checked);
-    const rawTxt = (document.getElementById("posterTextInput")?.value || "").trim();
-    const selTplId = document.getElementById("studioTemplateSelect")?.value || ms.default_template_id;
-    const effectiveTplId = selTplId === UNSAVED_TEMPLATE_ID
-      ? (ms.default_template_id || "nexus-standard")
-      : selTplId;
-
-    r.poster_enabled = true;
-    r.poster_auto_title = autoTitle;
-    r.poster_text = autoTitle ? "" : (rawTxt || getEffectiveRuleTitle(listId, r));
-
-    const matchesMasterDefault =
-      effectiveTplId === ms.default_template_id &&
-      posterConfigsEqual(ms.default_config, cfg);
-
-    if (matchesMasterDefault) {
-      r.poster_use_default = true;
-      r.poster_template_id = ms.default_template_id;
-      r.poster_custom = null;
-    } else {
-      r.poster_use_default = false;
-      r.poster_template_id = effectiveTplId;
-      r.poster_custom = cfg;
-    }
-
-    cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
-    await saveRule(r);
-    cardPosterVersion.set(listId, (cardPosterVersion.get(listId) || 0) + 1);
-    closePosterModal();
-    preloadAndSwapCardPoster(listId, getCardPosterSrc(listId, r));
-    patchVisibleCardsFromState();
-    if (r.enabled) {
-      await syncNow(listId);
-    }
-  } finally {
-    if (btn) btn.disabled = false;
   }
 }
 

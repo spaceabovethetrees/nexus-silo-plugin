@@ -464,13 +464,14 @@ type arrTagRecord struct {
 }
 
 type radarrMovieRecord struct {
-	ID        int    `json:"id"`
-	Title     string `json:"title"`
-	Year      int    `json:"year"`
-	TMDBID    int    `json:"tmdbId"`
-	Monitored bool   `json:"monitored"`
-	HasFile   bool   `json:"hasFile"`
-	Tags      []int  `json:"tags,omitempty"`
+	ID         int    `json:"id"`
+	Title      string `json:"title"`
+	Year       int    `json:"year"`
+	TMDBID     int    `json:"tmdbId"`
+	Monitored  bool   `json:"monitored"`
+	HasFile    bool   `json:"hasFile"`
+	SizeOnDisk int64  `json:"sizeOnDisk,omitempty"`
+	Tags       []int  `json:"tags,omitempty"`
 }
 
 type radarrLookupMovie struct {

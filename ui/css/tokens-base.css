@@ -499,6 +499,55 @@ button.settings-btn:hover {
   color: #111827;
 }
 
+button.automate-setup-yellow-btn {
+  background: #eab308;
+  border-color: #ca8a04;
+  color: #111827;
+  font-weight: 700;
+  white-space: nowrap;
+  justify-content: center;
+}
+
+button.automate-setup-yellow-btn:hover {
+  background: #facc15;
+  border-color: #eab308;
+  color: #111827;
+}
+
+.saved-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--success);
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.38);
+  transition: opacity 0.2s ease;
+}
+
+.saved-pill.hidden {
+  display: none;
+}
+
+.confirm-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.confirm-modal-head h3 {
+  margin: 0;
+}
+
+.modal-close-x {
+  flex-shrink: 0;
+}
+
 .confirm-actions button.danger {
   background: var(--danger-hover);
   border-color: var(--danger-hover);

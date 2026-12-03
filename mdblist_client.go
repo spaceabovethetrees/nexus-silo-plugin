@@ -199,6 +199,25 @@ func officialSyntheticListID(officialID int, slug, mediaScope string) int {
 	return -(1000000 + int(h.Sum32()%1000000)*10 + scopeOffset)
 }
 
+// BuildMDBListWebURL constructs the external mdblist.com page URL for a list or Watchlist.
+func BuildMDBListWebURL(meta MDBListMeta, profileUsername string) string {
+	cat := strings.ToLower(strings.TrimSpace(meta.Category))
+	if meta.ID == WatchlistListID || cat == "watchlist" {
+		uname := strings.TrimPrefix(strings.TrimSpace(profileUsername), "@")
+		if uname == "" {
+			uname = strings.TrimPrefix(strings.TrimSpace(meta.UserName), "@")
+		}
+		if uname != "" {
+			return fmt.Sprintf("https://mdblist.com/@%s/watchlist", url.PathEscape(uname))
+		}
+		return "https://mdblist.com"
+	}
+	if strings.TrimSpace(meta.UserName) != "" && strings.TrimSpace(meta.Slug) != "" {
+		return fmt.Sprintf("https://mdblist.com/lists/%s/%s", url.PathEscape(strings.TrimSpace(meta.UserName)), url.PathEscape(strings.TrimSpace(meta.Slug)))
+	}
+	return fmt.Sprintf("https://mdblist.com/lists/%d", meta.ID)
+}
+
 func resolveListItemsEndpoint(meta MDBListMeta) string {
 	cat := strings.ToLower(strings.TrimSpace(meta.Category))
 	if meta.ID == WatchlistListID || cat == "watchlist" {

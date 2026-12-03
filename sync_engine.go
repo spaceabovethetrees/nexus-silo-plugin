@@ -694,16 +694,33 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 	for _, l := range a.state.CachedLists {
 		listMetaMap[l.ID] = l
 	}
+	seenListIDs := make(map[int]bool, len(a.state.Rules))
 	var rulesToRun []*ListSyncRule
 	for _, r := range a.state.Rules {
+		if r == nil {
+			continue
+		}
 		if singleListID != 0 && r.ListID != singleListID {
 			continue
 		}
-		if singleListID != 0 || r.Enabled {
-			cp := *r
-			rulesToRun = append(rulesToRun, &cp)
+		if singleListID == 0 && !r.Enabled {
+			continue
 		}
+		if seenListIDs[r.ListID] {
+			continue
+		}
+		seenListIDs[r.ListID] = true
+		cp := *r
+		rulesToRun = append(rulesToRun, &cp)
 	}
+	sort.Slice(rulesToRun, func(i, j int) bool {
+		pi := normalizeAutomatePriority(rulesToRun[i].AutomatePriority)
+		pj := normalizeAutomatePriority(rulesToRun[j].AutomatePriority)
+		if pi != pj {
+			return pi > pj
+		}
+		return rulesToRun[i].ListID < rulesToRun[j].ListID
+	})
 	a.mu.RUnlock()
 	trace.DebugVar("rules_to_run", len(rulesToRun), "enabled rules selected")
 

@@ -816,6 +816,7 @@ type PluginState struct {
 	AutomateListExhausted        map[int]bool                 `json:"automate_list_exhausted,omitempty"`
 	LastAutomateRun              *AutomateRunSummary          `json:"last_automate_run,omitempty"`
 	RecentAutomateRuns           []AutomateRunSummary         `json:"recent_automate_runs,omitempty"`
+	AutomateStats                AutomateStatsState           `json:"automate_stats,omitempty"`
 	LastWatchdogReport           *WatchdogReport              `json:"last_watchdog_report,omitempty"`
 	PosterSettings          PosterMasterSettings        `json:"poster_settings"`
 	TMDBSettings            TMDBBackdropSettings        `json:"tmdb_settings"`
@@ -949,6 +950,7 @@ type StateResponse struct {
 	AutomateQuietHoursActive     bool                            `json:"automate_quiet_hours_active"`
 	AutomateQuietHoursUntil      string                          `json:"automate_quiet_hours_until,omitempty"`
 	LastWatchdogReport           *WatchdogReport                 `json:"last_watchdog_report,omitempty"`
+	AutomateStats                AutomateStatsOverview           `json:"automate_stats"`
 	LabClockOffsetSec            int64                           `json:"lab_clock_offset_sec,omitempty"`
 	LabVirtualNow                string                          `json:"lab_virtual_now,omitempty"`
 	Job                    JobStatus                   `json:"job"`
@@ -993,6 +995,51 @@ type mdblistEntry struct {
 		IMDB string `json:"imdb"`
 		TVDB int    `json:"tvdb"`
 	} `json:"ids"`
+}
+
+// AutomateStatCounters holds cumulative Automate execution counters for a time bucket.
+type AutomateStatCounters struct {
+	OrderedCount        int   `json:"ordered_count"`
+	DeliveredCount      int   `json:"delivered_count"`
+	WatchedCount        int   `json:"watched_count"`
+	DeletedWatchedCount int   `json:"deleted_watched_count"`
+	FreedBytes          int64 `json:"freed_bytes"`
+	FillUpCount         int   `json:"fillup_count"`
+	SkippedCount        int   `json:"skipped_count"`
+}
+
+// AutomateStatsState persists real-activity-only UTC daily counters and archive rollups in state.json.
+type AutomateStatsState struct {
+	Daily              map[string]AutomateStatCounters         `json:"daily,omitempty"`
+	DailyByList        map[string]map[int]AutomateStatCounters `json:"daily_by_list,omitempty"`
+	ArchiveAllTime     AutomateStatCounters                    `json:"archive_all_time,omitempty"`
+	ArchiveListAllTime map[int]AutomateStatCounters            `json:"archive_list_all_time,omitempty"`
+	LastActiveAt       string                                  `json:"last_active_at,omitempty"`
+	Backfilled         bool                                    `json:"backfilled,omitempty"`
+}
+
+// AutomateStatsWindowSummary summarizes Automate statistics for a rolling window.
+type AutomateStatsWindowSummary struct {
+	AutomateStatCounters
+	WatchThroughPct float64 `json:"watch_through_pct"`
+}
+
+// AutomateListStatsSummary exposes rolling statistics for a single MDBList automated by Nexus.
+type AutomateListStatsSummary struct {
+	ListID       int                                   `json:"list_id"`
+	ListName     string                                `json:"list_name"`
+	AutomateID   int                                   `json:"automate_id,omitempty"`
+	Active       bool                                  `json:"active"`
+	Windows      map[string]AutomateStatsWindowSummary `json:"windows"`
+	LastActiveAt string                                `json:"last_active_at,omitempty"`
+}
+
+// AutomateStatsOverview aggregates all rolling windows and per-list Automate breakdowns for UI and API responses.
+type AutomateStatsOverview struct {
+	ShowFrontCard bool                                  `json:"show_front_card"`
+	LastActiveAt  string                                `json:"last_active_at,omitempty"`
+	Windows       map[string]AutomateStatsWindowSummary `json:"windows"`
+	Lists         []AutomateListStatsSummary            `json:"lists"`
 }
 
 type siloCatalogItem struct {

@@ -1,5 +1,5 @@
 function getEffectiveTMDBSettings() {
-  const src = tmdbDraft || state.tmdb_settings || {};
+  const src = state.tmdb_settings || {};
   const intervalRaw = Number(src.slide_interval_sec);
   const fadeRaw = Number(src.fade_duration_sec);
   const interval = Number.isFinite(intervalRaw) && intervalRaw > 0 ? Math.max(5, Math.min(30, Math.round(intervalRaw))) : 15;

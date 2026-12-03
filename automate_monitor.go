@@ -603,8 +603,16 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				ord.ProgressPct = 100
 				ord.CompletedAt = nowStr
 				ord.UpdatedAt = nowStr
+				if radMov.SizeOnDisk > 0 && ord.SizeBytes == 0 {
+					ord.SizeBytes = radMov.SizeOnDisk
+				}
 				changed = true
 				completedListsMap[ord.ListID] = true
+				if !ord.Simulated {
+					a.mu.Lock()
+					a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
+					a.mu.Unlock()
+				}
 				if isUnmatched {
 					ord.Status = AutomateOrderStatusCompleteUnmatched
 					ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file)", label)
@@ -847,6 +855,11 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			ord.UpdatedAt = nowStr
 			changed = true
 			completedListsMap[ord.ListID] = true
+			if !ord.Simulated {
+				a.mu.Lock()
+				a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
+				a.mu.Unlock()
+			}
 			if isUnmatched {
 				ord.Status = AutomateOrderStatusCompleteUnmatched
 				ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file)", label)

@@ -1179,3 +1179,91 @@ html.light .badge.likes {
   color: var(--muted-foreground);
   padding: 2px 0;
 }
+
+.list-top-right-automate-setup {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.front-automate-stats-section {
+  margin-bottom: 16px;
+}
+
+.front-automate-stats-section.hidden {
+  display: none;
+}
+
+.front-stats-card {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.front-stats-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.front-stats-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.front-stats-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.front-stats-sub {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.front-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .front-stats-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.front-stats-metric {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.front-stats-metric-label {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  font-weight: 600;
+}
+
+.front-stats-metric-val {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.front-stats-metric-sub {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}

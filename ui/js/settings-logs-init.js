@@ -292,11 +292,8 @@ function renderLogs() {
   }).join("");
 }
 
-async function clearLogs() {
-  activeLogRunId = "";
-  updateLogRunFilterChip();
-  await apiFetch("api/logs", { method: "DELETE" });
-  await loadLogs();
+function clearLogs() {
+  openConfirmClearLogs();
 }
 
 function exportLogs(fmt) {
@@ -410,7 +407,7 @@ function readDateTimeSettingsFromUI() {
 }
 
 function renderDateTimePreview() {
-  const dt = dateTimeDraft ? normalizeDateTimeSettingsClient(dateTimeDraft) : getEffectiveDateTimeSettings();
+  const dt = getEffectiveDateTimeSettings();
   const nowIso = new Date().toISOString();
   const tzBadge = document.getElementById("dtPreviewTzBadge");
   if (tzBadge) {
@@ -443,10 +440,30 @@ function populateDateTimeSettingsUI() {
   renderDateTimePreview();
 }
 
-function onDateTimeInputChange() {
-  dateTimeDraft = readDateTimeSettingsFromUI();
-  dateTimeDirty = true;
+async function onDateTimeInputChange() {
+  const dtPayload = readDateTimeSettingsFromUI();
+  state.date_time_settings = dtPayload;
   renderDateTimePreview();
+  try {
+    const dtRes = await apiFetch("api/settings/datetime", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dtPayload)
+    });
+    if (!dtRes.ok) {
+      setActionStatus(await dtRes.text(), "err", false);
+      return;
+    }
+    const dtData = await dtRes.json();
+    if (dtData && dtData.date_time_settings) {
+      state.date_time_settings = dtData.date_time_settings;
+    }
+    renderDateTimePreview();
+    refreshAllVisibleTimestamps();
+    showSavedPill("masterSavedPill");
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
 }
 
 function refreshAllVisibleTimestamps() {
@@ -469,6 +486,7 @@ function applyMasterSettingsTranslations() {
   setTextById("masterTabAutomate", t("masterTabAutomate"));
   setTextById("masterTabScheduler", t("masterTabScheduler"));
   setTextById("masterTabStatus", t("masterTabStatus"));
+  setTextById("masterTabStatistics", t("masterTabStatistics"));
   setTextById("masterTabLogs", t("masterTabLogs"));
   setTextById("masterTabWhatsNew", t("masterTabWhatsNew"));
   setTextById("masterTabGithub", t("masterTabGithub"));
@@ -568,7 +586,6 @@ function applyMasterSettingsTranslations() {
   setTextById("lblRadarrGlobalLimit", t("arrGlobalMovieLimitLbl"));
   setTextById("lblRadarrMinDisk", t("automateMinDiskLbl"));
   setTextById("btnRadarrTest", t("arrTestConnBtn"));
-  setTextById("btnRadarrSave", t("arrSaveBtn"));
 
   setTextById("sonarrCardTitle", t("arrSonarrTitle"));
   setTextById("sonarrCardSub", t("arrSonarrSub"));
@@ -581,7 +598,6 @@ function applyMasterSettingsTranslations() {
   setTextById("lblSonarrRoot", t("arrDefaultRootLbl"));
   setTextById("lblSonarrGlobalLimit", t("arrGlobalShowLimitLbl"));
   setTextById("btnSonarrTest", t("arrTestConnBtn"));
-  setTextById("btnSonarrSave", t("arrSaveBtn"));
 
   setTextById("pacerCardTitle", t("automatePacerTitle"));
   setTextById("pacerCardSub", t("automatePacerSub"));
@@ -589,7 +605,6 @@ function applyMasterSettingsTranslations() {
   setTextById("lblQuietHoursEnabled", t("automateQuietEnabledLbl"));
   setTextById("lblQuietHoursStart", t("automateQuietStartLbl"));
   setTextById("lblQuietHoursEnd", t("automateQuietEndLbl"));
-  setTextById("btnSavePacerConfig", t("automateSavePacerBtn"));
 
   setTextById("watchedCardTitle", t("automateWatchedTitle"));
   setTextById("watchedCardSub", t("automateWatchedSub"));
@@ -597,7 +612,6 @@ function applyMasterSettingsTranslations() {
   setTextById("lblWatchedProfile", t("automateWatchedProfileLbl"));
   setTextById("btnRefreshSiloProfiles", t("automateRefreshProfilesBtn"));
   setTextById("lblWatchedGrace", t("automateWatchedGraceLbl"));
-  setTextById("btnSaveWatchedConfig", t("automateSaveWatchedBtn"));
 
   setTextById("histFilterAll", t("automateHistFilterAll"));
   setTextById("histFilterOrdered", t("automateHistFilterOrdered"));
@@ -622,7 +636,8 @@ function applyMasterSettingsTranslations() {
   setTextById("labLogsTitle", t("automateLabLogsTitle"));
   setTextById("btnLabRefreshLogs", t("automateRefreshBtn"));
   setTextById("candidatePreviewTitle", t("automatePreviewTitle"));
-  setTextById("btnCandidatePreviewClose", t("logClose"));
+  setTextById("statsPanelTitle", t("statsPanelTitle"));
+  setTextById("statsPanelSub", t("statsPanelSub"));
 
   setTextById("lblDisableGlobalQuota", t("automateDisableGlobalQuotaLbl"));
   setTextById("descDisableGlobalQuota", t("automateDisableGlobalQuotaDesc"));
@@ -684,16 +699,7 @@ function applyMasterSettingsTranslations() {
   renderUiBackdropControls();
   populateTMDBSettingsUI();
   renderStatusPanel();
-  updateMasterFooterButtons();
-}
-
-
-function updateMasterFooterButtons() {
-  const saveBtn = document.getElementById("btnMasterSettingsSave");
-  const cancelBtn = document.getElementById("btnMasterSettingsCancel");
-  const showSave = activeMasterTab === "poster" || activeMasterTab === "providers" || activeMasterTab === "datetime";
-  if (saveBtn) saveBtn.classList.toggle("hidden", !showSave);
-  if (cancelBtn) cancelBtn.textContent = showSave ? t("cancelBtn") : t("logClose");
+  if (typeof applyAutomateSetupTranslations === "function") applyAutomateSetupTranslations();
 }
 
 function switchProviderSubTab(tab) {
@@ -718,7 +724,7 @@ function switchProviderSubTab(tab) {
 
 function switchMasterTab(tab) {
   const normalizedTab = tab === "tmdb" ? "providers" : tab;
-  const validTabs = ["general", "datetime", "uilanguage", "poster", "providers", "automate", "scheduler", "status", "logs", "whatsnew", "github", "about"];
+  const validTabs = ["general", "datetime", "uilanguage", "poster", "providers", "automate", "scheduler", "status", "statistics", "logs", "whatsnew", "github", "about"];
   const valid = validTabs.includes(normalizedTab) ? normalizedTab : "poster";
   activeMasterTab = valid;
   closeEmojiPickerPopover();
@@ -732,6 +738,7 @@ function switchMasterTab(tab) {
     automate: ["masterTabAutomate", "masterPanelAutomate"],
     scheduler: ["masterTabScheduler", "masterPanelScheduler"],
     status: ["masterTabStatus", "masterPanelStatus"],
+    statistics: ["masterTabStatistics", "masterPanelStatistics"],
     logs: ["masterTabLogs", "masterPanelLogs"],
     whatsnew: ["masterTabWhatsNew", "masterPanelWhatsNew"],
     github: ["masterTabGithub", "masterPanelGithub"],
@@ -754,6 +761,7 @@ function switchMasterTab(tab) {
   }
   if (valid === "scheduler") renderSchedulerPanel();
   if (valid === "status") renderStatusPanel();
+  if (valid === "statistics" && typeof renderStatisticsPanel === "function") renderStatisticsPanel();
   if (valid === "logs") {
     renderLogsHeaderDebugSwitch();
     updateLogRunFilterChip();
@@ -762,7 +770,6 @@ function switchMasterTab(tab) {
   if (valid === "whatsnew") loadWhatsNewSection();
   if (valid === "github") ensureIssueLogPreviewOpen();
   if (valid === "about") populateAboutPanel();
-  updateMasterFooterButtons();
 }
 
 function getScheduleIntervalLabel(mins) {
@@ -941,7 +948,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.5.0-beta.4").trim();
+  const rawVer = String(state.plugin_version || "1.5.0-beta.5").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }
@@ -1000,39 +1007,76 @@ function populateTMDBSettingsUI() {
   }
 }
 
+let tmdbAutoSaveTimer = null;
+
+async function persistTMDBSettings(payload) {
+  try {
+    const tRes = await apiFetch("api/tmdb/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!tRes.ok) {
+      setActionStatus(await tRes.text(), "err", false);
+      return;
+    }
+    const tData = await tRes.json();
+    if (tData && tData.tmdb_settings) state.tmdb_settings = tData.tmdb_settings;
+    applyLiveHeroMotionConfig();
+    showSavedPill("masterSavedPill");
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
 function onTMDBSettingsInput() {
   const cur = getEffectiveTMDBSettings();
   const intVal = Number(document.getElementById("tmdbSlideIntervalInput")?.value ?? cur.slide_interval_sec);
   const fadeVal = Number(document.getElementById("tmdbFadeDurationInput")?.value ?? cur.fade_duration_sec);
-  tmdbDraft = {
+  const next = {
     slide_interval_sec: Math.max(5, Math.min(30, Math.round(intVal))),
     fade_duration_sec: Math.max(1, Math.min(10, Math.round(fadeVal))),
     ken_burns_mode: cur.ken_burns_mode
   };
-  tmdbDirty = true;
-  setTextById("tmdbSlideIntervalVal", `${tmdbDraft.slide_interval_sec}s`);
-  setTextById("tmdbFadeDurationVal", `${tmdbDraft.fade_duration_sec}s`);
+  state.tmdb_settings = next;
+  setTextById("tmdbSlideIntervalVal", `${next.slide_interval_sec}s`);
+  setTextById("tmdbFadeDurationVal", `${next.fade_duration_sec}s`);
   applyLiveHeroMotionConfig();
+  if (tmdbAutoSaveTimer) clearTimeout(tmdbAutoSaveTimer);
+  tmdbAutoSaveTimer = setTimeout(() => {
+    tmdbAutoSaveTimer = null;
+    persistTMDBSettings(next);
+  }, 400);
 }
 
 function setTMDBKenBurnsMode(mode) {
   const cur = getEffectiveTMDBSettings();
   const nextKb = ["zoom_out", "zoom_in", "off"].includes(mode) ? mode : "zoom_out";
-  tmdbDraft = {
+  const next = {
     slide_interval_sec: cur.slide_interval_sec,
     fade_duration_sec: cur.fade_duration_sec,
     ken_burns_mode: nextKb
   };
-  tmdbDirty = true;
+  state.tmdb_settings = next;
   populateTMDBSettingsUI();
   applyLiveHeroMotionConfig();
+  if (tmdbAutoSaveTimer) {
+    clearTimeout(tmdbAutoSaveTimer);
+    tmdbAutoSaveTimer = null;
+  }
+  persistTMDBSettings(next);
 }
 
 function resetTMDBDefaults() {
-  tmdbDraft = { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" };
-  tmdbDirty = true;
+  const next = { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" };
+  state.tmdb_settings = next;
   populateTMDBSettingsUI();
   applyLiveHeroMotionConfig();
+  if (tmdbAutoSaveTimer) {
+    clearTimeout(tmdbAutoSaveTimer);
+    tmdbAutoSaveTimer = null;
+  }
+  persistTMDBSettings(next);
 }
 
 async function fetchNewTMDBBackdrops() {
@@ -1062,7 +1106,8 @@ async function fetchNewTMDBBackdrops() {
 function syncModalOpenBodyClass() {
   const m1 = document.getElementById("masterSettingsModal")?.classList.contains("open");
   const m2 = document.getElementById("posterModal")?.classList.contains("open");
-  document.body.classList.toggle("modal-open", Boolean(m1 || m2));
+  const m3 = document.getElementById("automateListSetupModal")?.classList.contains("open");
+  document.body.classList.toggle("modal-open", Boolean(m1 || m2 || m3));
 }
 
 function openMasterSettingsModal(initialTab = "poster") {
@@ -1076,10 +1121,6 @@ function openMasterSettingsModal(initialTab = "poster") {
   const masterSearchIn = document.getElementById("masterTmdbSearchInput");
   if (masterSearchIn) masterSearchIn.value = "";
   closeArtworkSearchPopover("master");
-  tmdbDraft = { ...getEffectiveTMDBSettings() };
-  tmdbDirty = false;
-  dateTimeDraft = { ...normalizeDateTimeSettingsClient(state?.date_time_settings) };
-  dateTimeDirty = false;
   closeEmojiPickerPopover();
   applyPosterStudioTranslations();
   applyMasterSettingsTranslations();
@@ -1124,6 +1165,12 @@ function openMasterSettingsModal(initialTab = "poster") {
 }
 
 function closeMasterSettingsModal() {
+  flushStudioAutoSaveOnClose("master");
+  if (tmdbAutoSaveTimer) {
+    clearTimeout(tmdbAutoSaveTimer);
+    tmdbAutoSaveTimer = null;
+    persistTMDBSettings(getEffectiveTMDBSettings());
+  }
   stopAutomateLiveTimers();
   closeEmojiPickerPopover();
   closeArtworkSearchPopover("master");
@@ -1133,110 +1180,6 @@ function closeMasterSettingsModal() {
   if (studioCtx.master.timer) {
     clearTimeout(studioCtx.master.timer);
     studioCtx.master.timer = null;
-  }
-  if (tmdbDirty) {
-    tmdbDraft = null;
-    tmdbDirty = false;
-    applyLiveHeroMotionConfig();
-  } else {
-    tmdbDraft = null;
-  }
-  dateTimeDraft = null;
-  dateTimeDirty = false;
-}
-
-async function saveMasterSettings() {
-  const btn = document.getElementById("btnMasterSettingsSave");
-  if (btn) btn.disabled = true;
-  try {
-    let savedPoster = false;
-    let savedDateTime = false;
-    if (dateTimeDirty || activeMasterTab === "datetime") {
-      const dtPayload = readDateTimeSettingsFromUI();
-      const dtRes = await apiFetch("api/settings/datetime", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(dtPayload)
-      });
-      if (!dtRes.ok) {
-        setActionStatus(await dtRes.text(), "err", false);
-        return;
-      }
-      const dtData = await dtRes.json();
-      if (dtData && dtData.date_time_settings) {
-        state.date_time_settings = dtData.date_time_settings;
-      } else {
-        state.date_time_settings = dtPayload;
-      }
-      dateTimeDraft = null;
-      dateTimeDirty = false;
-      savedDateTime = true;
-    }
-
-    if (tmdbDirty || (activeMasterTab === "providers" && activeProviderSubTab === "tmdb")) {
-      const tmdbPayload = getEffectiveTMDBSettings();
-      const tRes = await apiFetch("api/tmdb/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(tmdbPayload)
-      });
-      if (!tRes.ok) {
-        setActionStatus(await tRes.text(), "err", false);
-        return;
-      }
-      const tData = await tRes.json();
-      if (tData && tData.tmdb_settings) state.tmdb_settings = tData.tmdb_settings;
-      tmdbDraft = null;
-      tmdbDirty = false;
-      applyLiveHeroMotionConfig();
-    }
-
-    const ms = getMasterPosterSettings();
-    const cfg = readStudioConfigFromControls("master");
-    const enabledChk = Boolean(document.getElementById("masterPosterEnabledDefault")?.checked);
-    const posterChanged = activeMasterTab === "poster" ||
-      enabledChk !== (ms.enabled_by_default !== false) ||
-      !posterConfigsEqual(ms.default_config, cfg);
-
-    if (posterChanged) {
-      const selTplId = document.getElementById("masterTemplateSelect")?.value || ms.default_template_id || "nexus-standard";
-      const matchedTpl = selTplId !== UNSAVED_TEMPLATE_ID ? getAllPosterTemplates().find(x => x.id === selTplId) : null;
-      const nextDefaultId = matchedTpl && posterConfigsEqual(matchedTpl.config, cfg)
-        ? matchedTpl.id
-        : (ms.default_template_id || "nexus-standard");
-      const payload = {
-        schema_version: 2,
-        enabled_by_default: enabledChk,
-        default_template_id: nextDefaultId,
-        default_config: cfg,
-        templates: (ms.templates || []).filter(x => !x.built_in)
-      };
-      const res = await apiFetch("api/poster/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) {
-        setActionStatus(await res.text(), "err", false);
-        return;
-      }
-      const data = await res.json();
-      if (data && data.poster_settings) state.poster_settings = data.poster_settings;
-      globalPosterEpoch++;
-      savedPoster = true;
-    }
-
-    closeMasterSettingsModal();
-    if (savedDateTime) {
-      refreshAllVisibleTimestamps();
-    }
-    if (savedPoster) {
-      patchAllActiveCardPosters();
-      startJobPolling();
-    }
-    setActionStatus(`✓ ${t("masterSettingsSaved")}`, "ok", false);
-  } finally {
-    if (btn) btn.disabled = false;
   }
 }
 

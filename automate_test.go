@@ -3347,3 +3347,196 @@ func TestSiloMovieLookupCacheAndInvalidation(t *testing.T) {
 		t.Fatalf("expected fresh lookup bypass (hits=3), got hits=%d err=%v", hits, err)
 	}
 }
+
+func TestWatchlistMDBListAtUsernameURL(t *testing.T) {
+	wl := MDBListMeta{ID: WatchlistListID, Category: "watchlist", Name: "Watchlist"}
+	if got := BuildMDBListWebURL(wl, "testuser"); got != "https://mdblist.com/@testuser/watchlist" {
+		t.Fatalf("expected @testuser watchlist URL, got %q", got)
+	}
+	if got := BuildMDBListWebURL(wl, "@testuser"); got != "https://mdblist.com/@testuser/watchlist" {
+		t.Fatalf("expected stripped single @ watchlist URL, got %q", got)
+	}
+	wlWithMeta := MDBListMeta{ID: WatchlistListID, Category: "watchlist", UserName: "metauser"}
+	if got := BuildMDBListWebURL(wlWithMeta, ""); got != "https://mdblist.com/@metauser/watchlist" {
+		t.Fatalf("expected fallback to meta.UserName, got %q", got)
+	}
+	if got := BuildMDBListWebURL(wl, ""); got != "https://mdblist.com" {
+		t.Fatalf("expected root mdblist.com fallback when username empty, got %q", got)
+	}
+	reg := MDBListMeta{ID: 42, Category: "own", UserName: "creator", Slug: "sci-fi"}
+	if got := BuildMDBListWebURL(reg, "testuser"); got != "https://mdblist.com/lists/creator/sci-fi" {
+		t.Fatalf("expected normal list URL, got %q", got)
+	}
+}
+
+func TestSyncAllEnabledDeduplicatesDuplicateListIDs(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.state.MDBListAPIKey = "mdb-key"
+	app.state.SiloAPIKey = "silo-key"
+	posterOff := false
+	app.state.PosterSettings.EnabledByDefault = &posterOff
+	app.state.CachedLists = []MDBListMeta{{ID: 42, Name: "Favorites", Category: "own"}}
+	app.state.Rules = map[int]*ListSyncRule{
+		42:  {ListID: 42, Enabled: true, LibraryIDs: []string{"lib-1"}},
+		999: {ListID: 42, Enabled: true, LibraryIDs: []string{"lib-1"}},
+	}
+
+	var mdblistFetchCount int
+	var siloCollectionCreateCount int
+	app.httpCli = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.Contains(r.URL.Path, "/lists/42/items") {
+				mdblistFetchCount++
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"movies":[],"shows":[]}`)),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`[]`)),
+			}, nil
+		}),
+	}
+	app.siloCli = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch {
+			case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/collections") && !strings.Contains(r.URL.Path, "/items"):
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"collections":[]}`)),
+				}, nil
+			case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/catalog/items"):
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"items":[],"page":{"has_more":false}}`)),
+				}, nil
+			case r.Method == http.MethodPost && r.URL.Path == "/api/v2/admin/collections":
+				siloCollectionCreateCount++
+				return &http.Response{
+					StatusCode: http.StatusCreated,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"id":"col-42"}`)),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"items":[],"page":{"has_more":false}}`)),
+				}, nil
+			}
+		}),
+	}
+
+	if err := app.SyncAllEnabled(context.Background(), 0, "manual"); err != nil {
+		t.Fatalf("SyncAllEnabled failed: %v", err)
+	}
+	if mdblistFetchCount != 1 {
+		t.Fatalf("expected deduplicated SyncAllEnabled to fetch list 42 once, got %d", mdblistFetchCount)
+	}
+	if siloCollectionCreateCount != 1 {
+		t.Fatalf("expected collection for list 42 created once, got %d", siloCollectionCreateCount)
+	}
+}
+
+func TestAutomateStatsRollingWindowsFrontCardVisibilityAndSimExclusion(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.state.CachedLists = []MDBListMeta{
+		{ID: 101, Name: "Action Picks", Category: "own"},
+		{ID: 202, Name: "Sci-Fi Classics", Category: "own"},
+	}
+	app.state.Rules[101] = &ListSyncRule{ListID: 101, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true}
+	app.state.Rules[202] = &ListSyncRule{ListID: 202, AutomateID: 2, AutomateEnabled: false}
+
+	now := time.Date(2026, 12, 3, 18, 0, 0, 0, time.UTC)
+
+	// Record real activity across distinct rolling buckets.
+	app.mu.Lock()
+	// 0d (today -> 24h, 7d, 30d, 365d, all_time)
+	app.recordAutomateStatEventLocked(now, 101, AutomateStatCounters{
+		OrderedCount: 2, DeliveredCount: 2, WatchedCount: 1, DeletedWatchedCount: 1, FreedBytes: 5_000_000_000, FillUpCount: 1, SkippedCount: 4,
+	})
+	// 3d ago (-> 7d, 30d, 365d, all_time)
+	app.recordAutomateStatEventLocked(now.Add(-3*24*time.Hour), 101, AutomateStatCounters{
+		OrderedCount: 3, DeliveredCount: 2, WatchedCount: 1, SkippedCount: 2,
+	})
+	// 18d ago (-> 30d, 365d, all_time)
+	app.recordAutomateStatEventLocked(now.Add(-18*24*time.Hour), 202, AutomateStatCounters{
+		OrderedCount: 1, DeliveredCount: 1, DeletedWatchedCount: 1, FreedBytes: 2_500_000_000,
+	})
+	// 120d ago (-> 365d, all_time)
+	app.recordAutomateStatEventLocked(now.Add(-120*24*time.Hour), 202, AutomateStatCounters{
+		OrderedCount: 4, DeliveredCount: 4, WatchedCount: 4,
+	})
+	// 420d ago -> archived into ArchiveAllTime / ArchiveListAllTime when pruned
+	app.recordAutomateStatEventLocked(now.Add(-420*24*time.Hour), 202, AutomateStatCounters{
+		OrderedCount: 10, DeliveredCount: 9,
+	})
+	app.pruneAutomateStatsLocked(now)
+	ov := app.buildAutomateStatsOverviewLocked(now)
+	app.mu.Unlock()
+
+	if !ov.ShowFrontCard {
+		t.Fatalf("expected show_front_card=true with real activity inside 30d")
+	}
+	if got := ov.Windows["24h"].OrderedCount; got != 2 {
+		t.Fatalf("24h ordered_count: want 2, got %d", got)
+	}
+	if got := ov.Windows["7d"].OrderedCount; got != 5 {
+		t.Fatalf("7d ordered_count: want 5, got %d", got)
+	}
+	if got := ov.Windows["30d"].OrderedCount; got != 6 || ov.Windows["30d"].FreedBytes != 7_500_000_000 {
+		t.Fatalf("30d totals mismatch: %+v", ov.Windows["30d"])
+	}
+	if got := ov.Windows["365d"].OrderedCount; got != 10 {
+		t.Fatalf("365d ordered_count: want 10, got %d", got)
+	}
+	if got := ov.Windows["all_time"].OrderedCount; got != 20 || ov.Windows["all_time"].DeliveredCount != 18 {
+		t.Fatalf("all_time archived rollup mismatch: %+v", ov.Windows["all_time"])
+	}
+	if ov.Windows["24h"].WatchThroughPct != 50.0 {
+		t.Fatalf("expected 50%% watch_through_pct for 1/2 delivered, got %.1f", ov.Windows["24h"].WatchThroughPct)
+	}
+
+	// Simulated lab event must NEVER pollute real AutomateStats.
+	app.mu.Lock()
+	app.state.DebugAndSimulate = true
+	app.mu.Unlock()
+	if _, err := app.LabSimulateScenario(context.Background(), "mark_watched", 101, 0); err != nil {
+		t.Fatalf("LabSimulateScenario failed: %v", err)
+	}
+	app.mu.RLock()
+	ovAfterSim := app.buildAutomateStatsOverviewLocked(now)
+	app.mu.RUnlock()
+	if ovAfterSim.Windows["all_time"].OrderedCount != 20 || ovAfterSim.Windows["all_time"].WatchedCount != 6 {
+		t.Fatalf("simulated lab event mutated real stats: %+v", ovAfterSim.Windows["all_time"])
+	}
+
+	// Verify 30d expiry: when advancing 45 days forward with no new activity, show_front_card becomes false.
+	futureNow := now.Add(45 * 24 * time.Hour)
+	app.mu.RLock()
+	ovExpired := app.buildAutomateStatsOverviewLocked(futureNow)
+	app.mu.RUnlock()
+	if ovExpired.ShowFrontCard {
+		t.Fatalf("expected show_front_card=false when last real activity was >30 days ago")
+	}
+
+	// Verify GET /api/automate/statistics endpoint responds 200 with gzip/JSON overview.
+	mux := app.buildHTTPMux()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/automate/statistics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/automate/statistics status=%d", rec.Code)
+	}
+	var endpointOv AutomateStatsOverview
+	if err := json.Unmarshal(rec.Body.Bytes(), &endpointOv); err != nil {
+		t.Fatalf("decode statistics response failed: %v", err)
+	}
+	if endpointOv.Windows["all_time"].OrderedCount != 20 {
+		t.Fatalf("expected statistics endpoint all_time ordered_count=20, got %+v", endpointOv.Windows["all_time"])
+	}
+}

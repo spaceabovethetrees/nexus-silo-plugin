@@ -340,6 +340,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutomateQuietHoursActive:     quietActive,
 			AutomateQuietHoursUntil:      quietUntil,
 			LastWatchdogReport:           watchdogCopy,
+			AutomateStats:                a.buildAutomateStatsOverviewLocked(nowUTC),
 			LabClockOffsetSec:            labOffset,
 			LabVirtualNow:                labVirtualNow,
 			Job:                          a.getJobStatus(),

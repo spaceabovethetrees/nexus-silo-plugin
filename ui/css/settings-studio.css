@@ -1366,16 +1366,6 @@ html.light .general-status-badge.warn {
   color: #4ade80;
 }
 
-.modal-footer-bar {
-  flex-shrink: 0;
-  padding: 12px 20px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  background: var(--card);
-}
-
 .issue-hint {
   font-size: 12px;
   color: var(--muted-foreground);
@@ -1429,6 +1419,7 @@ html.light .general-status-badge.warn {
 
 .modal-head-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }

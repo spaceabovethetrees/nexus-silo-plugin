@@ -689,4 +689,13 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			"deleted":       deleted,
 		})
 	})
+
+	mux.HandleFunc("GET /api/automate/statistics", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.RLock()
+		nowUTC := a.nowUTCLocked()
+		overview := a.buildAutomateStatsOverviewLocked(nowUTC)
+		a.mu.RUnlock()
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		writeJSONWithGzip(w, r, overview)
+	})
 }

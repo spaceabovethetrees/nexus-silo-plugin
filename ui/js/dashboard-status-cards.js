@@ -403,6 +403,12 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   if (activeMasterTab === "status") {
     renderStatusPanel();
   }
+  if (activeMasterTab === "statistics" && typeof renderStatisticsPanel === "function") {
+    renderStatisticsPanel();
+  }
+  if (typeof patchAutomateSetupModalLiveUI === "function") {
+    patchAutomateSetupModalLiveUI();
+  }
   if ((isMDBListValid() || isTMDBValid()) && (!Array.isArray(state.hero_backdrops) || state.hero_backdrops.length === 0) && !heroRetryScheduled) {
     heroRetryScheduled = true;
     setTimeout(() => { loadState(false).catch(() => {}); }, 2500);
@@ -415,6 +421,7 @@ async function loadState(captureInitialOrder = false, opts = {}) {
     });
   }
   applyJobUI();
+  renderFrontAutomateStatsSection();
   renderFrontStatusSection();
   startFrontAutomatePollIfNeeded();
   if (!opts.skipJobPollKick && state.job && state.job.running) {
@@ -1054,6 +1061,97 @@ function startFrontAutomatePollIfNeeded() {
   syncUnifiedAutomatePolling();
 }
 
+let activeFrontStatsWindow = "30d";
+
+function formatBytesHuman(bytes) {
+  const b = Number(bytes || 0);
+  if (!Number.isFinite(b) || b <= 0) return "0 MB";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let idx = 0;
+  let val = b;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  const fixed = val >= 10 || idx <= 2 ? val.toFixed(1) : val.toFixed(2);
+  return `${fixed.replace(/\.0$/, "")} ${units[idx]}`;
+}
+
+function setFrontStatsWindow(win) {
+  const valid = ["24h", "7d", "30d", "365d", "all_time"];
+  activeFrontStatsWindow = valid.includes(win) ? win : "30d";
+  renderFrontAutomateStatsSection();
+}
+
+function renderFrontAutomateStatsSection() {
+  const sec = document.getElementById("frontAutomateStatsSection");
+  if (!sec) return;
+  const stats = state?.automate_stats;
+  if (!stats || !stats.show_front_card) {
+    sec.classList.add("hidden");
+    sec.innerHTML = "";
+    return;
+  }
+  sec.classList.remove("hidden");
+  const winKeys = [
+    ["24h", t("statsWin24h")],
+    ["7d", t("statsWin7d")],
+    ["30d", t("statsWin30d")],
+    ["365d", t("statsWin365d")],
+    ["all_time", t("statsWinAllTime")]
+  ];
+  const curWin = (stats.windows && stats.windows[activeFrontStatsWindow]) || {};
+  const ordered = Number(curWin.ordered_count || 0);
+  const delivered = Number(curWin.delivered_count || 0);
+  const watched = Number(curWin.watched_count || 0);
+  const watchPct = Number(curWin.watch_through_pct || 0);
+  const deletedWatched = Number(curWin.deleted_watched_count || 0);
+  const freedBytes = Number(curWin.freed_bytes || 0);
+
+  const tabsHtml = winKeys.map(([k, lbl]) =>
+    `<button type="button" class="sm automate-hist-pill ${activeFrontStatsWindow === k ? "active" : ""}" onclick="setFrontStatsWindow('${k}')">${escapeHtml(lbl)}</button>`
+  ).join("");
+
+  const fetchedSub = ordered > 0
+    ? escapeHtml(t("frontStatsOrderedSub", { count: ordered.toLocaleString(currentLang) }))
+    : escapeHtml(t("frontStatsSyncedSub"));
+  const watchedSub = delivered > 0
+    ? escapeHtml(t("frontStatsWatchPctSub", { pct: watchPct.toFixed(watchPct % 1 === 0 ? 0 : 1) }))
+    : escapeHtml(t("frontStatsNoneSub"));
+  const freedSub = freedBytes > 0
+    ? escapeHtml(t("frontStatsFreedSub", { size: formatBytesHuman(freedBytes) }))
+    : escapeHtml(t("frontStatsSpaceSavedSub"));
+
+  sec.innerHTML = `
+    <div class="card front-stats-card">
+      <div class="front-stats-head">
+        <div class="front-stats-title-row">
+          <h2 id="frontAutomateStatsTitle" class="front-stats-title">${escapeHtml(t("frontStatsTitle"))}</h2>
+          <span class="front-stats-sub">${escapeHtml(t("frontStatsSubtitle"))}</span>
+        </div>
+        <div class="automate-history-filters">${tabsHtml}</div>
+      </div>
+      <div class="front-stats-grid">
+        <div class="front-stats-metric">
+          <span class="front-stats-metric-label">${escapeHtml(t("frontStatsFetchedLbl"))}</span>
+          <span class="front-stats-metric-val">${delivered.toLocaleString(currentLang)}</span>
+          <span class="front-stats-metric-sub">${fetchedSub}</span>
+        </div>
+        <div class="front-stats-metric">
+          <span class="front-stats-metric-label">${escapeHtml(t("frontStatsWatchedLbl"))}</span>
+          <span class="front-stats-metric-val">${watched.toLocaleString(currentLang)}</span>
+          <span class="front-stats-metric-sub">${watchedSub}</span>
+        </div>
+        <div class="front-stats-metric">
+          <span class="front-stats-metric-label">${escapeHtml(t("frontStatsCleanedLbl"))}</span>
+          <span class="front-stats-metric-val">${deletedWatched.toLocaleString(currentLang)}</span>
+          <span class="front-stats-metric-sub">${freedSub}</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderFrontStatusSection() {
   setTextById("frontStatusTitle", t("frontStatusTitle"));
   const debugSim = isDebugSimulateEnabled();
@@ -1368,7 +1466,8 @@ function renderTabs() {
 
 function buildMDBListURL(l) {
   if (l.id === WATCHLIST_LIST_ID || l.category === "watchlist") {
-    return "https://mdblist.com/watchlist";
+    const uname = String((state && state.profile && state.profile.username) || l.user_name || "").trim().replace(/^@+/, "");
+    return uname ? `https://mdblist.com/@${encodeURIComponent(uname)}/watchlist` : "https://mdblist.com";
   }
   if (l.user_name && l.slug) {
     return `https://mdblist.com/lists/${encodeURIComponent(l.user_name)}/${encodeURIComponent(l.slug)}`;
@@ -1569,7 +1668,7 @@ function renderCard(l) {
     if (autoConfigured) {
       automateBadge = `<span class="badge automate-active">${escapeHtml(t("automateActiveBadge", { id: idLabel }))}</span>`;
     } else {
-      automateBadge = `<span class="badge automate-pending">${escapeHtml(t("automatePendingBadge", { id: idLabel }))}</span> <button type="button" class="link-btn automate-config-link" onclick="openAutomateForList(${Number(l.id)})">${escapeHtml(t("automateConfigureLink"))}</button>`;
+      automateBadge = `<span class="badge automate-pending">${escapeHtml(t("automatePendingBadge", { id: idLabel }))}</span>`;
     }
   }
 
@@ -1605,6 +1704,10 @@ function renderCard(l) {
             </div>
             <button type="button" role="switch" aria-checked="${Boolean(rule.enabled)}" class="silo-switch ${rule.enabled ? "on" : ""}" onclick="toggleEnable(${Number(l.id)})"></button>
           </div>
+          ${autoEnabled ? `
+          <div class="list-top-right-automate-setup">
+            <button type="button" class="sm automate-setup-yellow-btn" onclick="openAutomateSetupModal(${Number(l.id)})">${escapeHtml(autoConfigured ? t("automateSetupBtn") : t("automateFinishSetupBtn"))}</button>
+          </div>` : ""}
           ${autoDisabledByCap ? `<div class="automate-cap-hint">${escapeHtml(t("automateSlotsUsed", { used: autoActiveCount, max: autoMaxLists }))}</div>` : ""}
           ${rule.enabled ? `
           <div class="list-sort-box">
@@ -1625,11 +1728,11 @@ function renderCard(l) {
           <div class="field-stack">
             <div class="field">
               <label>${escapeHtml(t("customNameLabel"))}</label>
-              <input type="text" class="full-width" value="${safeCustomTitle}" placeholder="${safeListName}" onchange="updateField(${Number(l.id)}, 'custom_title', this.value)" />
+              <input type="text" class="full-width" value="${safeCustomTitle}" placeholder="${safeListName}" oninput="scheduleCardFieldSave(${Number(l.id)}, 'custom_title', this.value)" onblur="flushCardFieldSave(${Number(l.id)}, 'custom_title', this.value)" />
             </div>
             <div class="field">
               <label for="descInput-${Number(l.id)}">${escapeHtml(t("customDescLabel"))}</label>
-              <textarea id="descInput-${Number(l.id)}" class="desc-textarea" rows="3" placeholder="${escapeHtml(descPlaceholder)}" onchange="updateDescription(${Number(l.id)}, this.value)">${escapeHtml(customDesc)}</textarea>
+              <textarea id="descInput-${Number(l.id)}" class="desc-textarea" rows="3" placeholder="${escapeHtml(descPlaceholder)}" oninput="scheduleCardFieldSave(${Number(l.id)}, 'description', this.value)" onblur="flushCardFieldSave(${Number(l.id)}, 'description', this.value)">${escapeHtml(customDesc)}</textarea>
             </div>
           </div>
 
@@ -1867,6 +1970,26 @@ function closeAllDropdowns(event) {
 
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") {
+    const confirmModal = document.getElementById("confirmModal");
+    if (confirmModal && confirmModal.classList.contains("open")) {
+      closeConfirmModal();
+      return;
+    }
+    const betaDelModal = document.getElementById("betaDeleteModal");
+    if (betaDelModal && betaDelModal.classList.contains("open")) {
+      closeBetaDeleteModal();
+      return;
+    }
+    const candModal = document.getElementById("candidatePreviewModal");
+    if (candModal && candModal.classList.contains("open")) {
+      closeCandidatePreviewModal();
+      return;
+    }
+    const autoSetupModal = document.getElementById("automateListSetupModal");
+    if (autoSetupModal && autoSetupModal.classList.contains("open")) {
+      closeAutomateSetupModal();
+      return;
+    }
     const mPop = document.getElementById("masterTmdbSearchPopover");
     const sPop = document.getElementById("studioTmdbSearchPopover");
     if ((mPop && !mPop.classList.contains("hidden")) || (sPop && !sPop.classList.contains("hidden"))) {
@@ -1878,9 +2001,18 @@ document.addEventListener("keydown", ev => {
       closeEmojiPickerPopover();
       return;
     }
+    const posterModal = document.getElementById("posterModal");
+    if (posterModal && posterModal.classList.contains("open")) {
+      closePosterModal();
+      return;
+    }
+    const settingsModal = document.getElementById("masterSettingsModal");
+    if (settingsModal && settingsModal.classList.contains("open")) {
+      closeMasterSettingsModal();
+      return;
+    }
+    document.querySelectorAll(".lib-menu.open").forEach(el => el.classList.remove("open"));
     closeDiscoverPopover();
-    closeMasterSettingsModal();
-    closePosterModal();
     hideDescTooltip();
     hideAchTooltip();
   }
@@ -1979,6 +2111,10 @@ async function toggleAutomate(listId) {
     await loadState(false);
     renderKPIs();
     render();
+    const updatedRule = getRule(listId);
+    if (next && !updatedRule.automate_configured && typeof openAutomateSetupModal === "function") {
+      openAutomateSetupModal(listId);
+    }
   } catch (e) {
     r.automate_enabled = !next;
     render();
@@ -1987,6 +2123,10 @@ async function toggleAutomate(listId) {
 }
 
 function openAutomateForList(listId) {
+  if (typeof openAutomateSetupModal === "function") {
+    openAutomateSetupModal(Number(listId));
+    return;
+  }
   activeAutomateSubTab = "lists";
   highlightedAutomateListId = Number(listId);
   openMasterSettingsModal("automate");
@@ -2008,6 +2148,39 @@ function dismissDeletedWarn(ev, listId) {
   const r = getRule(listId);
   r.deleted_in_silo = false;
   saveRule(r);
+}
+
+let cardFieldDebounceTimers = new Map();
+
+function commitCardFieldValue(listId, key, val) {
+  if (key === "description") {
+    updateDescription(listId, val);
+  } else {
+    updateField(listId, key, val);
+  }
+}
+
+function scheduleCardFieldSave(listId, key, val) {
+  const k = `${listId}:${key}`;
+  if (cardFieldDebounceTimers.has(k)) clearTimeout(cardFieldDebounceTimers.get(k));
+  cardFieldDebounceTimers.set(k, setTimeout(() => {
+    cardFieldDebounceTimers.delete(k);
+    commitCardFieldValue(listId, key, val);
+  }, 600));
+}
+
+function flushCardFieldSave(listId, key, val) {
+  const k = `${listId}:${key}`;
+  if (cardFieldDebounceTimers.has(k)) {
+    clearTimeout(cardFieldDebounceTimers.get(k));
+    cardFieldDebounceTimers.delete(k);
+  }
+  const r = getRule(listId);
+  const nextVal = key === "description" ? sanitizeRuleDesc(val) : String(val ?? "");
+  const prevVal = key === "description" ? sanitizeRuleDesc(r.description || "") : String(r[key] || "");
+  if (nextVal !== prevVal) {
+    commitCardFieldValue(listId, key, val);
+  }
 }
 
 function updateField(listId, key, val) {
@@ -2131,27 +2304,10 @@ function toggleLib(ev, listId, libId) {
 
 // --- Dark Silo Confirmation Dialog ---
 
+let pendingConfirmAction = null;
+
 function openConfirmDelete(listId) {
-  pendingDeleteListId = listId;
-  const meta = (state.lists || []).find(x => x.id === listId);
-  const rule = (state.rules && state.rules[listId]) || {};
-  const colName = (rule.custom_title || "").trim() || (meta ? meta.name : `#${listId}`);
-  document.getElementById("confirmTitle").textContent = t("confirmDeleteTitle");
-  document.getElementById("confirmBody").textContent = t("confirmDeleteBody", { name: colName });
-  document.getElementById("confirmModal").classList.add("open");
-}
-
-function closeConfirmModal() {
-  pendingDeleteListId = null;
-  document.getElementById("confirmModal").classList.remove("open");
-}
-
-async function executeConfirmedDelete() {
-  const listId = pendingDeleteListId;
-  if (!listId) return;
-  const okBtn = document.getElementById("btnConfirmOk");
-  okBtn.disabled = true;
-  try {
+  pendingConfirmAction = async () => {
     const res = await apiFetch(`api/delete-collection?list_id=${listId}`, { method: "POST" });
     if (!res.ok) {
       setActionStatus(await res.text(), "err", false);
@@ -2162,6 +2318,41 @@ async function executeConfirmedDelete() {
     renderTabs();
     render();
     setActionStatus(`✓ ${t("deletedFromSilo")}`, "ok", false);
+  };
+  const meta = (state.lists || []).find(x => x.id === listId);
+  const rule = (state.rules && state.rules[listId]) || {};
+  const colName = (rule.custom_title || "").trim() || (meta ? meta.name : `#${listId}`);
+  document.getElementById("confirmTitle").textContent = t("confirmDeleteTitle");
+  document.getElementById("confirmBody").textContent = t("confirmDeleteBody", { name: colName });
+  document.getElementById("btnConfirmOk").textContent = t("confirmDeleteBtn");
+  document.getElementById("confirmModal").classList.add("open");
+}
+
+function openConfirmClearLogs() {
+  pendingConfirmAction = async () => {
+    activeLogRunId = "";
+    updateLogRunFilterChip();
+    await apiFetch("api/logs", { method: "DELETE" });
+    await loadLogs();
+  };
+  document.getElementById("confirmTitle").textContent = t("confirmClearLogsTitle");
+  document.getElementById("confirmBody").textContent = t("confirmClearLogsBody");
+  document.getElementById("btnConfirmOk").textContent = t("logClear");
+  document.getElementById("confirmModal").classList.add("open");
+}
+
+function closeConfirmModal() {
+  pendingConfirmAction = null;
+  document.getElementById("confirmModal").classList.remove("open");
+}
+
+async function executeConfirmedDelete() {
+  const fn = pendingConfirmAction;
+  if (!fn) return;
+  const okBtn = document.getElementById("btnConfirmOk");
+  okBtn.disabled = true;
+  try {
+    await fn();
   } finally {
     okBtn.disabled = false;
     closeConfirmModal();

@@ -236,6 +236,12 @@ func (a *App) loadState() {
 	if a.pruneAutomateLifecycleLocked(nowUTC) {
 		migrated = true
 	}
+	if a.backfillAutomateStatsFromHistoryLocked(nowUTC) {
+		migrated = true
+	}
+	if a.pruneAutomateStatsLocked(nowUTC) {
+		migrated = true
+	}
 	if len(a.state.RecentAutomateRuns) == 0 && a.state.LastAutomateRun != nil && strings.TrimSpace(a.state.LastAutomateRun.Timestamp) != "" {
 		cp := cloneAutomateRunSummary(a.state.LastAutomateRun)
 		a.recomputeAutomateRunSummaryStatsLocked(cp)

@@ -1227,6 +1227,13 @@ func (a *App) processAutomateMovieCandidate(
 		detailMsg = fmt.Sprintf("Replacement order (replaced tmdb=%d)", replacedFromTMDBID)
 	}
 	a.appendAutomateHistoryLocked(now, kindMsg, rule.ListID, listName, canonTitle, canonYear, tmdbID, detailMsg, false)
+	if !dryRun && (trace == nil || !strings.HasPrefix(trace.trigger, "lab_")) && !strings.HasPrefix(cycleID, "lab") {
+		statDelta := AutomateStatCounters{OrderedCount: 1}
+		if replacedFromTMDBID > 0 {
+			statDelta.FillUpCount = 1
+		}
+		a.recordAutomateStatEventLocked(now, rule.ListID, statDelta)
+	}
 	_ = a.saveStateLocked()
 	a.mu.Unlock()
 	a.wakeOrderMonitor()
@@ -1680,6 +1687,11 @@ func (a *App) executeAutomateListPass(
 	}
 
 	listSkipped := res.SkippedInSilo + res.SkippedInArr + res.SkippedQuota + res.SkippedSonarr + res.SkippedInvalid + res.SkippedUnreleased
+	if !dryRun && !strings.HasPrefix(trig, "lab_") && listSkipped > 0 {
+		a.mu.Lock()
+		a.recordAutomateStatEventLocked(now, rule.ListID, AutomateStatCounters{SkippedCount: listSkipped})
+		a.mu.Unlock()
+	}
 	trace.EvalRule(
 		fmt.Sprintf("automate:%d:list:%d", rule.AutomateID, rule.ListID),
 		res.OrderedCount > 0,

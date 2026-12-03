@@ -205,6 +205,9 @@
     <!-- Personal MDBList Account Overview (Static Always-Visible Dashboard Blocks) -->
     <section id="personalOverview" class="personal-overview" aria-label="MDBList Account Overview"></section>
 
+    <!-- Front-Page Automate Statistics Card (Auto-shown when Automate active in last 30 days) -->
+    <section id="frontAutomateStatsSection" class="front-automate-stats-section hidden" aria-labelledby="frontAutomateStatsTitle"></section>
+
     <!-- Unified Front-Page Status Section (MDBList Sync + MDBList Automate) -->
     <section id="frontStatusSection" class="front-status-section" aria-labelledby="frontStatusTitle">
       <div class="card front-status-card">
@@ -327,7 +330,10 @@
   <!-- Dark Silo Confirmation Dialog -->
   <div id="confirmModal" class="modal-backdrop" onclick="if(event.target===this) closeConfirmModal()">
     <div class="confirm-box" role="dialog" aria-modal="true">
-      <h3 id="confirmTitle"></h3>
+      <div class="confirm-modal-head">
+        <h3 id="confirmTitle"></h3>
+        <button type="button" class="sm modal-close-x" aria-label="Close" onclick="closeConfirmModal()">✕</button>
+      </div>
       <p id="confirmBody"></p>
       <div class="confirm-actions">
         <button id="btnConfirmCancel" onclick="closeConfirmModal()"></button>
@@ -339,9 +345,12 @@
   <!-- Beta/Debug Delete Nexus Automate Titles Confirmation Modal -->
   <div id="betaDeleteModal" class="modal-backdrop" onclick="if(event.target===this) closeBetaDeleteModal()">
     <div class="confirm-box beta-delete-box" role="dialog" aria-modal="true" aria-labelledby="betaDeleteTitle">
-      <div class="beta-delete-head">
-        <span class="badge beta-debug-pill">BETA / DEBUG</span>
-        <h3 id="betaDeleteTitle">Delete Nexus Automate Titles</h3>
+      <div class="beta-delete-head beta-delete-head-dismiss">
+        <div class="beta-delete-title-wrap">
+          <span class="badge beta-debug-pill">BETA / DEBUG</span>
+          <h3 id="betaDeleteTitle">Delete Nexus Automate Titles</h3>
+        </div>
+        <button type="button" class="sm modal-close-x" aria-label="Close" onclick="closeBetaDeleteModal()">✕</button>
       </div>
       <p id="betaDeleteSubtitle" class="beta-delete-sub"></p>
       <div id="betaDeleteListWrap" class="beta-delete-list"></div>
@@ -361,14 +370,12 @@
   <!-- Candidate Preview Modal -->
   <div id="candidatePreviewModal" class="modal-backdrop" onclick="if(event.target===this) closeCandidatePreviewModal()">
     <div class="confirm-box beta-delete-box" role="dialog" aria-modal="true" aria-labelledby="candidatePreviewTitle">
-      <div class="beta-delete-head">
+      <div class="beta-delete-head beta-delete-head-dismiss">
         <h3 id="candidatePreviewTitle">Next 5 Eligible Candidates</h3>
+        <button type="button" class="sm modal-close-x" aria-label="Close" onclick="closeCandidatePreviewModal()">✕</button>
       </div>
       <p id="candidatePreviewSub" class="beta-delete-sub"></p>
       <div id="candidatePreviewBody" class="candidate-preview-list"></div>
-      <div class="confirm-actions">
-        <button type="button" id="btnCandidatePreviewClose" onclick="closeCandidatePreviewModal()">Close</button>
-      </div>
     </div>
   </div>
 
@@ -380,6 +387,7 @@
           <h2 id="masterSettingsTitle" class="settings-modal-title">Settings</h2>
         </div>
         <div class="modal-head-actions">
+          <span id="masterSavedPill" class="saved-pill hidden" aria-live="polite">Saved</span>
           <button type="button" class="sm" aria-label="Close" onclick="closeMasterSettingsModal()">✕</button>
         </div>
       </div>
@@ -394,6 +402,7 @@
           <button type="button" id="masterTabScheduler" class="master-nav-item" onclick="switchMasterTab('scheduler')">Scheduler</button>
           <div class="master-nav-divider" role="separator"></div>
           <button type="button" id="masterTabStatus" class="master-nav-item" onclick="switchMasterTab('status')">Status</button>
+          <button type="button" id="masterTabStatistics" class="master-nav-item" onclick="switchMasterTab('statistics')">Statistics</button>
           <button type="button" id="masterTabLogs" class="master-nav-item" onclick="switchMasterTab('logs')">Logs &amp; Debug</button>
           <button type="button" id="masterTabWhatsNew" class="master-nav-item" onclick="switchMasterTab('whatsnew')">What's New</button>
           <button type="button" id="masterTabGithub" class="master-nav-item" onclick="switchMasterTab('github')">GitHub &amp; Issues</button>
@@ -973,25 +982,25 @@
                       <p id="radarrCardSub" class="automate-server-sub">Movies automation server</p>
                     </div>
                     <label class="chk-row">
-                      <input type="checkbox" id="radarrEnabledChk" />
+                      <input type="checkbox" id="radarrEnabledChk" onchange="onArrControlChange('radarr', true)" />
                       <span id="lblRadarrEnabled">Enabled</span>
                     </label>
                   </div>
 
                   <div class="field">
                     <label id="lblRadarrUrl" for="radarrUrlInput">Server URL</label>
-                    <input type="text" id="radarrUrlInput" class="full-width" placeholder="http://localhost:7878" autocomplete="off" />
+                    <input type="text" id="radarrUrlInput" class="full-width" placeholder="http://localhost:7878" autocomplete="off" oninput="onArrTextInput('radarr')" onblur="flushArrConfigSave('radarr')" />
                   </div>
 
                   <label class="chk-row">
-                    <input type="checkbox" id="radarrInsecureSslChk" />
+                    <input type="checkbox" id="radarrInsecureSslChk" onchange="onArrControlChange('radarr', true)" />
                     <span id="lblRadarrInsecureSsl">Allow self-signed SSL certificates</span>
                   </label>
 
                   <div class="field">
                     <label id="lblRadarrApiKey" for="radarrApiKeyInput">API Key</label>
                     <div class="arr-key-row">
-                      <input type="password" id="radarrApiKeyInput" class="full-width" placeholder="Enter Radarr API key..." autocomplete="off" />
+                      <input type="password" id="radarrApiKeyInput" class="full-width" placeholder="Enter Radarr API key..." autocomplete="off" oninput="onArrApiKeyInput('radarr')" onblur="flushArrConfigSave('radarr')" />
                       <button type="button" id="btnRadarrClearKey" class="sm hidden" onclick="clearArrApiKey('radarr')">Clear</button>
                     </div>
                   </div>
@@ -999,28 +1008,27 @@
                   <div class="studio-grid-2">
                     <div class="field">
                       <label id="lblRadarrProfile" for="radarrDefaultProfileSelect">Default Quality Profile</label>
-                      <select id="radarrDefaultProfileSelect" class="full-width"></select>
+                      <select id="radarrDefaultProfileSelect" class="full-width" onchange="onArrControlChange('radarr', false)"></select>
                     </div>
                     <div class="field">
                       <label id="lblRadarrRoot" for="radarrDefaultRootSelect">Default Root Folder</label>
-                      <select id="radarrDefaultRootSelect" class="full-width"></select>
+                      <select id="radarrDefaultRootSelect" class="full-width" onchange="onArrControlChange('radarr', false)"></select>
                     </div>
                   </div>
 
                   <div class="studio-grid-2">
                     <div class="field">
                       <label id="lblRadarrGlobalLimit" for="radarrGlobalDailyLimitSelect">Global Daily Movie Limit (24h)</label>
-                      <select id="radarrGlobalDailyLimitSelect" class="full-width"></select>
+                      <select id="radarrGlobalDailyLimitSelect" class="full-width" onchange="onArrControlChange('radarr', false)"></select>
                     </div>
                     <div class="field">
                       <label id="lblRadarrMinDisk" for="radarrMinDiskInput">Min Free Disk Guard (GB)</label>
-                      <input type="number" id="radarrMinDiskInput" min="0" max="10000" value="100" />
+                      <input type="number" id="radarrMinDiskInput" min="0" max="10000" value="100" oninput="onArrTextInput('radarr')" onblur="flushArrConfigSave('radarr')" />
                     </div>
                   </div>
 
                   <div class="automate-server-actions">
                     <button type="button" id="btnRadarrTest" class="sm" onclick="testArrConnection('radarr')">Test Connection</button>
-                    <button type="button" id="btnRadarrSave" class="sm primary" onclick="saveArrConfig('radarr')">Save</button>
                     <span id="radarrTestDetail" class="automate-test-detail"></span>
                   </div>
                 </div>
@@ -1035,25 +1043,25 @@
                       <p id="sonarrCardSub" class="automate-server-sub">TV Shows automation server</p>
                     </div>
                     <label class="chk-row">
-                      <input type="checkbox" id="sonarrEnabledChk" />
+                      <input type="checkbox" id="sonarrEnabledChk" onchange="onArrControlChange('sonarr', true)" />
                       <span id="lblSonarrEnabled">Enabled</span>
                     </label>
                   </div>
 
                   <div class="field">
                     <label id="lblSonarrUrl" for="sonarrUrlInput">Server URL</label>
-                    <input type="text" id="sonarrUrlInput" class="full-width" placeholder="http://localhost:8989" autocomplete="off" />
+                    <input type="text" id="sonarrUrlInput" class="full-width" placeholder="http://localhost:8989" autocomplete="off" oninput="onArrTextInput('sonarr')" onblur="flushArrConfigSave('sonarr')" />
                   </div>
 
                   <label class="chk-row">
-                    <input type="checkbox" id="sonarrInsecureSslChk" />
+                    <input type="checkbox" id="sonarrInsecureSslChk" onchange="onArrControlChange('sonarr', true)" />
                     <span id="lblSonarrInsecureSsl">Allow self-signed SSL certificates</span>
                   </label>
 
                   <div class="field">
                     <label id="lblSonarrApiKey" for="sonarrApiKeyInput">API Key</label>
                     <div class="arr-key-row">
-                      <input type="password" id="sonarrApiKeyInput" class="full-width" placeholder="Enter Sonarr API key..." autocomplete="off" />
+                      <input type="password" id="sonarrApiKeyInput" class="full-width" placeholder="Enter Sonarr API key..." autocomplete="off" oninput="onArrApiKeyInput('sonarr')" onblur="flushArrConfigSave('sonarr')" />
                       <button type="button" id="btnSonarrClearKey" class="sm hidden" onclick="clearArrApiKey('sonarr')">Clear</button>
                     </div>
                   </div>
@@ -1061,22 +1069,21 @@
                   <div class="studio-grid-2">
                     <div class="field">
                       <label id="lblSonarrProfile" for="sonarrDefaultProfileSelect">Default Quality Profile</label>
-                      <select id="sonarrDefaultProfileSelect" class="full-width"></select>
+                      <select id="sonarrDefaultProfileSelect" class="full-width" onchange="onArrControlChange('sonarr', false)"></select>
                     </div>
                     <div class="field">
                       <label id="lblSonarrRoot" for="sonarrDefaultRootSelect">Default Root Folder</label>
-                      <select id="sonarrDefaultRootSelect" class="full-width"></select>
+                      <select id="sonarrDefaultRootSelect" class="full-width" onchange="onArrControlChange('sonarr', false)"></select>
                     </div>
                   </div>
 
                   <div class="field">
                     <label id="lblSonarrGlobalLimit" for="sonarrGlobalDailyLimitSelect">Global Daily Show Limit (24h)</label>
-                    <select id="sonarrGlobalDailyLimitSelect" class="full-width"></select>
+                    <select id="sonarrGlobalDailyLimitSelect" class="full-width" onchange="onArrControlChange('sonarr', false)"></select>
                   </div>
 
                   <div class="automate-server-actions">
                     <button type="button" id="btnSonarrTest" class="sm" onclick="testArrConnection('sonarr')">Test Connection</button>
-                    <button type="button" id="btnSonarrSave" class="sm primary" onclick="saveArrConfig('sonarr')">Save</button>
                     <span id="sonarrTestDetail" class="automate-test-detail"></span>
                   </div>
                 </div>
@@ -1089,7 +1096,7 @@
 
                   <div class="field">
                     <label id="lblPacerSettleMinutes" for="pacerSettleMinutesSelect">Per-list settle window</label>
-                    <select id="pacerSettleMinutesSelect" class="full-width">
+                    <select id="pacerSettleMinutesSelect" class="full-width" onchange="onPacerControlChange()">
                       <option value="15">15 min</option>
                       <option value="20">20 min</option>
                       <option value="25">25 min</option>
@@ -1100,24 +1107,21 @@
                   </div>
 
                   <label class="chk-row">
-                    <input type="checkbox" id="quietHoursEnabledChk" />
+                    <input type="checkbox" id="quietHoursEnabledChk" onchange="onPacerControlChange()" />
                     <span id="lblQuietHoursEnabled">Enable Quiet Hours / Pause Window (3h–9h)</span>
                   </label>
 
                   <div class="studio-grid-2">
                     <div class="field">
                       <label id="lblQuietHoursStart" for="quietHoursStartInput">Pause start (local)</label>
-                      <input type="time" id="quietHoursStartInput" value="15:00" onchange="updateQuietHoursHint()" />
+                      <input type="time" id="quietHoursStartInput" value="15:00" oninput="onQuietHoursInput()" onchange="onQuietHoursInput()" />
                     </div>
                     <div class="field">
                       <label id="lblQuietHoursEnd" for="quietHoursEndInput">Resume time (local)</label>
-                      <input type="time" id="quietHoursEndInput" value="00:00" onchange="updateQuietHoursHint()" />
+                      <input type="time" id="quietHoursEndInput" value="00:00" oninput="onQuietHoursInput()" onchange="onQuietHoursInput()" />
                     </div>
                   </div>
                   <p id="quietHoursValidationHint" class="automate-inline-note"></p>
-                  <div class="automate-server-actions">
-                    <button type="button" id="btnSavePacerConfig" class="sm primary" onclick="saveAutomatePacerConfig()">Save Pacer &amp; Quiet Hours</button>
-                  </div>
                 </div>
 
                 <div class="studio-section automate-server-card">
@@ -1126,7 +1130,7 @@
 
                   <div class="field">
                     <label id="lblWatchedMode" for="watchedModeSelect">Watched detection scope</label>
-                    <select id="watchedModeSelect" class="full-width" onchange="onWatchedModeChange(this.value)">
+                    <select id="watchedModeSelect" class="full-width" onchange="onWatchedModeChange(this.value, true)">
                       <option value="admin_only">My Account / Admin Only</option>
                       <option value="single_profile">Specific Silo Profile</option>
                       <option value="all_profiles">All Household Profiles</option>
@@ -1136,14 +1140,14 @@
                   <div id="watchedProfileField" class="field hidden">
                     <label id="lblWatchedProfile" for="watchedProfileSelect">Target Silo Profile</label>
                     <div class="arr-key-row">
-                      <select id="watchedProfileSelect" class="full-width"></select>
+                      <select id="watchedProfileSelect" class="full-width" onchange="onWatchedControlChange()"></select>
                       <button type="button" id="btnRefreshSiloProfiles" class="sm" onclick="refreshSiloProfilesUI()">Refresh</button>
                     </div>
                   </div>
 
                   <div class="field">
                     <label id="lblWatchedGrace" for="watchedGraceSelect">Grace period before deletion</label>
-                    <select id="watchedGraceSelect" class="full-width">
+                    <select id="watchedGraceSelect" class="full-width" onchange="onWatchedControlChange()">
                       <option value="0">Instant (0m)</option>
                       <option value="5">5 minutes</option>
                       <option value="10">10 minutes</option>
@@ -1162,9 +1166,6 @@
                     </select>
                   </div>
                   <p id="watchedProfileNote" class="automate-inline-note"></p>
-                  <div class="automate-server-actions">
-                    <button type="button" id="btnSaveWatchedConfig" class="sm primary" onclick="saveAutomateWatchedConfig()">Save Watched Rules</button>
-                  </div>
                 </div>
               </div>
             </div>
@@ -1339,6 +1340,17 @@
             </div>
           </div>
 
+          <div id="masterPanelStatistics" class="master-panel master-scroll-panel hidden">
+            <div class="automate-panel-header">
+              <div class="master-panel-head">
+                <h3 id="statsPanelTitle">Statistics</h3>
+                <p id="statsPanelSub" class="master-panel-sub">Real Nexus Automate execution, watch-through, cleanup, and per-list performance metrics.</p>
+              </div>
+              <div id="statsPanelWindowTabs" class="automate-subnav" role="tablist"></div>
+            </div>
+            <div id="masterStatisticsBody"></div>
+          </div>
+
           <div id="masterPanelLogs" class="master-panel master-logs-panel hidden">
             <div class="logs-panel-top">
               <div class="master-panel-head">
@@ -1375,7 +1387,7 @@
             <div class="master-panel-head whatsnew-panel-head">
               <div class="release-notes-title-row">
                 <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.4</span>
+                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.5</span>
               </div>
               <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
@@ -1437,7 +1449,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.4</span>
+                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.5</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>
@@ -1492,10 +1504,6 @@
           </div>
         </div>
       </div>
-      <div class="modal-footer-bar">
-        <button type="button" id="btnMasterSettingsCancel" class="sm" onclick="closeMasterSettingsModal()">Cancel</button>
-        <button type="button" id="btnMasterSettingsSave" class="primary sm" onclick="saveMasterSettings()">Save settings</button>
-      </div>
     </div>
   </div>
 
@@ -1508,6 +1516,7 @@
           <p id="posterModalSub"></p>
         </div>
         <div class="modal-head-actions">
+          <span id="posterSavedPill" class="saved-pill hidden" aria-live="polite">Saved</span>
           <button type="button" class="sm" aria-label="Close" onclick="closePosterModal()">✕</button>
         </div>
       </div>
@@ -1743,9 +1752,102 @@
           <div id="studioArtworkStrip" class="artwork-strip artwork-strip-row"></div>
         </div>
       </div>
-      <div class="modal-footer-bar">
-        <button type="button" id="btnPosterModalCancel" class="sm" onclick="closePosterModal()">Cancel</button>
-        <button type="button" id="btnPosterModalSave" class="primary sm" onclick="savePosterModal()">Save &amp; Apply</button>
+    </div>
+  </div>
+
+  <!-- Standalone Per-List Automate Setup Popup Modal (layers cleanly above Settings modal) -->
+  <div id="automateListSetupModal" class="modal-backdrop" onclick="if(event.target===this) closeAutomateSetupModal()">
+    <div class="modal-box automate-setup-modal-box" role="dialog" aria-modal="true" aria-labelledby="automateSetupTitle">
+      <div class="modal-head">
+        <div class="automate-setup-head-title">
+          <div class="automate-list-title-wrap">
+            <span id="automateSetupIdPill" class="automate-id-pill">#1</span>
+            <h2 id="automateSetupTitle">Automate Setup</h2>
+            <span id="automateSetupMediaBadge" class="badge type">Mixed</span>
+            <span id="automateSetupStatusBadge" class="badge automate-pending">Pending setup</span>
+            <span id="automateSetupQuotaPill" class="badge automate-quota-pill">0 / 3</span>
+          </div>
+          <p id="automateSetupSub" class="automate-setup-sub">Configure per-list Radarr targets, candidate filters, priority, and watched cleanup rules.</p>
+        </div>
+        <div class="modal-head-actions">
+          <span id="autoSetupSavedPill" class="saved-pill hidden" aria-live="polite">Saved</span>
+          <button type="button" class="sm" aria-label="Close" onclick="closeAutomateSetupModal()">✕</button>
+        </div>
+      </div>
+
+      <div class="automate-setup-body">
+        <div id="automateSetupLiveStatusWrap"></div>
+
+        <div class="automate-rule-fields">
+          <div class="field">
+            <label id="lblAutoSetupGetMode" for="autoSetupGetMode">Get</label>
+            <select id="autoSetupGetMode" class="full-width" onchange="onAutomateSetupControlChange(true)"></select>
+          </div>
+          <div class="field">
+            <label id="lblAutoSetupMedia" for="autoSetupMedia">Automate Media</label>
+            <select id="autoSetupMedia" class="full-width" onchange="onAutomateSetupControlChange(true)"></select>
+          </div>
+          <div class="field">
+            <label id="lblAutoSetupProfile" for="autoSetupProfile">Quality Profile</label>
+            <select id="autoSetupProfile" class="full-width" onchange="onAutomateSetupControlChange(true)"></select>
+          </div>
+          <div class="field">
+            <label id="lblAutoSetupRoot" for="autoSetupRoot">Root Folder</label>
+            <select id="autoSetupRoot" class="full-width" onchange="onAutomateSetupControlChange(true)"></select>
+          </div>
+          <div class="field">
+            <label id="lblAutoSetupLimit" for="autoSetupLimit">Max new movies per day</label>
+            <input type="number" id="autoSetupLimit" min="1" max="10" value="3" oninput="onAutomateSetupNumberInput()" onblur="flushAutomateSetupSave()" />
+          </div>
+          <div class="field">
+            <label id="lblAutoSetupPriority" for="autoSetupPriority">Priority</label>
+            <select id="autoSetupPriority" class="full-width" onchange="onAutomateSetupControlChange(true)"></select>
+          </div>
+        </div>
+
+        <div class="automate-filter-row">
+          <div class="field">
+            <label id="lblAutoSetupMinVotes" for="autoSetupMinVotes">Min Votes</label>
+            <input type="number" id="autoSetupMinVotes" min="0" placeholder="0" oninput="onAutomateSetupNumberInput()" onblur="flushAutomateSetupSave()" />
+          </div>
+          <div class="field">
+            <label id="lblAutoSetupMinImdb" for="autoSetupMinImdb">Min IMDb</label>
+            <input type="number" id="autoSetupMinImdb" min="0" max="10" step="0.1" placeholder="0.0" oninput="onAutomateSetupNumberInput()" onblur="flushAutomateSetupSave()" />
+          </div>
+          <div class="field">
+            <label id="lblAutoSetupYearMin" for="autoSetupYearMin">Year Min</label>
+            <input type="number" id="autoSetupYearMin" min="1900" max="2100" placeholder="Any" oninput="onAutomateSetupNumberInput()" onblur="flushAutomateSetupSave()" />
+          </div>
+          <div class="field">
+            <label id="lblAutoSetupYearMax" for="autoSetupYearMax">Year Max</label>
+            <input type="number" id="autoSetupYearMax" min="1900" max="2100" placeholder="Any" oninput="onAutomateSetupNumberInput()" onblur="flushAutomateSetupSave()" />
+          </div>
+        </div>
+
+        <div class="automate-rule-footer automate-setup-footer-row">
+          <div class="automate-rule-checks">
+            <label class="chk-row">
+              <input type="checkbox" id="autoSetupDeleteWatched" onchange="onAutomateSetupControlChange(true)" />
+              <span id="lblAutoSetupDeleteWatched">Remove watched items after grace period</span>
+            </label>
+            <label class="chk-row">
+              <input type="checkbox" id="autoSetupUnmonitorCompleted" onchange="onAutomateSetupControlChange(true)" />
+              <span id="lblAutoSetupUnmonitorCompleted">Unmonitor completed</span>
+            </label>
+          </div>
+          <div class="automate-toolbar-right">
+            <button type="button" id="btnAutoSetupPreview" class="sm" onclick="openCandidatePreviewForActiveSetup()">Preview Next 5</button>
+            <button type="button" id="btnAutoSetupFinish" class="sm primary hidden" onclick="finishAutomateSetupModal()">Finish Setup</button>
+          </div>
+        </div>
+
+        <div id="autoSetupBetaActions" class="automate-beta-actions hidden">
+          <div class="automate-beta-actions-left">
+            <span class="badge beta-debug-pill">BETA / DEBUG</span>
+            <span id="lblAutoSetupBetaHint">Safely delete verified nexus-automate titles for this list from Radarr disk and reset quotas.</span>
+          </div>
+          <button type="button" id="btnAutoSetupBetaDelete" class="sm btn-beta-delete" onclick="openBetaDeleteFromSetupModal()">Delete Nexus Automate Titles</button>
+        </div>
       </div>
     </div>
   </div>

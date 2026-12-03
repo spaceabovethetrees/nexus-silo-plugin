@@ -533,6 +533,10 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`id="providersSubNav"`,
 		`data-provider-tab="tmdb"`,
 		`id="providerPaneTmdb"`,
+		`id="automateListSetupModal"`,
+		`id="masterTabStatistics"`,
+		`id="masterPanelStatistics"`,
+		`id="frontAutomateStatsSection"`,
 	}
 	for _, frag := range requiredFragments {
 		if !strings.Contains(html, frag) {
@@ -549,6 +553,16 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`id="masterPanelTmdb"`,
 		`id="btnLogDownloadDebug"`,
 		`id="setupNotice"`,
+		`id="btnMasterSettingsSave"`,
+		`id="btnMasterSettingsCancel"`,
+		`id="btnPosterModalSave"`,
+		`id="btnPosterModalCancel"`,
+		`id="btnCandidatePreviewClose"`,
+		`id="btnRadarrSave"`,
+		`id="btnSonarrSave"`,
+		`id="btnSavePacerConfig"`,
+		`id="btnSaveWatchedConfig"`,
+		`.modal-footer-bar {`,
 		`./css/tokens-base.css`,
 		`./js/core-state-session.js`,
 	}

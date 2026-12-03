@@ -8,10 +8,11 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.5.0-beta.4", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "15:00", pause_end_local: "00:00", settle_minutes: 25, min_free_disk_gb: 100 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24, grace_period_minutes: 1440 }, date_time_settings: { timezone: "auto", first_day_of_week: "monday", time_format: "24h", short_date_format: "DD/MM/YYYY", long_date_format: "dddd, D MMMM, YYYY", show_relative_dates: true }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, lab_clock_offset_sec: 0, lab_virtual_now: "", is_prerelease: true, debug_and_simulate: false, automate_dry_run: false, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, recent_automate_runs: [], job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.5.0-beta.5", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "15:00", pause_end_local: "00:00", settle_minutes: 25, min_free_disk_gb: 100 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24, grace_period_minutes: 1440 }, date_time_settings: { timezone: "auto", first_day_of_week: "monday", time_format: "24h", short_date_format: "DD/MM/YYYY", long_date_format: "dddd, D MMMM, YYYY", show_relative_dates: true }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, automate_stats: { show_front_card: false, last_active_at: "", windows: {}, lists: [] }, lab_clock_offset_sec: 0, lab_virtual_now: "", is_prerelease: true, debug_and_simulate: false, automate_dry_run: false, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, recent_automate_runs: [], job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
 let unifiedAutomatePollTimer = null;
 let automatePollInFlight = null;
 let actionStatusHideTimer = null;
+const savedPillTimers = new Map();
 let posterCatalog = { loaded: false, promise: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [] };
 
 function isDebugSimulateEnabled() {
@@ -287,9 +288,6 @@ function t(key, vars) {
   return s;
 }
 
-let dateTimeDraft = null;
-let dateTimeDirty = false;
-
 function normalizeDateTimeSettingsClient(raw) {
   const src = raw || {};
   const tz = String(src.timezone || "auto").trim() || "auto";
@@ -310,7 +308,6 @@ function normalizeDateTimeSettingsClient(raw) {
 }
 
 function getEffectiveDateTimeSettings() {
-  if (dateTimeDraft) return normalizeDateTimeSettingsClient(dateTimeDraft);
   return normalizeDateTimeSettingsClient(state?.date_time_settings);
 }
 
@@ -689,5 +686,17 @@ function elByPrefix(prefix, suffix) {
 
 function capPrefix(p) {
   return p === "master" ? "Master" : "Studio";
+}
+
+function showSavedPill(pillId) {
+  const el = document.getElementById(pillId);
+  if (!el) return;
+  el.textContent = `✓ ${t("savedBadgeLabel")}`;
+  el.classList.remove("hidden");
+  if (savedPillTimers.has(pillId)) clearTimeout(savedPillTimers.get(pillId));
+  savedPillTimers.set(pillId, setTimeout(() => {
+    savedPillTimers.delete(pillId);
+    el.classList.add("hidden");
+  }, 1800));
 }
 

@@ -334,6 +334,11 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 				}
 				ord.UpdatedAt = nowStr
 				changed = true
+				if !ord.Simulated && !isLabSim {
+					a.mu.Lock()
+					a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{WatchedCount: 1})
+					a.mu.Unlock()
+				}
 				historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
 			}
 
@@ -384,6 +389,18 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 				ord.UpdatedAt = nowStr
 				changed = true
 				deletedLists[ord.ListID] = true
+				if !ord.Simulated && !isLabSim {
+					freed := radMov.SizeOnDisk
+					if freed <= 0 {
+						freed = ord.SizeBytes
+					}
+					a.mu.Lock()
+					a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{
+						DeletedWatchedCount: 1,
+						FreedBytes:          freed,
+					})
+					a.mu.Unlock()
+				}
 				historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
 				trace.Step(fmt.Sprintf("Watched cleanup deleted %s from Radarr", label), fmt.Sprintf("list=#%d radarrMovieId=%d", ord.ListID, radMov.ID))
 			}
