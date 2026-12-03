@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.nexus",
-  "version": "1.5.0-beta.2",
+  "version": "1.5.0-beta.3",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -113,6 +113,14 @@
             "id": "settings-datetime-put",
             "method": "PUT",
             "path": "/api/settings/datetime",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "settings-general-put",
+            "method": "PUT",
+            "path": "/api/settings/general",
             "access": "admin",
             "navigable": false,
             "static_asset": false
@@ -539,6 +547,14 @@
       "id": "settings-datetime-put",
       "method": "PUT",
       "path": "/api/settings/datetime",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "settings-general-put",
+      "method": "PUT",
+      "path": "/api/settings/general",
       "access": "admin",
       "navigable": false,
       "static_asset": false

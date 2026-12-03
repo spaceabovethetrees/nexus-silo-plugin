@@ -165,10 +165,6 @@
       <a id="backLink" class="back-link" href="/admin/plugins">← Back to Silo</a>
       <div class="top-controls">
         <button type="button" id="dryRunTopbarPill" class="dry-run-pill hidden" onclick="openMasterSettingsGeneral()" title="Dry-Run / Simulation Mode active">DRY-RUN</button>
-        <div class="event-toggle">
-          <span id="lblAutoEvent"></span>
-          <button type="button" id="swAutoEvent" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleAutoEvent()"></button>
-        </div>
       </div>
     </div>
   </header>
@@ -199,12 +195,7 @@
         </div>
       </div>
       <div class="actions-col">
-        <div class="actions">
-          <button id="btnMasterSettings" type="button" class="settings-btn" onclick="openMasterSettingsModal()">Settings</button>
-          <button id="btnRefresh" onclick="refreshLists()"></button>
-          <button id="btnSyncAll" class="primary" onclick="syncNow(0)"></button>
-        </div>
-        <div id="actionStatus" class="action-status"></div>
+        <button id="btnMasterSettings" type="button" class="settings-btn" onclick="openMasterSettingsModal()">Settings</button>
       </div>
     </div>
 
@@ -212,6 +203,19 @@
 
     <!-- Personal MDBList Account Overview (Static Always-Visible Dashboard Blocks) -->
     <section id="personalOverview" class="personal-overview" aria-label="MDBList Account Overview"></section>
+
+    <!-- Unified Front-Page Status Section (MDBList Sync + MDBList Automate) -->
+    <section id="frontStatusSection" class="front-status-section" aria-labelledby="frontStatusTitle">
+      <div class="card front-status-card">
+        <div class="front-status-head">
+          <h2 id="frontStatusTitle" class="front-status-title">Status</h2>
+        </div>
+        <div class="front-status-subsections">
+          <div id="frontStatusSyncBox" class="front-status-subcard"></div>
+          <div id="frontStatusAutomateBox" class="front-status-subcard"></div>
+        </div>
+      </div>
+    </section>
 
     <!-- 4-Column Silo Event & KPI Strip -->
     <div class="card kpi-strip">
@@ -292,6 +296,8 @@
 
     <footer id="pluginFooter" class="plugin-footer"></footer>
   </div>
+
+  <div id="actionStatus" class="action-status toast-banner" role="status" aria-live="polite"></div>
 
   <!-- Full-Screen Blur Required Credentials Gate Overlay -->
   <div id="requiredCredentialsGateOverlay" class="supporter-gate-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="reqCredGateTitle">
@@ -396,7 +402,57 @@
           <div id="masterPanelGeneral" class="master-panel master-scroll-panel hidden">
             <div class="master-panel-head">
               <h3 id="generalPanelTitle">General</h3>
-              <p id="generalPanelSub" class="master-panel-sub">Configure diagnostic tracing and safe Dry-Run simulation mode.</p>
+              <p id="generalPanelSub" class="master-panel-sub">Sync controls, automatic library sync, and optional debug simulation tools.</p>
+            </div>
+
+            <div id="generalDebugSimulateBanner" class="general-debug-sim-banner">
+              <div class="general-card-row">
+                <div class="general-card-copy">
+                  <div class="general-card-title-row">
+                    <span id="generalDebugSimulateTitle" class="general-card-title">Debug and Simulate</span>
+                    <span id="generalDebugSimulateBadge" class="badge general-status-badge">Off</span>
+                  </div>
+                  <p id="generalDebugSimulateDesc" class="general-card-desc">Enable testing, Dry-Run simulation, Virtual Clock, Test Lab, and Beta cleanup controls. Turning this OFF hides debug tools while preserving your saved settings.</p>
+                </div>
+                <button type="button" id="swGeneralDebugSimulate" role="switch" aria-checked="false" class="silo-switch" onclick="toggleDebugAndSimulate()" aria-labelledby="generalDebugSimulateTitle"></button>
+              </div>
+            </div>
+
+            <div class="studio-section general-setting-card">
+              <div class="general-card-row">
+                <div class="general-card-copy">
+                  <div class="general-card-title-row">
+                    <span id="generalSyncActiveTitle" class="general-card-title">Sync Active Lists</span>
+                  </div>
+                  <p id="generalSyncActiveDesc" class="general-card-desc">Run a synchronization pass across all active MDBList collections into Silo Server.</p>
+                </div>
+                <button type="button" id="btnSyncAll" class="primary sm" onclick="syncNow(0)">Sync Now</button>
+              </div>
+            </div>
+
+            <div class="studio-section general-setting-card">
+              <div class="general-card-row">
+                <div class="general-card-copy">
+                  <div class="general-card-title-row">
+                    <span id="generalRefreshMdblistTitle" class="general-card-title">Refresh MDBList</span>
+                  </div>
+                  <p id="generalRefreshMdblistDesc" class="general-card-desc">Fetch your latest lists, Watchlist, account stats, and achievements from MDBList.</p>
+                </div>
+                <button type="button" id="btnRefresh" class="sm" onclick="refreshLists()">Refresh MDBList</button>
+              </div>
+            </div>
+
+            <div class="studio-section general-setting-card">
+              <div class="general-card-row">
+                <div class="general-card-copy">
+                  <div class="general-card-title-row">
+                    <span id="lblAutoEvent" class="general-card-title">Auto-sync on new Silo media</span>
+                    <span id="generalAutoEventBadge" class="badge general-status-badge">On</span>
+                  </div>
+                  <p id="generalAutoEventDesc" class="general-card-desc">Automatically re-sync enabled collections shortly after Silo detects new or updated library media.</p>
+                </div>
+                <button type="button" id="swAutoEvent" role="switch" aria-checked="true" class="silo-switch on" onclick="toggleAutoEvent()" aria-labelledby="lblAutoEvent"></button>
+              </div>
             </div>
 
             <div class="studio-section general-setting-card">
@@ -412,7 +468,7 @@
               </div>
             </div>
 
-            <div class="studio-section general-setting-card">
+            <div id="generalDryRunCard" class="studio-section general-setting-card hidden">
               <div class="general-card-row">
                 <div class="general-card-copy">
                   <div class="general-card-title-row">
@@ -1293,7 +1349,6 @@
                   <span id="lblLogDebugToggle">Debug Logging</span>
                   <button type="button" id="swLogDebugLogging" role="switch" aria-checked="false" class="silo-switch sm" onclick="toggleDebugLogging()" aria-labelledby="lblLogDebugToggle"></button>
                 </div>
-                <button type="button" class="sm primary" id="btnLogDownloadDebug" onclick="downloadDebugLog()">Download .log</button>
                 <button type="button" class="sm" id="btnLogRefresh" onclick="loadLogs()">↻ Refresh</button>
                 <button type="button" class="sm" id="btnLogExportLog" onclick="exportLogs('log')">Export .log</button>
                 <button type="button" class="sm" id="btnLogExportJson" onclick="exportLogs('json')">Export .json</button>
@@ -1319,7 +1374,7 @@
             <div class="master-panel-head whatsnew-panel-head">
               <div class="release-notes-title-row">
                 <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.2</span>
+                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.3</span>
               </div>
               <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
@@ -1381,7 +1436,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.2</span>
+                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.3</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

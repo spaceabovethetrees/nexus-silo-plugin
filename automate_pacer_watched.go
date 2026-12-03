@@ -778,8 +778,12 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		return true
 	}
 
+	debugSim := a.isDebugSimulateEnabled()
 	for i := range ordersSnap {
 		ord := &ordersSnap[i]
+		if !debugSim && isSimulatedOrderRecord(*ord) {
+			continue
+		}
 		isComp := isAutomateOrderCompleteStatus(ord.Status)
 		isPendingDel := strings.EqualFold(ord.Status, AutomateOrderStatusPendingDelete)
 		if !isComp && !isPendingDel {
@@ -899,6 +903,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		for _, he := range historyEvents {
 			a.appendAutomateHistoryLocked(now, he.Kind, he.ListID, listNames[he.ListID], he.Title, he.Year, he.TMDBID, he.Detail, false)
 		}
+		a.refreshRecentAutomateRunStatsLocked(now)
 		a.pruneAutomateLifecycleLocked(now)
 		a.cacheEpoch++
 		_ = a.saveStateLocked()
@@ -919,8 +924,8 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 // --- Beta / Dev Prerelease Test Lab Helpers ---
 
 func (a *App) LabShiftClock(action string, deltaSeconds int64) (int64, string, error) {
-	if !a.isPrereleaseBuild() {
-		return 0, "", fmt.Errorf("Beta Test Lab is only available in prerelease builds")
+	if !a.isDebugSimulateEnabled() {
+		return 0, "", fmt.Errorf("Debug and Simulate mode is disabled")
 	}
 	a.mu.Lock()
 	switch strings.ToLower(strings.TrimSpace(action)) {
@@ -943,8 +948,8 @@ func (a *App) LabShiftClock(action string, deltaSeconds int64) (int64, string, e
 }
 
 func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int, tmdbID int) (string, error) {
-	if !a.isPrereleaseBuild() {
-		return "", fmt.Errorf("Beta Test Lab is only available in prerelease builds")
+	if !a.isDebugSimulateEnabled() {
+		return "", fmt.Errorf("Debug and Simulate mode is disabled")
 	}
 	act := strings.ToLower(strings.TrimSpace(action))
 	now := a.nowUTC()
@@ -1202,8 +1207,8 @@ func (a *App) LabSimulateScenario(ctx context.Context, action string, listID int
 // DeleteAllTaggedMovies deletes all nexus-automate tagged titles across every tracked list and Radarr,
 // then clears all Automate orders, quotas, cooldowns, pacer state, and last run summaries.
 func (a *App) DeleteAllTaggedMovies(ctx context.Context) ([]AutomateTaggedMovie, error) {
-	if !a.isPrereleaseBuild() {
-		return nil, fmt.Errorf("Unified Delete All is only available in prerelease builds")
+	if !a.isDebugSimulateEnabled() {
+		return nil, fmt.Errorf("Debug and Simulate mode is disabled")
 	}
 	trace := a.StartRunTrace("AUTOMATE", "beta_delete_all_tagged", false)
 
@@ -1271,6 +1276,7 @@ func (a *App) DeleteAllTaggedMovies(ctx context.Context) ([]AutomateTaggedMovie,
 		ActiveCycleReplacements: make(map[string]int),
 	}
 	a.state.LastAutomateRun = nil
+	a.state.RecentAutomateRuns = nil
 	a.appendAutomateHistoryLocked(now, "deleted", 0, "All Automate Lists", "", 0, 0, fmt.Sprintf("Cleared all (%d) %s movie(s) and reset all Automate state", len(allDeleted), AutomateTagLabel), false)
 	a.cacheEpoch++
 	_ = a.saveStateLocked()
@@ -1365,16 +1371,35 @@ func (a *App) purgeSimulatedAutomateDataLocked(targetListIDs map[int]bool, inclu
 		}
 	}
 
-	if includeHistory && targetListIDs == nil && len(a.state.LabSimulatedWatches) > 0 {
-		a.state.LabSimulatedWatches = make(map[string]map[string]string)
+	if includeHistory && targetListIDs == nil {
+		if len(a.state.LabSimulatedWatches) > 0 {
+			a.state.LabSimulatedWatches = make(map[string]map[string]string)
+		}
+		if len(a.state.RecentAutomateRuns) > 0 {
+			keptRuns := a.state.RecentAutomateRuns[:0]
+			for _, run := range a.state.RecentAutomateRuns {
+				if isSimulatedRunSummary(run) {
+					continue
+				}
+				keptRuns = append(keptRuns, run)
+			}
+			a.state.RecentAutomateRuns = append([]AutomateRunSummary(nil), keptRuns...)
+		}
+		if a.state.LastAutomateRun != nil && isSimulatedRunSummary(*a.state.LastAutomateRun) {
+			if len(a.state.RecentAutomateRuns) > 0 {
+				a.state.LastAutomateRun = cloneAutomateRunSummary(&a.state.RecentAutomateRuns[0])
+			} else {
+				a.state.LastAutomateRun = nil
+			}
+		}
 	}
 	return removedOrders + removedOrderEntries, removedHist
 }
 
 // ClearSimulatedAutomateData purges all simulated orders, quota history, and Test Lab history entries.
 func (a *App) ClearSimulatedAutomateData() (int, int, error) {
-	if !a.isPrereleaseBuild() {
-		return 0, 0, fmt.Errorf("Beta Test Lab is only available in prerelease builds")
+	if !a.isDebugSimulateEnabled() {
+		return 0, 0, fmt.Errorf("Debug and Simulate mode is disabled")
 	}
 	a.mu.Lock()
 	ordersPurged, histPurged := a.purgeSimulatedAutomateDataLocked(nil, true)

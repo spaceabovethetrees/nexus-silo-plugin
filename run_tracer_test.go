@@ -314,16 +314,16 @@ func TestDryRunModeSuppressesSiloMutationsAndLiveSettingsToggle(t *testing.T) {
 	}
 	app.mu.Unlock()
 
-	// Toggle debug_logging and dry_run_mode live via PUT /api/settings.
+	// Toggle debug_logging, debug_and_simulate, and dry_run_mode live via PUT /api/settings/general.
 	mux := app.buildHTTPMux()
-	putReq := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"debug_logging":true,"dry_run_mode":true}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_logging":true,"debug_and_simulate":true,"dry_run_mode":true}`))
 	putRec := httptest.NewRecorder()
 	mux.ServeHTTP(putRec, putReq)
 	if putRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/settings status=%d body=%s", putRec.Code, putRec.Body.String())
+		t.Fatalf("PUT /api/settings/general status=%d body=%s", putRec.Code, putRec.Body.String())
 	}
 
-	// Verify GET /api/state exposes both flags.
+	// Verify GET /api/state exposes all three flags.
 	stRec := httptest.NewRecorder()
 	mux.ServeHTTP(stRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
 	if stRec.Code != http.StatusOK {
@@ -333,8 +333,8 @@ func TestDryRunModeSuppressesSiloMutationsAndLiveSettingsToggle(t *testing.T) {
 	if err := json.Unmarshal(stRec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("decode /api/state failed: %v", err)
 	}
-	if !st.DebugLogging || !st.DryRunMode {
-		t.Fatalf("expected debug_logging=true and dry_run_mode=true in /api/state, got debug=%v dryRun=%v", st.DebugLogging, st.DryRunMode)
+	if !st.DebugLogging || !st.DebugAndSimulate || !st.DryRunMode {
+		t.Fatalf("expected debug_logging=true, debug_and_simulate=true, dry_run_mode=true in /api/state, got debug=%v sim=%v dryRun=%v", st.DebugLogging, st.DebugAndSimulate, st.DryRunMode)
 	}
 
 	// Run SyncAllEnabled in Dry-Run mode.
@@ -488,10 +488,17 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`prefix + "api/ping"`,
 		`"/api/v2/auth/refresh"`,
 		`"/api/v2/auth/plugin-launch"`,
+		`id="swGeneralDebugSimulate"`,
+		`id="generalDebugSimulateBanner"`,
+		`id="frontStatusSection"`,
+		`id="frontStatusSyncBox"`,
+		`id="frontStatusAutomateBox"`,
+		`id="btnSyncAll"`,
+		`id="btnRefresh"`,
+		`id="swAutoEvent"`,
 		`id="masterTabLogs"`,
 		`id="masterPanelLogs"`,
 		`id="swLogDebugLogging"`,
-		`id="btnLogDownloadDebug"`,
 		`id="btnLogRefresh"`,
 		`id="btnLogExportLog"`,
 		`id="btnLogExportJson"`,
@@ -513,7 +520,6 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`id="providersSubNav"`,
 		`data-provider-tab="tmdb"`,
 		`id="providerPaneTmdb"`,
-		`1.5.0-beta.2`,
 	}
 	for _, frag := range requiredFragments {
 		if !strings.Contains(html, frag) {
@@ -528,6 +534,7 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`id="heroToggleBtn"`,
 		`id="masterTabTmdb"`,
 		`id="masterPanelTmdb"`,
+		`id="btnLogDownloadDebug"`,
 	}
 	for _, frag := range removedFragments {
 		if strings.Contains(html, frag) {

@@ -46,42 +46,85 @@ func (a *App) isPrereleaseBuild() bool {
 	return isPrereleaseVersion(a.effectivePluginVersion())
 }
 
-func (a *App) isAutomateDryRunLocked() bool {
-	if !a.isPrereleaseBuild() {
+func (a *App) isDebugSimulateEnabledLocked() bool {
+	return a.state.DebugAndSimulate
+}
+
+func (a *App) isDebugSimulateEnabled() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.isDebugSimulateEnabledLocked()
+}
+
+func (a *App) effectiveDryRunLocked() bool {
+	if !a.isDebugSimulateEnabledLocked() {
+		return false
+	}
+	return a.state.DryRunMode
+}
+
+func (a *App) effectiveDryRun() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.effectiveDryRunLocked()
+}
+
+func (a *App) effectiveAutomateDryRunLocked() bool {
+	if !a.isDebugSimulateEnabledLocked() {
 		return false
 	}
 	if a.state.AutomateDryRun == nil {
-		return true
+		return a.isPrereleaseBuild()
 	}
 	return *a.state.AutomateDryRun
+}
+
+func (a *App) effectiveAutomateDryRun() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.effectiveAutomateDryRunLocked()
+}
+
+func (a *App) effectiveDisableGlobalQuotaLocked() bool {
+	if !a.isDebugSimulateEnabledLocked() {
+		return false
+	}
+	return a.state.DisableGlobalQuota
+}
+
+func (a *App) effectiveDisableGlobalQuota() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.effectiveDisableGlobalQuotaLocked()
+}
+
+func (a *App) effectiveLabClockOffsetSecLocked() int64 {
+	if !a.isDebugSimulateEnabledLocked() {
+		return 0
+	}
+	return a.state.LabClockOffsetSec
+}
+
+func (a *App) effectiveLabClockOffsetSec() int64 {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.effectiveLabClockOffsetSecLocked()
+}
+
+func (a *App) isAutomateDryRunLocked() bool {
+	return a.effectiveAutomateDryRunLocked()
 }
 
 func (a *App) isAutomateDryRun() bool {
-	if !a.isPrereleaseBuild() {
-		return false
-	}
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if a.state.AutomateDryRun == nil {
-		return true
-	}
-	return *a.state.AutomateDryRun
+	return a.effectiveAutomateDryRun()
 }
 
 func (a *App) isDisableGlobalQuotaLocked() bool {
-	if !a.isPrereleaseBuild() {
-		return false
-	}
-	return a.state.DisableGlobalQuota
+	return a.effectiveDisableGlobalQuotaLocked()
 }
 
 func (a *App) isDisableGlobalQuota() bool {
-	if !a.isPrereleaseBuild() {
-		return false
-	}
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.state.DisableGlobalQuota
+	return a.effectiveDisableGlobalQuota()
 }
 
 func normalizeGlobalDailyLimit(v int) int {
@@ -142,8 +185,8 @@ func NormalizeAutomateMedia(raw, fallback string) string {
 
 func (a *App) nowUTCLocked() time.Time {
 	now := time.Now().UTC()
-	if a.isPrereleaseBuild() && a.state.LabClockOffsetSec != 0 {
-		return now.Add(time.Duration(a.state.LabClockOffsetSec) * time.Second)
+	if offset := a.effectiveLabClockOffsetSecLocked(); offset != 0 {
+		return now.Add(time.Duration(offset) * time.Second)
 	}
 	return now
 }
@@ -848,9 +891,13 @@ func (a *App) CountEffectiveOrdersLocked(listID int, now time.Time) int {
 	if len(entries) == 0 {
 		return 0
 	}
+	debugSim := a.isDebugSimulateEnabledLocked()
 	cutoff := now.UTC().Add(-automateQuotaWindow)
 	count := 0
 	for _, ent := range entries {
+		if !debugSim && isSimulatedOrderEntry(ent) {
+			continue
+		}
 		if !isEffectiveOrderOutcome(ent.Outcome) {
 			continue
 		}
@@ -873,11 +920,15 @@ func (a *App) countGlobalRecentAutomateOrdersLocked(mediaType string, now time.T
 	if len(a.state.AutomateOrderHistory) == 0 {
 		return 0
 	}
+	debugSim := a.isDebugSimulateEnabledLocked()
 	cutoff := now.UTC().Add(-automateQuotaWindow)
 	wantMovie := mediaType == "" || strings.EqualFold(mediaType, "movie")
 	count := 0
 	for _, entries := range a.state.AutomateOrderHistory {
 		for _, ent := range entries {
+			if !debugSim && isSimulatedOrderEntry(ent) {
+				continue
+			}
 			if !isEffectiveOrderOutcome(ent.Outcome) {
 				continue
 			}
@@ -914,10 +965,14 @@ func (a *App) oldestRecentAutomateOrderLocked(listID int, now time.Time) (time.T
 	if len(entries) == 0 {
 		return time.Time{}, false
 	}
+	debugSim := a.isDebugSimulateEnabledLocked()
 	cutoff := now.UTC().Add(-automateQuotaWindow)
 	var oldest time.Time
 	found := false
 	for _, ent := range entries {
+		if !debugSim && isSimulatedOrderEntry(ent) {
+			continue
+		}
 		if !isEffectiveOrderOutcome(ent.Outcome) {
 			continue
 		}
@@ -1078,6 +1133,7 @@ func (a *App) setTMDBUnavailableCooldownLocked(tmdbID int, now time.Time, dur ti
 
 func (a *App) buildAutomateListRuntimeLocked(now time.Time) map[int]AutomateListRuntimeInfo {
 	out := make(map[int]AutomateListRuntimeInfo)
+	debugSim := a.isDebugSimulateEnabledLocked()
 	cutoff := now.UTC().Add(-automateQuotaWindow)
 	for _, r := range a.state.Rules {
 		if r == nil || !r.AutomateEnabled {
@@ -1099,6 +1155,9 @@ func (a *App) buildAutomateListRuntimeLocked(now time.Time) map[int]AutomateList
 		var listOrders []AutomateOrderRecord
 		for _, ord := range a.state.AutomateOrders {
 			if ord.ListID != r.ListID {
+				continue
+			}
+			if !debugSim && isSimulatedOrderRecord(ord) {
 				continue
 			}
 			ts, err := time.Parse(time.RFC3339, strings.TrimSpace(ord.OrderedAt))
@@ -1171,6 +1230,189 @@ func cloneAutomateRunSummary(src *AutomateRunSummary) *AutomateRunSummary {
 		}
 	}
 	return &cp
+}
+
+func isSimulatedRunSummary(s AutomateRunSummary) bool {
+	return s.Simulated || s.DryRun || strings.HasPrefix(strings.ToLower(strings.TrimSpace(s.Trigger)), "lab_")
+}
+
+func computeStatusTone(hasErr bool, warnings int, delivered int, ordered int, dryRun bool, notice string) string {
+	if hasErr {
+		return "error"
+	}
+	if warnings > 0 || (strings.TrimSpace(notice) != "" && ordered == 0 && !dryRun) {
+		return "warning"
+	}
+	return "success"
+}
+
+func (a *App) recomputeAutomateRunSummaryStatsLocked(s *AutomateRunSummary) {
+	if s == nil {
+		return
+	}
+	if strings.TrimSpace(s.StartedAt) == "" {
+		s.StartedAt = s.Timestamp
+	}
+	if strings.TrimSpace(s.EndedAt) == "" {
+		s.EndedAt = s.Timestamp
+	}
+	if s.DryRun || strings.HasPrefix(strings.ToLower(strings.TrimSpace(s.Trigger)), "lab_") {
+		s.Simulated = true
+	}
+
+	type orderStats struct {
+		delivered    int
+		deleted      int
+		replacements int
+		unmatched    int
+		failed       int
+		latestAt     string
+	}
+	byList := make(map[int]orderStats)
+	if strings.TrimSpace(s.RunID) != "" {
+		for _, ord := range a.state.AutomateOrders {
+			if ord.CycleID != s.RunID {
+				continue
+			}
+			st := byList[ord.ListID]
+			switch strings.ToLower(strings.TrimSpace(ord.Status)) {
+			case AutomateOrderStatusComplete:
+				st.delivered++
+			case AutomateOrderStatusCompleteUnmatched:
+				st.delivered++
+				st.unmatched++
+			case AutomateOrderStatusDeleted:
+				st.deleted++
+			case AutomateOrderStatusFailed, AutomateOrderStatusUnavailable:
+				st.failed++
+			}
+			if ord.ReplacedFromTMDBID > 0 {
+				st.replacements++
+			}
+			refTime := ord.CompletedAt
+			if strings.TrimSpace(refTime) == "" {
+				refTime = ord.UpdatedAt
+			}
+			if refTime > st.latestAt {
+				st.latestAt = refTime
+			}
+			byList[ord.ListID] = st
+		}
+	}
+
+	totalDelivered := 0
+	totalDeleted := 0
+	totalRep := 0
+	totalUnmatched := 0
+	totalFailed := 0
+	totalOrdered := 0
+	totalSkipped := 0
+	anyListErr := false
+
+	for i := range s.ListResults {
+		lr := &s.ListResults[i]
+		if lr.TargetCount == 0 {
+			lr.TargetCount = lr.OrderedCount
+		}
+		if strings.TrimSpace(lr.StartedAt) == "" {
+			lr.StartedAt = s.StartedAt
+		}
+		if strings.TrimSpace(lr.EndedAt) == "" {
+			lr.EndedAt = s.EndedAt
+		}
+		if st, ok := byList[lr.ListID]; ok {
+			if st.delivered > lr.DeliveredCount {
+				lr.DeliveredCount = st.delivered
+			}
+			if st.deleted > lr.DeletedCount {
+				lr.DeletedCount = st.deleted
+			}
+			if st.replacements > lr.ReplacementsCount {
+				lr.ReplacementsCount = st.replacements
+			}
+			if st.unmatched > lr.UnmatchedCount {
+				lr.UnmatchedCount = st.unmatched
+			}
+			if st.failed > lr.FailedCount {
+				lr.FailedCount = st.failed
+			}
+			if st.latestAt != "" && st.latestAt > lr.EndedAt {
+				lr.EndedAt = st.latestAt
+			}
+		}
+		lrHasErr := strings.TrimSpace(lr.Error) != ""
+		if lrHasErr {
+			anyListErr = true
+		}
+		lr.StatusTone = computeStatusTone(lrHasErr, lr.ReplacementsCount+lr.UnmatchedCount+lr.FailedCount, lr.DeliveredCount, lr.OrderedCount, s.DryRun, "")
+		totalOrdered += lr.OrderedCount
+		totalSkipped += lr.SkippedInSilo + lr.SkippedInArr + lr.SkippedQuota + lr.SkippedSonarr + lr.SkippedInvalid + lr.SkippedUnreleased
+		totalDelivered += lr.DeliveredCount
+		totalDeleted += lr.DeletedCount
+		totalRep += lr.ReplacementsCount
+		totalUnmatched += lr.UnmatchedCount
+		totalFailed += lr.FailedCount
+		if lr.EndedAt > s.EndedAt {
+			s.EndedAt = lr.EndedAt
+		}
+	}
+
+	if len(s.ListResults) > 0 {
+		s.TotalOrdered = totalOrdered
+		s.TotalSkipped = totalSkipped
+	}
+	if totalDelivered > s.DeliveredCount {
+		s.DeliveredCount = totalDelivered
+	}
+	if totalDeleted > s.DeletedCount {
+		s.DeletedCount = totalDeleted
+	}
+	if totalRep > s.ReplacementsCount {
+		s.ReplacementsCount = totalRep
+	}
+	if totalUnmatched > s.UnmatchedCount {
+		s.UnmatchedCount = totalUnmatched
+	}
+	if totalFailed > s.FailedCount {
+		s.FailedCount = totalFailed
+	}
+
+	hasErr := strings.TrimSpace(s.Error) != "" || anyListErr || (s.FailedCount > 0 && s.DeliveredCount == 0 && s.TotalOrdered == 0)
+	s.StatusTone = computeStatusTone(hasErr, s.ReplacementsCount+s.UnmatchedCount+s.FailedCount, s.DeliveredCount, s.TotalOrdered, s.DryRun, s.Notice)
+}
+
+func (a *App) recordAutomateRunSummaryLocked(s AutomateRunSummary, addToRecent bool) {
+	a.recomputeAutomateRunSummaryStatsLocked(&s)
+	a.state.LastAutomateRun = cloneAutomateRunSummary(&s)
+	if !addToRecent {
+		return
+	}
+	cp := *cloneAutomateRunSummary(&s)
+	if strings.TrimSpace(cp.RunID) != "" {
+		for i := range a.state.RecentAutomateRuns {
+			if a.state.RecentAutomateRuns[i].RunID == cp.RunID {
+				a.state.RecentAutomateRuns[i] = cp
+				return
+			}
+		}
+	}
+	updated := make([]AutomateRunSummary, 0, len(a.state.RecentAutomateRuns)+1)
+	updated = append(updated, cp)
+	updated = append(updated, a.state.RecentAutomateRuns...)
+	if len(updated) > MaxRecentAutomateRuns {
+		updated = updated[:MaxRecentAutomateRuns]
+	}
+	a.state.RecentAutomateRuns = updated
+}
+
+func (a *App) refreshRecentAutomateRunStatsLocked(now time.Time) {
+	if a.state.LastAutomateRun != nil {
+		a.recomputeAutomateRunSummaryStatsLocked(a.state.LastAutomateRun)
+	}
+	for i := range a.state.RecentAutomateRuns {
+		a.recomputeAutomateRunSummaryStatsLocked(&a.state.RecentAutomateRuns[i])
+	}
+	_ = now
 }
 
 // --- Radarr & Sonarr Parallel Engine Types & Helpers ---
@@ -2448,15 +2690,19 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 	summary := AutomateRunSummary{
 		RunID:        trace.RunID(),
 		Timestamp:    now.Format(time.RFC3339),
+		StartedAt:    now.Format(time.RFC3339),
+		EndedAt:      now.Format(time.RFC3339),
 		Trigger:      trig,
 		Mode:         modeLabel,
 		DryRun:       dryRun,
+		Simulated:    dryRun || strings.HasPrefix(strings.ToLower(trig), "lab_"),
 		SonarrPaused: !automateSonarrExecutionEnabled,
 	}
 
-	saveSummary := func(s AutomateRunSummary) {
+	saveSummary := func(s AutomateRunSummary, addToRecent bool) {
+		s.EndedAt = a.nowUTC().Format(time.RFC3339)
 		a.mu.Lock()
-		a.state.LastAutomateRun = cloneAutomateRunSummary(&s)
+		a.recordAutomateRunSummaryLocked(s, addToRecent)
 		a.cacheEpoch++
 		_ = a.saveStateLocked()
 		a.mu.Unlock()
@@ -2464,7 +2710,7 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 
 	if len(activeConfigured) == 0 {
 		trace.Step("No active configured Automate rules to process", "")
-		saveSummary(summary)
+		saveSummary(summary, false)
 		trace.Finish("Automate cycle completed (0 active rules)", nil)
 		return summary, nil
 	}
@@ -2473,7 +2719,7 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 		err := fmt.Errorf("Radarr must be enabled with a valid URL and API key in Automate → Config")
 		summary.Error = err.Error()
 		trace.Error("Radarr is not enabled or configured", err.Error())
-		saveSummary(summary)
+		saveSummary(summary, true)
 		trace.Finish("Automate cycle aborted: Radarr not configured", err)
 		return summary, err
 	}
@@ -2482,7 +2728,7 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 	if siloErr != nil {
 		summary.Error = siloErr.Error()
 		trace.Error("Failed indexing Silo catalog for Automate duplicate protection", siloErr.Error())
-		saveSummary(summary)
+		saveSummary(summary, true)
 		trace.Finish("Automate cycle aborted: Silo catalog error", siloErr)
 		return summary, siloErr
 	}
@@ -2492,7 +2738,7 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 	if radErr != nil {
 		summary.Error = radErr.Error()
 		trace.Error("Failed indexing Radarr movie library", radErr.Error())
-		saveSummary(summary)
+		saveSummary(summary, true)
 		trace.Finish("Automate cycle aborted: Radarr library error", radErr)
 		return summary, radErr
 	}
@@ -2524,6 +2770,7 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 			a.state.AutomatePacer.ActiveCycleReplacements[strconv.Itoa(rule.ListID)] = 0
 			a.mu.Unlock()
 		}
+		listStartedAt := a.nowUTC()
 		res := a.executeAutomateListPass(
 			ctx, trace, now, trig, summary.RunID,
 			rule, listMetaMap, radarrCfg, sonarrCfg,
@@ -2532,6 +2779,9 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 			dryRun, disableGlobalQuota, globalMovieLimit, minFreeDiskGB,
 			dryRunGlobalOrdered, 0, 1, 0,
 		)
+		res.StartedAt = listStartedAt.UTC().Format(time.RFC3339)
+		res.EndedAt = a.nowUTC().UTC().Format(time.RFC3339)
+		res.TargetCount = res.OrderedCount
 		if dryRun {
 			dryRunGlobalOrdered += res.OrderedCount
 		}
@@ -2545,7 +2795,7 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 		summary.Notice = summarizeZeroOrderedReason(summary.ListResults)
 	}
 
-	saveSummary(summary)
+	saveSummary(summary, true)
 	trace.Finish(
 		fmt.Sprintf("Automate cycle completed (%s): %d movie(s) across %d list(s), %d skipped", modeLabel, summary.TotalOrdered, len(summary.ListResults), summary.TotalSkipped),
 		nil,
@@ -2669,37 +2919,52 @@ func (a *App) runAutomateSingleList(ctx context.Context, listID int, trigger str
 		dryRun, disableGlobalQuota, globalMovieLimit, minFreeDiskGB,
 		0, maxOrderOverride, attempt, replacedFromTMDBID,
 	)
+	endedAt := a.nowUTC()
+	res.StartedAt = now.UTC().Format(time.RFC3339)
+	res.EndedAt = endedAt.UTC().Format(time.RFC3339)
+	res.TargetCount = res.OrderedCount
 
 	a.mu.Lock()
 	modeLabel := "LIVE"
 	if dryRun {
 		modeLabel = "DRY RUN"
 	}
-	if a.state.LastAutomateRun == nil {
-		a.state.LastAutomateRun = &AutomateRunSummary{
+	isSimRun := dryRun || strings.HasPrefix(strings.ToLower(strings.TrimSpace(trigger)), "lab_")
+	if trigger == "fillup" && a.state.LastAutomateRun != nil && a.state.LastAutomateRun.RunID == cycleID {
+		s := cloneAutomateRunSummary(a.state.LastAutomateRun)
+		s.Timestamp = endedAt.Format(time.RFC3339)
+		s.EndedAt = endedAt.Format(time.RFC3339)
+		s.Trigger = trigger
+		s.Mode = modeLabel
+		s.DryRun = dryRun
+		s.Simulated = isSimRun
+		replacedIdx := -1
+		for i := range s.ListResults {
+			if s.ListResults[i].ListID == listID {
+				replacedIdx = i
+				break
+			}
+		}
+		if replacedIdx >= 0 {
+			s.ListResults[replacedIdx] = res
+		} else {
+			s.ListResults = append(s.ListResults, res)
+		}
+		a.recordAutomateRunSummaryLocked(*s, true)
+	} else {
+		runSum := AutomateRunSummary{
 			RunID:        cycleID,
-			Timestamp:    now.Format(time.RFC3339),
+			Timestamp:    endedAt.Format(time.RFC3339),
+			StartedAt:    now.UTC().Format(time.RFC3339),
+			EndedAt:      endedAt.UTC().Format(time.RFC3339),
 			Trigger:      trigger,
 			Mode:         modeLabel,
 			DryRun:       dryRun,
+			Simulated:    isSimRun,
 			SonarrPaused: !automateSonarrExecutionEnabled,
+			ListResults:  []AutomateListRunResult{res},
 		}
-	}
-	a.state.LastAutomateRun.Timestamp = now.Format(time.RFC3339)
-	a.state.LastAutomateRun.Trigger = trigger
-	a.state.LastAutomateRun.Mode = modeLabel
-	a.state.LastAutomateRun.DryRun = dryRun
-	replacedIdx := -1
-	for i := range a.state.LastAutomateRun.ListResults {
-		if a.state.LastAutomateRun.ListResults[i].ListID == listID {
-			replacedIdx = i
-			break
-		}
-	}
-	if replacedIdx >= 0 {
-		a.state.LastAutomateRun.ListResults[replacedIdx] = res
-	} else {
-		a.state.LastAutomateRun.ListResults = append(a.state.LastAutomateRun.ListResults, res)
+		a.recordAutomateRunSummaryLocked(runSum, true)
 	}
 	a.cacheEpoch++
 	_ = a.saveStateLocked()
@@ -2751,7 +3016,11 @@ func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID str
 // --- Lightweight Active-Order Lifecycle Monitor & Beta Tagged Cleanup ---
 
 func (a *App) hasActiveAutomateOrdersLocked() bool {
+	debugSim := a.isDebugSimulateEnabledLocked()
 	for _, ord := range a.state.AutomateOrders {
+		if !debugSim && isSimulatedOrderRecord(ord) {
+			continue
+		}
 		if isAutomateOrderActiveStatus(ord.Status) {
 			return true
 		}
@@ -3487,6 +3756,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		for _, he := range historyEvents {
 			a.appendAutomateHistoryLocked(now, he.Kind, he.ListID, listNames[he.ListID], he.Title, he.Year, he.TMDBID, he.Detail, false)
 		}
+		a.refreshRecentAutomateRunStatsLocked(now)
 		a.pruneAutomateLifecycleLocked(now)
 		a.cacheEpoch++
 		_ = a.saveStateLocked()

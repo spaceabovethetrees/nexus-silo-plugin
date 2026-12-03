@@ -8,7 +8,14 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.5.0-beta.2", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "15:00", pause_end_local: "00:00", settle_minutes: 25, min_free_disk_gb: 100 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24, grace_period_minutes: 1440 }, date_time_settings: { timezone: "auto", first_day_of_week: "monday", time_format: "24h", short_date_format: "DD/MM/YYYY", long_date_format: "dddd, D MMMM, YYYY", show_relative_dates: true }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, lab_clock_offset_sec: 0, lab_virtual_now: "", is_prerelease: true, automate_dry_run: true, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let state = { plugin_version: "1.5.0-beta.3", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "15:00", pause_end_local: "00:00", settle_minutes: 25, min_free_disk_gb: 100 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24, grace_period_minutes: 1440 }, date_time_settings: { timezone: "auto", first_day_of_week: "monday", time_format: "24h", short_date_format: "DD/MM/YYYY", long_date_format: "dddd, D MMMM, YYYY", show_relative_dates: true }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, lab_clock_offset_sec: 0, lab_virtual_now: "", is_prerelease: true, debug_and_simulate: false, automate_dry_run: false, disable_global_quota: false, sonarr_paused: true, last_automate_run: null, recent_automate_runs: [], job: {}, auto_sync_on_event: true, debug_logging: false, dry_run_mode: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, builtin_poster_templates: [], poster_fonts: [], poster_emojis: [], silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID };
+let frontAutomatePollTimer = null;
+let frontAutomateCountdownTimer = null;
+let actionStatusHideTimer = null;
+
+function isDebugSimulateEnabled() {
+  return Boolean(state && state.debug_and_simulate);
+}
 let activeAutomateSubTab = "lists";
 let activeAutomateHistoryFilter = "all";
 let highlightedAutomateListId = null;
@@ -489,11 +496,11 @@ function applyStaticTranslations() {
   const btnPrev = document.getElementById("btnToggleLogPreview");
   if (btnPrev) btnPrev.textContent = t(prevOpen ? "btnHideLogPreview" : "btnShowLogPreview");
 
-  document.getElementById("lblAutoEvent").textContent = t("autoSyncEventLabel");
+  setTextById("lblAutoEvent", t("generalAutoSyncTitle"));
   renderDryRunPill();
   document.getElementById("btnMasterSettings").textContent = t("settingsBtn");
-  document.getElementById("btnRefresh").textContent = t("refresh");
-  document.getElementById("btnSyncAll").textContent = t("syncAll");
+  setTextById("btnRefresh", t("refresh"));
+  setTextById("btnSyncAll", t("generalSyncNowBtn"));
   document.getElementById("setupNotice").innerHTML = t("setupNotice");
   applyPosterStudioTranslations();
   applyMasterSettingsTranslations();
@@ -510,7 +517,6 @@ function applyStaticTranslations() {
   document.getElementById("lblLogTitle").textContent = t("logTitle");
   document.getElementById("lblLogSubtitle").textContent = t("logSubtitle");
   setTextById("lblLogDebugToggle", t("logDebugToggleLabel"));
-  setTextById("btnLogDownloadDebug", t("logDownloadDebugBtn"));
   document.getElementById("btnLogRefresh").textContent = t("logRefresh");
   document.getElementById("btnLogExportLog").textContent = t("logExportLog");
   document.getElementById("btnLogExportJson").textContent = t("logExportJson");
@@ -525,6 +531,7 @@ function applyStaticTranslations() {
   renderDiscoverControls();
   renderSupporterGate();
   renderPersonalOverview();
+  renderFrontStatusSection();
   renderHeroBackdrop();
   renderFooter();
 
@@ -586,14 +593,21 @@ function updateBackLink() {
 function renderAutoEventSwitch() {
   const on = state.auto_sync_on_event !== false;
   const sw = document.getElementById("swAutoEvent");
-  sw.classList.toggle("on", on);
-  sw.setAttribute("aria-checked", String(on));
+  if (sw) {
+    sw.classList.toggle("on", on);
+    sw.setAttribute("aria-checked", String(on));
+  }
+  const badge = document.getElementById("generalAutoEventBadge");
+  if (badge) {
+    badge.textContent = on ? t("generalAutoSyncOn") : t("generalAutoSyncOff");
+    badge.classList.toggle("ok", on);
+  }
 }
 
 function renderDryRunPill() {
   const pill = document.getElementById("dryRunTopbarPill");
   if (!pill) return;
-  const active = Boolean(state && state.dry_run_mode);
+  const active = Boolean(isDebugSimulateEnabled() && state && state.dry_run_mode);
   pill.textContent = t("dryRunTopbarPill");
   pill.title = t("dryRunTopbarTitle");
   pill.classList.toggle("hidden", !active);
@@ -612,8 +626,22 @@ function renderLogsHeaderDebugSwitch() {
 }
 
 function renderGeneralPanel() {
+  const debugSimOn = isDebugSimulateEnabled();
   const debugOn = Boolean(state && state.debug_logging);
   const dryRunOn = Boolean(state && state.dry_run_mode);
+
+  const swSim = document.getElementById("swGeneralDebugSimulate");
+  if (swSim) {
+    swSim.classList.toggle("on", debugSimOn);
+    swSim.setAttribute("aria-checked", String(debugSimOn));
+  }
+  const simBadge = document.getElementById("generalDebugSimulateBadge");
+  if (simBadge) {
+    simBadge.textContent = debugSimOn ? t("generalDebugSimulateOn") : t("generalDebugSimulateOff");
+    simBadge.classList.toggle("warn", debugSimOn);
+  }
+
+  renderAutoEventSwitch();
 
   const swDbg = document.getElementById("swGeneralDebugLogging");
   if (swDbg) {
@@ -626,6 +654,10 @@ function renderGeneralPanel() {
     dbgBadge.classList.toggle("ok", debugOn);
   }
 
+  const dryCard = document.getElementById("generalDryRunCard");
+  if (dryCard) {
+    dryCard.classList.toggle("hidden", !debugSimOn);
+  }
   const swDry = document.getElementById("swGeneralDryRunMode");
   if (swDry) {
     swDry.classList.toggle("on", dryRunOn);
@@ -642,6 +674,39 @@ function openMasterSettingsGeneral() {
   openMasterSettingsModal("general");
 }
 
+async function toggleDebugAndSimulate() {
+  const prev = isDebugSimulateEnabled();
+  const next = !prev;
+  state.debug_and_simulate = next;
+  renderGeneralPanel();
+  renderDryRunPill();
+  updateAutomateLabTabVisibility();
+  try {
+    const res = await apiFetch("api/settings/general", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ debug_and_simulate: next })
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    await loadState(false, { skipJobPollKick: true, refreshArrConfig: true });
+    renderGeneralPanel();
+    renderDryRunPill();
+    renderAutomatePanel();
+    renderFrontStatusSection();
+    if (isLogsPanelOpen()) {
+      await loadLogs();
+    }
+  } catch (e) {
+    state.debug_and_simulate = prev;
+    renderGeneralPanel();
+    renderDryRunPill();
+    updateAutomateLabTabVisibility();
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
 async function toggleDebugLogging() {
   const prev = Boolean(state && state.debug_logging);
   const next = !prev;
@@ -649,7 +714,7 @@ async function toggleDebugLogging() {
   renderGeneralPanel();
   renderLogsHeaderDebugSwitch();
   try {
-    const res = await apiFetch("api/settings", {
+    const res = await apiFetch("api/settings/general", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ debug_logging: next })
@@ -669,13 +734,14 @@ async function toggleDebugLogging() {
 }
 
 async function toggleDryRunMode() {
+  if (!isDebugSimulateEnabled()) return;
   const prev = Boolean(state && state.dry_run_mode);
   const next = !prev;
   state.dry_run_mode = next;
   renderGeneralPanel();
   renderDryRunPill();
   try {
-    const res = await apiFetch("api/settings", {
+    const res = await apiFetch("api/settings/general", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dry_run_mode: next })
@@ -683,6 +749,7 @@ async function toggleDryRunMode() {
     if (!res.ok) {
       throw new Error(await res.text());
     }
+    renderFrontStatusSection();
     if (isLogsPanelOpen()) {
       await loadLogs();
     }
@@ -699,8 +766,9 @@ async function toggleAutoEvent() {
   state.auto_sync_on_event = next;
   globalPosterEpoch++;
   renderAutoEventSwitch();
+  renderFrontStatusSection();
   patchAllActiveCardPosters();
-  const res = await apiFetch("api/settings", {
+  const res = await apiFetch("api/settings/general", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ auto_sync_on_event: next })
@@ -713,11 +781,16 @@ async function toggleAutoEvent() {
 function setActionStatus(text, tone = "", spinning = false) {
   const el = document.getElementById("actionStatus");
   if (!el) return;
+  if (actionStatusHideTimer) {
+    clearTimeout(actionStatusHideTimer);
+    actionStatusHideTimer = null;
+  }
   if (!text) {
     el.innerHTML = "";
+    el.className = "action-status toast-banner";
     return;
   }
-  el.className = "action-status" + (tone ? " " + tone : "");
+  el.className = "action-status toast-banner visible" + (tone ? " " + tone : "");
   const safeText = escapeHtml(text);
   if (spinning) {
     const existingText = el.querySelector(".status-msg");
@@ -728,6 +801,14 @@ function setActionStatus(text, tone = "", spinning = false) {
     el.innerHTML = `${spinnerHTML()}<span class="status-msg">${safeText}</span>`;
   } else {
     el.textContent = text;
+    actionStatusHideTimer = setTimeout(() => {
+      actionStatusHideTimer = null;
+      const node = document.getElementById("actionStatus");
+      if (node) {
+        node.innerHTML = "";
+        node.className = "action-status toast-banner";
+      }
+    }, 4200);
   }
 }
 
@@ -738,30 +819,14 @@ function applyJobUI() {
   if (job.running) {
     if (btnRefresh) btnRefresh.disabled = true;
     if (btnSyncAll) btnSyncAll.disabled = true;
-    const label = job.kind === "refresh"
-      ? t("bgRefreshing")
-      : (job.kind === "posters"
-        ? (job.detail ? `${t("bgPosters")} (${job.detail})` : t("bgPosters"))
-        : (job.detail ? `${t("bgSyncing")} (${job.detail})` : t("bgSyncing")));
-    setActionStatus(label, "", true);
   } else {
     if (btnRefresh) btnRefresh.disabled = false;
     if (btnSyncAll) btnSyncAll.disabled = false;
     if (syncingListIds.size > 0) {
       syncingListIds.clear();
     }
-    if (job.last_error) {
-      setActionStatus(job.last_error, "err", false);
-    } else if (state.last_full_sync) {
-      const clk = formatClock(state.last_full_sync);
-      const msg = clk ? t("syncedAt", { time: clk }) : t("synced");
-      setActionStatus(`✓ ${msg}`, "ok", false);
-    } else if (job.kind === "posters") {
-      setActionStatus(`✓ ${t("synced")}`, "ok", false);
-    } else {
-      setActionStatus("", "", false);
-    }
   }
+  renderFrontStatusSection();
 }
 
 let activePollToken = 0;
@@ -1027,6 +1092,8 @@ async function loadState(captureInitialOrder = false, opts = {}) {
     });
   }
   applyJobUI();
+  renderFrontStatusSection();
+  startFrontAutomatePollIfNeeded();
   if (!opts.skipJobPollKick && state.job && state.job.running) {
     startJobPolling();
   }
@@ -1885,9 +1952,280 @@ function renderPersonalOverview() {
   container.innerHTML = blockA + blockB + blockC;
 }
 
+function formatFrontRunTimeOnly(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return "";
+  const dt = getEffectiveDateTimeSettings();
+  const tz = resolveEffectiveTimeZone(dt);
+  return formatNexusTimeOnly(d, dt, tz);
+}
+
+function formatFrontRunTimeRange(startIso, endIso) {
+  const startStr = formatFrontRunTimeOnly(startIso || endIso);
+  const endStr = formatFrontRunTimeOnly(endIso || startIso);
+  if (!startStr && !endStr) return "—";
+  if (!endStr || startStr === endStr) return startStr;
+  return `${startStr} – ${endStr}`;
+}
+
+function stopFrontAutomatePolling() {
+  if (frontAutomatePollTimer) {
+    clearInterval(frontAutomatePollTimer);
+    frontAutomatePollTimer = null;
+  }
+  if (frontAutomateCountdownTimer) {
+    clearInterval(frontAutomateCountdownTimer);
+    frontAutomateCountdownTimer = null;
+  }
+}
+
+function startFrontAutomatePollIfNeeded() {
+  const debugSim = isDebugSimulateEnabled();
+  const orders = Array.isArray(state?.automate_orders) ? state.automate_orders : [];
+  const activeOrders = orders.filter(o => (debugSim || !o.simulated) && ["ordered", "searching", "downloading", "importing", "indexing"].includes(String(o.status || "").toLowerCase()));
+  const jobAuto = Boolean(state?.job?.running && state?.job?.kind === "automate");
+
+  if (!jobAuto && activeOrders.length === 0) {
+    stopFrontAutomatePolling();
+    return;
+  }
+
+  if (!frontAutomatePollTimer) {
+    frontAutomatePollTimer = setInterval(async () => {
+      try {
+        await loadState(false, { skipJobPollKick: true });
+      } catch (_) {}
+    }, 3500);
+  }
+}
+
+function renderFrontStatusSection() {
+  setTextById("frontStatusTitle", t("frontStatusTitle"));
+  const debugSim = isDebugSimulateEnabled();
+
+  // --- Subsection 1: MDBList Sync ---
+  const syncBox = document.getElementById("frontStatusSyncBox");
+  if (syncBox) {
+    const job = state?.job || {};
+    const autoOn = state?.auto_sync_on_event !== false;
+    const sc = state?.scheduler || {};
+    const intervalMins = typeof sc.interval_minutes === "number" ? sc.interval_minutes : 60;
+    const schedLabel = getScheduleIntervalLabel(intervalMins);
+    const drySyncBadge = (debugSim && state?.dry_run_mode)
+      ? `<span class="badge general-status-badge warn">${escapeHtml(t("dryRunTopbarPill"))}</span>`
+      : "";
+
+    const badgesHTML = `
+      <div class="front-status-badges">
+        ${drySyncBadge}
+        <span class="badge ${autoOn ? "ok" : ""}">${escapeHtml(autoOn ? t("statusSyncAutoOnBadge") : t("statusSyncAutoOffBadge"))}</span>
+        <span class="badge">${escapeHtml(schedLabel)}</span>
+      </div>
+    `;
+
+    let syncBodyHTML = "";
+    let syncStateCls = "";
+    const isSyncJob = Boolean(job.running && job.kind !== "automate");
+    if (isSyncJob) {
+      syncStateCls = "is-running";
+      const label = job.kind === "refresh"
+        ? t("bgRefreshing")
+        : (job.kind === "posters"
+          ? (job.detail ? `${t("bgPosters")} (${job.detail})` : t("bgPosters"))
+          : (job.detail ? `${t("bgSyncing")} (${job.detail})` : t("bgSyncing")));
+      syncBodyHTML = `
+        <div class="front-sync-line is-running">
+          ${spinnerHTML()}
+          <span class="front-sync-text">${escapeHtml(label)}</span>
+        </div>
+        <div class="front-sync-marquee"><div class="front-sync-marquee-bar"></div></div>
+      `;
+    } else if (job.last_error) {
+      syncStateCls = "is-error";
+      syncBodyHTML = `
+        <div class="front-sync-line is-error">
+          <span class="front-status-dot err" aria-hidden="true">⚠</span>
+          <span class="front-sync-text">${escapeHtml(t("statusSyncErrorPrefix", { error: job.last_error }))}</span>
+        </div>
+      `;
+    } else if (state?.last_full_sync) {
+      syncStateCls = "is-ok";
+      const enabledRules = Object.values(state?.rules || {}).filter(r => r && r.enabled);
+      const totalMatched = enabledRules.reduce((sum, r) => sum + Number(r.last_matched_count || 0), 0);
+      const timeStr = formatDateTime(state.last_full_sync);
+      const msg = t("statusSyncIdleSummary", {
+        lists: enabledRules.length.toLocaleString(currentLang),
+        matched: totalMatched.toLocaleString(currentLang),
+        time: timeStr
+      });
+      syncBodyHTML = `
+        <div class="front-sync-line is-ok">
+          <span class="front-status-dot ok" aria-hidden="true">✓</span>
+          <span class="front-sync-text">${escapeHtml(msg)}</span>
+        </div>
+      `;
+    } else {
+      syncBodyHTML = `
+        <div class="front-sync-line is-idle">
+          <span class="front-sync-text">${escapeHtml(t("statusSyncNever"))}</span>
+        </div>
+      `;
+    }
+
+    syncBox.className = `front-status-subcard ${syncStateCls}`;
+    syncBox.innerHTML = `
+      <div class="front-subcard-head">
+        <span class="front-subcard-title">${escapeHtml(t("statusMdblistSyncTitle"))}</span>
+        ${badgesHTML}
+      </div>
+      <div class="front-subcard-body">${syncBodyHTML}</div>
+    `;
+  }
+
+  // --- Subsection 2: MDBList Automate ---
+  const autoBox = document.getElementById("frontStatusAutomateBox");
+  if (autoBox) {
+    const orders = Array.isArray(state?.automate_orders) ? state.automate_orders : [];
+    const activeOrders = orders.filter(o =>
+      (debugSim || !o.simulated) &&
+      ["ordered", "searching", "downloading", "importing", "indexing"].includes(String(o.status || "").toLowerCase())
+    );
+    const jobRunningAutomate = Boolean(state?.job?.running && state?.job?.kind === "automate");
+
+    const quietBadge = state?.automate_quiet_hours_active
+      ? `<span class="badge automate-quiet-badge">${escapeHtml(state.automate_quiet_hours_until ? t("automateQuietActiveUntil", { time: formatDateTime(state.automate_quiet_hours_until) }) : t("automateQuietActive"))}</span>`
+      : "";
+    const globalDisabledBadge = (debugSim && state?.disable_global_quota)
+      ? `<span class="badge automate-global-quota-badge beta-disabled">${escapeHtml(t("automateGlobalQuotaDisabledBeta"))}</span>`
+      : "";
+
+    let activeBannerHTML = "";
+    if (jobRunningAutomate || activeOrders.length > 0) {
+      if (activeOrders.length > 0) {
+        const bannerOrd = pickPriorityBannerOrder(activeOrders);
+        const statusMsg = bannerOrd ? (bannerOrd.status_detail || t("automateLiveStatusSearching")) : t("automateRunning");
+        const timeSuffix = (bannerOrd && bannerOrd.status === "downloading" && bannerOrd.time_left) ? ` · ${bannerOrd.time_left}` : "";
+        const pct = (bannerOrd && ["downloading", "importing", "indexing"].includes(bannerOrd.status))
+          ? Math.max(0, Math.min(100, Number(bannerOrd.progress_pct || 0)))
+          : null;
+        const progressHTML = pct !== null
+          ? `<div class="automate-live-progress"><div class="automate-live-progress-bar" style="width:${pct.toFixed(0)}%"></div></div>`
+          : `<div class="front-sync-marquee"><div class="front-sync-marquee-bar"></div></div>`;
+        const chipsHTML = `<div class="automate-order-chips">${activeOrders.map(formatOrderChipLabel).join("")}</div>`;
+        activeBannerHTML = `
+          <div class="automate-live-status-box is-active front-automate-active-banner">
+            <div class="automate-live-status-top">
+              <span class="automate-live-status-msg">${spinnerHTML()} ${escapeHtml(statusMsg + timeSuffix)}</span>
+              <span class="badge automate-live-complete-pill">${escapeHtml(t("automateStatusActiveCount", { count: activeOrders.length }))}</span>
+            </div>
+            ${progressHTML}
+            ${chipsHTML}
+          </div>
+        `;
+      } else {
+        activeBannerHTML = `
+          <div class="automate-live-status-box is-active front-automate-active-banner">
+            <div class="automate-live-status-top">
+              <span class="automate-live-status-msg">${spinnerHTML()} ${escapeHtml(t("automateRunning"))}</span>
+            </div>
+            <div class="front-sync-marquee"><div class="front-sync-marquee-bar"></div></div>
+          </div>
+        `;
+      }
+    }
+
+    let rawRuns = Array.isArray(state?.recent_automate_runs) ? state.recent_automate_runs : [];
+    if (rawRuns.length === 0 && state?.last_automate_run && state.last_automate_run.timestamp) {
+      rawRuns = [state.last_automate_run];
+    }
+    const visibleRuns = rawRuns.filter(run => {
+      if (!run || !run.timestamp) return false;
+      if (!debugSim && (run.simulated || run.dry_run || String(run.trigger || "").toLowerCase().startsWith("lab_"))) {
+        return false;
+      }
+      return true;
+    }).slice(0, 5);
+
+    let runsHTML = "";
+    if (visibleRuns.length === 0) {
+      runsHTML = `<div class="front-automate-empty">${escapeHtml(t("statusAutomateNone"))}</div>`;
+    } else {
+      runsHTML = `<div class="front-automate-runs-list">${visibleRuns.map(run => {
+        const tone = (run.status_tone === "error" || run.status_tone === "warning" || run.status_tone === "success")
+          ? run.status_tone
+          : (run.error ? "error" : ((Number(run.replacements_count || 0) + Number(run.unmatched_count || 0) + Number(run.failed_count || 0)) > 0 ? "warning" : "success"));
+        const timeRange = formatFrontRunTimeRange(run.started_at || run.timestamp, run.ended_at || run.timestamp);
+
+        const listResults = Array.isArray(run.list_results) ? run.list_results : [];
+        let listLabel = "Automate";
+        if (listResults.length === 1) {
+          listLabel = listResults[0].list_name || `#${listResults[0].list_id || 0}`;
+        } else if (listResults.length > 1) {
+          const names = listResults.map(lr => lr.list_name || `#${lr.list_id || 0}`).filter(Boolean);
+          listLabel = names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+        }
+
+        const parts = [timeRange, listLabel];
+        const deletedCnt = Number(run.deleted_count || 0);
+        if (deletedCnt > 0) {
+          parts.push(t(deletedCnt === 1 ? "statusAutomateDeletedOne" : "statusAutomateDeletedMany", { count: deletedCnt }));
+        }
+        const orderedCnt = Number(run.total_ordered || 0);
+        const deliveredCnt = Number(run.delivered_count || 0);
+        if (run.dry_run) {
+          parts.push(t("statusAutomateSimulatedCount", { count: orderedCnt }));
+        } else if (orderedCnt > 0 && deliveredCnt > 0) {
+          parts.push(t("statusAutomateDownloadedRatio", { done: deliveredCnt, total: orderedCnt }));
+        } else if (orderedCnt > 0) {
+          parts.push(t("statusAutomateOrderedCount", { count: orderedCnt }));
+        }
+
+        let outcomeText = t("statusAutomateOutcomeSuccess");
+        if (run.error) {
+          outcomeText = run.error;
+        } else if (tone === "error") {
+          outcomeText = t("statusAutomateOutcomeFailed");
+        } else if (tone === "warning") {
+          outcomeText = run.notice || t("statusAutomateOutcomeWarnings");
+        }
+        parts.push(outcomeText);
+
+        const dryPill = (debugSim && run.dry_run)
+          ? `<span class="badge automate-mode-dry">${escapeHtml(t("automateModeDryRun"))}</span>`
+          : "";
+
+        return `
+          <div class="front-automate-run-row tone-${escapeHtml(tone)}">
+            <span class="front-run-dot tone-${escapeHtml(tone)}" aria-hidden="true"></span>
+            <span class="front-run-summary">${escapeHtml(parts.join(" · "))}</span>
+            ${dryPill}
+          </div>
+        `;
+      }).join("")}</div>`;
+    }
+
+    autoBox.className = "front-status-subcard";
+    autoBox.innerHTML = `
+      <div class="front-subcard-head">
+        <span class="front-subcard-title">${escapeHtml(t("statusMdblistAutomateTitle"))}</span>
+        <div class="front-status-badges">
+          ${quietBadge}
+          ${globalDisabledBadge}
+        </div>
+      </div>
+      <div class="front-subcard-body">
+        ${activeBannerHTML}
+        ${runsHTML}
+      </div>
+    `;
+  }
+}
+
 function renderKPIs() {
   renderSupporterGate();
   renderPersonalOverview();
+  renderFrontStatusSection();
   const lists = state.lists || [];
   const rules = Object.values(state.rules || {});
   const enabledRules = rules.filter(r => r && r.enabled);
@@ -2964,11 +3302,10 @@ async function executeConfirmedDelete() {
 
 async function refreshLists() {
   const btn = document.getElementById("btnRefresh");
-  btn.disabled = true;
-  setActionStatus(t("bgRefreshing"), "", true);
+  if (btn) btn.disabled = true;
   const res = await apiFetch("api/refresh", { method: "POST" });
   if (!res.ok) {
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
     setActionStatus(await res.text(), "err", false);
     return;
   }
@@ -2976,20 +3313,21 @@ async function refreshLists() {
   discoverPosterRequestedIds.clear();
   discoverLoadedKey = "";
   state.job = { running: true, kind: "refresh" };
+  applyJobUI();
   startJobPolling();
 }
 
 async function syncNow(listId) {
   const btn = document.getElementById("btnSyncAll");
   const btnRef = document.getElementById("btnRefresh");
-  btn.disabled = true;
+  if (btn) btn.disabled = true;
   if (btnRef) btnRef.disabled = true;
   if (listId) {
     syncingListIds.add(listId);
     patchVisibleCardsFromState();
   }
   state.job = { running: true, kind: "sync", detail: "" };
-  setActionStatus(t("bgSyncing"), "", true);
+  applyJobUI();
   if (pendingSaves.size > 0) {
     await Promise.allSettled(Array.from(pendingSaves.values()));
     pendingSaves.clear();
@@ -2998,9 +3336,10 @@ async function syncNow(listId) {
   if (!res.ok) {
     if (listId) syncingListIds.delete(listId);
     state.job = { running: false };
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
     if (btnRef) btnRef.disabled = false;
     patchVisibleCardsFromState();
+    applyJobUI();
     setActionStatus(await res.text(), "err", false);
     return;
   }
@@ -3984,33 +4323,6 @@ async function clearLogs() {
   await loadLogs();
 }
 
-async function downloadDebugLog() {
-  const btn = document.getElementById("btnLogDownloadDebug");
-  if (btn) btn.disabled = true;
-  try {
-    const res = await apiFetch("api/logs/debug-download");
-    if (!res.ok) {
-      throw new Error(await res.text());
-    }
-    const blob = await res.blob();
-    const disp = res.headers.get("Content-Disposition") || "";
-    const m = disp.match(/filename="?([^"]+)"?/i);
-    const filename = m && m[1] ? m[1] : `nexus-debug-log-${new Date().toISOString().slice(0, 10)}.log`;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  } catch (e) {
-    setActionStatus(e.message || t("requestFailed"), "err", false);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
 function exportLogs(fmt) {
   const ordered = logEntries.slice().reverse();
   let content = "";
@@ -4392,6 +4704,16 @@ function applyMasterSettingsTranslations() {
 
   setTextById("generalPanelTitle", t("generalPanelTitle"));
   setTextById("generalPanelSub", t("generalPanelSub"));
+  setTextById("generalDebugSimulateTitle", t("generalDebugSimulateTitle"));
+  setTextById("generalDebugSimulateDesc", t("generalDebugSimulateDesc"));
+  setTextById("generalSyncActiveTitle", t("generalSyncActiveTitle"));
+  setTextById("generalSyncActiveDesc", t("generalSyncActiveDesc"));
+  setTextById("btnSyncAll", t("generalSyncNowBtn"));
+  setTextById("generalRefreshMdblistTitle", t("generalRefreshMdblistTitle"));
+  setTextById("generalRefreshMdblistDesc", t("generalRefreshMdblistDesc"));
+  setTextById("btnRefresh", t("refresh"));
+  setTextById("lblAutoEvent", t("generalAutoSyncTitle"));
+  setTextById("generalAutoEventDesc", t("generalAutoSyncDesc"));
   setTextById("generalDebugTitle", t("generalDebugTitle"));
   setTextById("generalDebugDesc", t("generalDebugDesc"));
   setTextById("generalDryRunTitle", t("generalDryRunTitle"));
@@ -4675,6 +4997,7 @@ function applyPosterStudioTranslations() {
     updateArtworkControlsAvailability(p);
     updateArtworkStatusHint(p);
   }
+  updateMasterFooterButtons();
 }
 
 async function fetchPosterPreviewBlobURL(payload) {
@@ -5871,23 +6194,28 @@ function renderSchedulerPanel() {
 }
 
 function updateAutomateLabTabVisibility() {
-  const isPre = Boolean(state && state.is_prerelease);
+  const debugSim = isDebugSimulateEnabled();
   const labTab = document.getElementById("automateSubTabLab");
   if (labTab) {
-    labTab.classList.toggle("hidden", !isPre);
+    labTab.classList.toggle("hidden", !debugSim);
   }
   const histLabPill = document.getElementById("histFilterLab");
   if (histLabPill) {
-    histLabPill.classList.toggle("hidden", !isPre);
+    histLabPill.classList.toggle("hidden", !debugSim);
   }
-  if (!isPre && activeAutomateSubTab === "lab") {
+  if (!debugSim && activeAutomateSubTab === "lab") {
     activeAutomateSubTab = "lists";
+  }
+  if (!debugSim && activeAutomateHistoryFilter === "simulated") {
+    activeAutomateHistoryFilter = "all";
+    document.getElementById("histFilterAll")?.classList.add("active");
+    document.getElementById("histFilterLab")?.classList.remove("active");
   }
 }
 
 function switchAutomateSubTab(subTab) {
-  const isPre = Boolean(state && state.is_prerelease);
-  const allowed = isPre ? ["lists", "config", "history", "lab"] : ["lists", "config", "history"];
+  const debugSim = isDebugSimulateEnabled();
+  const allowed = debugSim ? ["lists", "config", "history", "lab"] : ["lists", "config", "history"];
   activeAutomateSubTab = allowed.includes(subTab) ? subTab : "lists";
   updateAutomateLabTabVisibility();
 
@@ -5919,11 +6247,11 @@ function switchAutomateSubTab(subTab) {
 function renderAutomateDryRunCard() {
   const card = document.getElementById("automateDryRunCard");
   if (!card) return;
-  const isPre = Boolean(state && state.is_prerelease);
-  card.classList.toggle("hidden", !isPre);
-  if (!isPre) return;
+  const debugSim = isDebugSimulateEnabled();
+  card.classList.toggle("hidden", !debugSim);
+  if (!debugSim) return;
 
-  const dryOn = state.automate_dry_run !== false;
+  const dryOn = Boolean(state.automate_dry_run);
   card.classList.toggle("live-mode", !dryOn);
   const sw = document.getElementById("swAutomateDryRun");
   if (sw) {
@@ -5939,8 +6267,8 @@ function renderAutomateDryRunCard() {
 }
 
 async function toggleAutomateDryRun() {
-  if (!state || !state.is_prerelease) return;
-  const prev = state.automate_dry_run !== false;
+  if (!isDebugSimulateEnabled()) return;
+  const prev = Boolean(state.automate_dry_run);
   const next = !prev;
   state.automate_dry_run = next;
   renderAutomateDryRunCard();
@@ -6288,12 +6616,12 @@ function populateArrConfigUI() {
 
   const disableCard = document.getElementById("automateDisableGlobalCard");
   const disableChk = document.getElementById("chkDisableGlobalQuota");
-  const isPre = Boolean(state && state.is_prerelease);
+  const debugSim = isDebugSimulateEnabled();
   if (disableCard) {
-    disableCard.classList.toggle("hidden", !isPre);
+    disableCard.classList.toggle("hidden", !debugSim);
   }
   if (disableChk) {
-    disableChk.checked = isPre && Boolean(state && state.disable_global_quota);
+    disableChk.checked = debugSim && Boolean(state && state.disable_global_quota);
   }
 }
 
@@ -6338,7 +6666,7 @@ async function autoResolveArrConfigProbes() {
 }
 
 async function toggleDisableGlobalQuota(checked) {
-  if (!state || !state.is_prerelease) return;
+  if (!isDebugSimulateEnabled()) return;
   const prev = Boolean(state.disable_global_quota);
   state.disable_global_quota = Boolean(checked);
   renderAutomateGlobalQuotaBadge();
@@ -6574,7 +6902,8 @@ function buildAutomateRootOptionsHTML(mediatype, selectedPath) {
 function renderAutomateLastRunSummary() {
   const box = document.getElementById("automateLastRunSummary");
   if (!box) return;
-  const run = state && state.last_automate_run;
+  const rawRun = state && state.last_automate_run;
+  const run = (rawRun && (isDebugSimulateEnabled() || (!rawRun.simulated && !rawRun.dry_run))) ? rawRun : null;
   if (!run || !run.timestamp) {
     box.innerHTML = `
       <div class="automate-summary-head">
@@ -6730,7 +7059,7 @@ function buildAutomatePriorityOptionsHTML(selectedPrio) {
 function renderAutomateGlobalQuotaBadge() {
   const el = document.getElementById("automateGlobalQuotaBadge");
   if (!el) return;
-  const isDisabled = Boolean(state && state.is_prerelease && state.disable_global_quota);
+  const isDisabled = Boolean(isDebugSimulateEnabled() && state && state.disable_global_quota);
   el.classList.toggle("beta-disabled", isDisabled);
   if (isDisabled) {
     el.textContent = t("automateGlobalQuotaDisabledBeta");
@@ -6782,7 +7111,7 @@ function formatAutomateCompleteCountdown(count, targetIso) {
   if (targetIso) {
     const ts = Date.parse(targetIso);
     if (!isNaN(ts)) {
-      const baseNow = state?.is_prerelease && state?.lab_clock_offset_sec
+      const baseNow = isDebugSimulateEnabled() && state?.lab_clock_offset_sec
         ? Date.now() + Number(state.lab_clock_offset_sec) * 1000
         : Date.now();
       diffMs = Math.max(0, ts - baseNow);
@@ -6879,9 +7208,11 @@ function buildAutomateLiveStatusBoxHTML(rule) {
   const quotaUsed = Number(rt.quota_used_24h ?? quotaMap[listId] ?? 0);
   const completeCount = Number(rt.complete_today_count || 0);
   const activeCount = Number(rt.active_count || 0);
-  const orders = Array.isArray(rt.orders) && rt.orders.length > 0
+  const debugSim = isDebugSimulateEnabled();
+  const rawOrders = Array.isArray(rt.orders) && rt.orders.length > 0
     ? rt.orders
     : (Array.isArray(state?.automate_orders) ? state.automate_orders.filter(o => Number(o.list_id) === listId) : []);
+  const orders = rawOrders.filter(o => debugSim || !o.simulated);
 
   const bannerOrd = pickPriorityBannerOrder(orders);
   const isActiveOrd = bannerOrd && ["ordered", "searching", "downloading", "importing", "indexing"].includes(bannerOrd.status);
@@ -7115,7 +7446,7 @@ function renderAutomateListsTab() {
   if (emptyEl) emptyEl.classList.add("hidden");
 
   const quotaMap = (state && state.automate_quota_used) || {};
-  const isPre = Boolean(state && state.is_prerelease);
+  const debugSim = isDebugSimulateEnabled();
 
   gridEl.innerHTML = activeRules.map(rule => {
     const lid = Number(rule.list_id);
@@ -7136,7 +7467,7 @@ function renderAutomateListsTab() {
     const yearMax = Number(rule.automate_year_max || 0) || "";
     const isHL = highlightedAutomateListId === rule.list_id;
 
-    const betaActionsHTML = isPre ? `
+    const betaActionsHTML = debugSim ? `
       <div class="automate-beta-actions">
         <div class="automate-beta-actions-left">
           <span class="badge beta-debug-pill">BETA / DEBUG</span>
@@ -7387,8 +7718,12 @@ async function refreshAutomateHistoryTab() {
 function renderAutomateHistoryTab() {
   const wrap = document.getElementById("automateHistoryTableWrap");
   if (!wrap) return;
+  const debugSim = isDebugSimulateEnabled();
   const all = Array.isArray(state?.automate_history) ? state.automate_history.slice().reverse() : [];
   const filtered = all.filter(ent => {
+    if (!debugSim && (Boolean(ent.simulated) || ent.kind === "simulated")) {
+      return false;
+    }
     if (activeAutomateHistoryFilter === "all") return true;
     if (activeAutomateHistoryFilter === "errors") {
       return ent.kind === "failed" || ent.kind === "unavailable" || ent.kind === "blocked";
@@ -7435,7 +7770,7 @@ function renderAutomateHistoryTab() {
 }
 
 function renderAutomateLabTab() {
-  if (!state || !state.is_prerelease) return;
+  if (!isDebugSimulateEnabled()) return;
   renderAutomateDryRunCard();
   const disableCard = document.getElementById("automateDisableGlobalCard");
   const disableChk = document.getElementById("chkDisableGlobalQuota");
@@ -7464,7 +7799,7 @@ function renderAutomateLabTab() {
 }
 
 async function labShiftClock(action, deltaSeconds) {
-  if (!state || !state.is_prerelease) return;
+  if (!isDebugSimulateEnabled()) return;
   try {
     const res = await apiFetch("api/automate/lab/clock", {
       method: "POST",
@@ -7480,7 +7815,7 @@ async function labShiftClock(action, deltaSeconds) {
 }
 
 async function labSimulate(action) {
-  if (!state || !state.is_prerelease) return;
+  if (!isDebugSimulateEnabled()) return;
   const listId = Number(document.getElementById("labSimListSelect")?.value || 0);
   const resEl = document.getElementById("labSimResultText");
   if (resEl) resEl.textContent = t("automateRunning");
@@ -7502,12 +7837,12 @@ async function labSimulate(action) {
 }
 
 async function labRunWatchdogNow() {
-  if (!state || !state.is_prerelease) return;
+  if (!isDebugSimulateEnabled()) return;
   await labSimulate("run_watchdog");
 }
 
 async function labClearSimulatedData() {
-  if (!state || !state.is_prerelease) return;
+  if (!isDebugSimulateEnabled()) return;
   const btn = document.getElementById("btnLabClearSimulated");
   const resEl = document.getElementById("labSimResultText");
   if (btn) btn.disabled = true;
@@ -7537,7 +7872,7 @@ function openBetaDeleteFromLab() {
 }
 
 async function openBetaDeleteAllTaggedModal() {
-  if (!state || !state.is_prerelease) return;
+  if (!isDebugSimulateEnabled()) return;
   if (!confirm(t("automateLabDeleteAllConfirm"))) return;
   const btn = document.getElementById("btnLabDeleteAll");
   if (btn) btn.disabled = true;
@@ -7583,7 +7918,7 @@ async function loadLabLogs() {
 }
 
 async function openBetaDeleteTaggedModal(listId) {
-  if (!state || !state.is_prerelease) return;
+  if (!isDebugSimulateEnabled()) return;
   const triggerBtn = document.getElementById(`btnAutoBetaDelete-${listId}`);
   if (triggerBtn) triggerBtn.disabled = true;
 
@@ -7807,7 +8142,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.5.0-beta.2").trim();
+  const rawVer = String(state.plugin_version || "1.5.0-beta.3").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
 }

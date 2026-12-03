@@ -129,9 +129,7 @@ func (a *App) isDebugLogging() bool {
 }
 
 func (a *App) isDryRunMode() bool {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.state.DryRunMode
+	return a.effectiveDryRun()
 }
 
 func (a *App) resolveLogDir() string {
@@ -757,8 +755,9 @@ func (a *App) BuildDebugDownloadLog() string {
 
 	a.mu.RLock()
 	debugOn := a.state.DebugLogging
-	dryRunOn := a.state.DryRunMode
-	autoDryRunOn := a.isAutomateDryRunLocked()
+	debugSimOn := a.isDebugSimulateEnabledLocked()
+	dryRunOn := a.effectiveDryRunLocked()
+	autoDryRunOn := a.effectiveAutomateDryRunLocked()
 	autoEvent := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 	totalLists := len(a.state.CachedLists)
 	activeCount := 0
@@ -793,7 +792,7 @@ func (a *App) BuildDebugDownloadLog() string {
 	sb.WriteString("=== Nexus Raw Debug Log ===\n")
 	sb.WriteString(fmt.Sprintf("Generated: %s\n", time.Now().UTC().Format(time.RFC3339)))
 	sb.WriteString(fmt.Sprintf("Plugin: %s v%s (%s/%s)\n", pluginID, a.effectivePluginVersion(), goruntime.GOOS, goruntime.GOARCH))
-	sb.WriteString(fmt.Sprintf("Flags: debug_logging=%v | dry_run_mode=%v | automate_dry_run=%v | auto_sync_on_event=%v\n", debugOn, dryRunOn, autoDryRunOn, autoEvent))
+	sb.WriteString(fmt.Sprintf("Flags: debug_logging=%v | debug_and_simulate=%v | dry_run_mode=%v | automate_dry_run=%v | auto_sync_on_event=%v\n", debugOn, debugSimOn, dryRunOn, autoDryRunOn, autoEvent))
 	sb.WriteString(fmt.Sprintf("Credentials (%s): %s\n", checkedAt, strings.Join(credParts, ", ")))
 	sb.WriteString(fmt.Sprintf("Schedule: %s | Active Rules: %d/%d | MDBList Plan: %s\n", schedSummary, activeCount, totalLists, plan))
 	sb.WriteString(fmt.Sprintf("Entries: %d (14-day daily JSONL retention, credential-only redaction)\n", len(entries)))

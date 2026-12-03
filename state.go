@@ -171,14 +171,6 @@ func (a *App) loadState() {
 		a.state.AutomateDryRun = boolPtr(true)
 		migrated = true
 	}
-	if !a.isPrereleaseBuild() {
-		if a.state.DisableGlobalQuota || a.state.LabClockOffsetSec != 0 || len(a.state.LabSimulatedWatches) > 0 {
-			a.state.DisableGlobalQuota = false
-			a.state.LabClockOffsetSec = 0
-			a.state.LabSimulatedWatches = nil
-			migrated = true
-		}
-	}
 	if a.state.LabSimulatedWatches == nil {
 		a.state.LabSimulatedWatches = make(map[string]map[string]string)
 	}
@@ -229,6 +221,12 @@ func (a *App) loadState() {
 		migrated = true
 	}
 	if a.pruneAutomateLifecycleLocked(nowUTC) {
+		migrated = true
+	}
+	if len(a.state.RecentAutomateRuns) == 0 && a.state.LastAutomateRun != nil && strings.TrimSpace(a.state.LastAutomateRun.Timestamp) != "" {
+		cp := cloneAutomateRunSummary(a.state.LastAutomateRun)
+		a.recomputeAutomateRunSummaryStatsLocked(cp)
+		a.state.RecentAutomateRuns = []AutomateRunSummary{*cp}
 		migrated = true
 	}
 	if a.state.ScheduleIntervalMinutes == nil {

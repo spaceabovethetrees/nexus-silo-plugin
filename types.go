@@ -105,8 +105,9 @@ const (
 	MinPauseWindowMinutes          = 180
 	MaxPauseWindowMinutes          = 540
 	MaxAutomateReplacementsPerCycle = 5
-	MaxAutomateHistoryEntries      = 250
-	AutomateTagLabel               = "nexus-automate"
+	MaxAutomateHistoryEntries       = 250
+	MaxRecentAutomateRuns           = 25
+	AutomateTagLabel                = "nexus-automate"
 
 	AutomateMediaMovies = "movies"
 	AutomateMediaShows  = "shows"
@@ -361,6 +362,12 @@ type AutomateListRunResult struct {
 	AutomateID        int      `json:"automate_id"`
 	ListName          string   `json:"list_name"`
 	OrderedCount      int      `json:"ordered_count"`
+	TargetCount       int      `json:"target_count,omitempty"`
+	DeliveredCount    int      `json:"delivered_count,omitempty"`
+	DeletedCount      int      `json:"deleted_count,omitempty"`
+	ReplacementsCount int      `json:"replacements_count,omitempty"`
+	UnmatchedCount    int      `json:"unmatched_count,omitempty"`
+	FailedCount       int      `json:"failed_count,omitempty"`
 	OrderedTitles     []string `json:"ordered_titles,omitempty"`
 	SkippedInSilo     int      `json:"skipped_in_silo,omitempty"`
 	SkippedInArr      int      `json:"skipped_in_arr,omitempty"`
@@ -372,22 +379,34 @@ type AutomateListRunResult struct {
 	DailyLimit        int      `json:"daily_limit"`
 	SkipReason        string   `json:"skip_reason,omitempty"`
 	SkipDetail        string   `json:"skip_detail,omitempty"`
+	StartedAt         string   `json:"started_at,omitempty"`
+	EndedAt           string   `json:"ended_at,omitempty"`
+	StatusTone        string   `json:"status_tone,omitempty"` // "success", "warning", "error"
 	Error             string   `json:"error,omitempty"`
 }
 
 // AutomateRunSummary captures the latest Automate execution summary for UI display and persistence.
 type AutomateRunSummary struct {
-	RunID        string                  `json:"run_id,omitempty"`
-	Timestamp    string                  `json:"timestamp"`
-	Trigger      string                  `json:"trigger"`
-	Mode         string                  `json:"mode"` // "DRY RUN" or "LIVE"
-	DryRun       bool                    `json:"dry_run"`
-	TotalOrdered int                     `json:"total_ordered"`
-	TotalSkipped int                     `json:"total_skipped"`
-	SonarrPaused bool                    `json:"sonarr_paused"`
-	Notice       string                  `json:"notice,omitempty"`
-	ListResults  []AutomateListRunResult `json:"list_results,omitempty"`
-	Error        string                  `json:"error,omitempty"`
+	RunID             string                  `json:"run_id,omitempty"`
+	Timestamp         string                  `json:"timestamp"`
+	StartedAt         string                  `json:"started_at,omitempty"`
+	EndedAt           string                  `json:"ended_at,omitempty"`
+	Trigger           string                  `json:"trigger"`
+	Mode              string                  `json:"mode"` // "DRY RUN" or "LIVE"
+	DryRun            bool                    `json:"dry_run"`
+	Simulated         bool                    `json:"simulated,omitempty"`
+	TotalOrdered      int                     `json:"total_ordered"`
+	TotalSkipped      int                     `json:"total_skipped"`
+	DeliveredCount    int                     `json:"delivered_count,omitempty"`
+	DeletedCount      int                     `json:"deleted_count,omitempty"`
+	ReplacementsCount int                     `json:"replacements_count,omitempty"`
+	UnmatchedCount    int                     `json:"unmatched_count,omitempty"`
+	FailedCount       int                     `json:"failed_count,omitempty"`
+	StatusTone        string                  `json:"status_tone,omitempty"` // "success", "warning", "error"
+	SonarrPaused      bool                    `json:"sonarr_paused"`
+	Notice            string                  `json:"notice,omitempty"`
+	ListResults       []AutomateListRunResult `json:"list_results,omitempty"`
+	Error             string                  `json:"error,omitempty"`
 }
 
 // LogEntry represents a single persisted diagnostic log record.
@@ -775,6 +794,7 @@ type PluginState struct {
 	SiloBaseURL                  string                       `json:"silo_base_url"`
 	AutoSyncOnEvent              *bool                        `json:"auto_sync_on_event"`
 	DebugLogging                 bool                         `json:"debug_logging"`
+	DebugAndSimulate             bool                         `json:"debug_and_simulate"`
 	DryRunMode                   bool                         `json:"dry_run_mode"`
 	AutomateDryRun               *bool                        `json:"automate_dry_run,omitempty"`
 	DisableGlobalQuota           bool                         `json:"disable_global_quota"`
@@ -795,6 +815,7 @@ type PluginState struct {
 	AutomateUnavailableCooldowns map[int]string               `json:"automate_unavailable_cooldowns,omitempty"`
 	AutomateListExhausted        map[int]bool                 `json:"automate_list_exhausted,omitempty"`
 	LastAutomateRun              *AutomateRunSummary          `json:"last_automate_run,omitempty"`
+	RecentAutomateRuns           []AutomateRunSummary         `json:"recent_automate_runs,omitempty"`
 	LastWatchdogReport           *WatchdogReport              `json:"last_watchdog_report,omitempty"`
 	PosterSettings          PosterMasterSettings        `json:"poster_settings"`
 	TMDBSettings            TMDBBackdropSettings        `json:"tmdb_settings"`
@@ -877,12 +898,14 @@ type StateResponse struct {
 	CredentialsCheckedAt   string                      `json:"credentials_checked_at"`
 	AutoSyncOnEvent        bool                        `json:"auto_sync_on_event"`
 	DebugLogging           bool                        `json:"debug_logging"`
+	DebugAndSimulate       bool                        `json:"debug_and_simulate"`
 	DryRunMode             bool                        `json:"dry_run_mode"`
 	IsPrerelease                 bool                            `json:"is_prerelease"`
 	AutomateDryRun               bool                            `json:"automate_dry_run"`
 	DisableGlobalQuota           bool                            `json:"disable_global_quota"`
 	SonarrPaused                 bool                            `json:"sonarr_paused"`
 	LastAutomateRun              *AutomateRunSummary             `json:"last_automate_run,omitempty"`
+	RecentAutomateRuns           []AutomateRunSummary            `json:"recent_automate_runs,omitempty"`
 	PosterSettings               PosterMasterSettings            `json:"poster_settings"`
 	TMDBSettings                 TMDBBackdropSettings            `json:"tmdb_settings"`
 	BuiltinPosterTemplates       []PosterTemplate                `json:"builtin_poster_templates"`

@@ -268,6 +268,7 @@ func TestAutomatePendingSetupSkippedAndDryRunCycle(t *testing.T) {
 	app.siloCli = app.httpCli
 	app.mu.Lock()
 	app.state.DebugLogging = true
+	app.state.DebugAndSimulate = true
 	app.state.MDBListAPIKey = "mdb-key-test"
 	app.state.SiloAPIKey = "silo-key-test"
 	app.state.AutomateDryRun = boolPtr(true)
@@ -586,15 +587,21 @@ func TestAutomateBuildChannelDetectionAndDryRunDefault(t *testing.T) {
 		t.Fatal("expected stable versions not to detect as prerelease")
 	}
 
-	// 1. Pre-release (-beta.4): AutomateDryRun defaults to true, visible in /api/state, and can be toggled.
+	// 1. Pre-release (-beta.4): DebugAndSimulate defaults to false, so effective AutomateDryRun=false until enabled.
 	betaApp := newTestAppForAutomate(t)
 	betaApp.pluginVersionOverride = "1.4.0-beta.4"
 	betaApp.loadState()
-	if !betaApp.isPrereleaseBuild() || !betaApp.isAutomateDryRun() {
-		t.Fatalf("expected beta build prerelease=true and automate_dry_run=true by default, got pre=%v dry=%v", betaApp.isPrereleaseBuild(), betaApp.isAutomateDryRun())
+	if !betaApp.isPrereleaseBuild() || betaApp.isDebugSimulateEnabled() || betaApp.isAutomateDryRun() {
+		t.Fatalf("expected beta build prerelease=true, debug_and_simulate=false, effective dry=false by default, got pre=%v sim=%v dry=%v", betaApp.isPrereleaseBuild(), betaApp.isDebugSimulateEnabled(), betaApp.isAutomateDryRun())
 	}
 
 	betaMux := betaApp.buildHTTPMux()
+	// Enable DebugAndSimulate -> stored beta AutomateDryRun=true immediately becomes effective.
+	enSimRec := httptest.NewRecorder()
+	betaMux.ServeHTTP(enSimRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":true}`)))
+	if enSimRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings/general failed: %d %s", enSimRec.Code, enSimRec.Body.String())
+	}
 	stRec := httptest.NewRecorder()
 	betaMux.ServeHTTP(stRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
 	if stRec.Code != http.StatusOK {
@@ -604,8 +611,8 @@ func TestAutomateBuildChannelDetectionAndDryRunDefault(t *testing.T) {
 	if err := json.Unmarshal(stRec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("decode /api/state: %v", err)
 	}
-	if !st.IsPrerelease || !st.AutomateDryRun || !st.SonarrPaused {
-		t.Fatalf("expected is_prerelease=true, automate_dry_run=true, sonarr_paused=true, got %+v", st)
+	if !st.IsPrerelease || !st.DebugAndSimulate || !st.AutomateDryRun || !st.SonarrPaused {
+		t.Fatalf("expected is_prerelease=true, debug_and_simulate=true, automate_dry_run=true, sonarr_paused=true, got %+v", st)
 	}
 
 	// Toggle AutomateDryRun OFF via PUT /api/automate/config.
@@ -628,29 +635,26 @@ func TestAutomateBuildChannelDetectionAndDryRunDefault(t *testing.T) {
 		t.Fatal("expected automate_dry_run=true after toggling ON")
 	}
 
-	// 2. Main build (1.4.0): force effective automate_dry_run=false even if state had true.
+	// 2. When DebugAndSimulate is toggled OFF (even on any build): effective automate_dry_run=false while raw state is preserved.
 	mainApp := newTestAppForAutomate(t)
 	mainApp.statePath = betaApp.statePath
-	mainApp.pluginVersionOverride = "1.4.0"
+	mainApp.pluginVersionOverride = "1.5.0"
 	mainApp.loadState()
-	if mainApp.isPrereleaseBuild() || mainApp.isAutomateDryRun() {
-		t.Fatalf("expected main build prerelease=false and automate_dry_run=false, got pre=%v dry=%v", mainApp.isPrereleaseBuild(), mainApp.isAutomateDryRun())
-	}
 	mainMux := mainApp.buildHTTPMux()
-	attemptRec := httptest.NewRecorder()
-	mainMux.ServeHTTP(attemptRec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"automate_dry_run":true}`)))
-	if attemptRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/automate/config on main failed: %d", attemptRec.Code)
+	disRec := httptest.NewRecorder()
+	mainMux.ServeHTTP(disRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":false}`)))
+	if disRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings/general failed: %d", disRec.Code)
 	}
-	if mainApp.isAutomateDryRun() {
-		t.Fatal("main build must force effective automate_dry_run=false")
+	if mainApp.isPrereleaseBuild() || mainApp.isAutomateDryRun() {
+		t.Fatalf("expected main build prerelease=false and effective automate_dry_run=false when DebugAndSimulate=false, got pre=%v dry=%v", mainApp.isPrereleaseBuild(), mainApp.isAutomateDryRun())
 	}
 	mainStRec := httptest.NewRecorder()
 	mainMux.ServeHTTP(mainStRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
 	var mainSt StateResponse
 	_ = json.Unmarshal(mainStRec.Body.Bytes(), &mainSt)
-	if mainSt.IsPrerelease || mainSt.AutomateDryRun {
-		t.Fatalf("expected main /api/state is_prerelease=false & automate_dry_run=false, got %+v", mainSt)
+	if mainSt.IsPrerelease || mainSt.DebugAndSimulate || mainSt.AutomateDryRun {
+		t.Fatalf("expected /api/state is_prerelease=false, debug_and_simulate=false, automate_dry_run=false, got %+v", mainSt)
 	}
 }
 
@@ -761,6 +765,7 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 	app.state.SiloAPIKey = "silo-secret-key"
 	app.state.MDBListAPIKey = "mdb-secret-key"
 	app.state.DebugLogging = true
+	app.state.DebugAndSimulate = true
 	app.state.AutomateDryRun = boolPtr(true)
 	app.state.CachedLists = []MDBListMeta{{ID: 301, Name: "Top Mixed List", Category: "own"}}
 	app.state.Radarr = ArrServerConfig{
@@ -1097,6 +1102,7 @@ func TestLiveAutomateReadOnlyFromEnvOptional(t *testing.T) {
 		app.mdblistBaseURL = mdblistBase
 		app.mu.Lock()
 		app.state.MDBListAPIKey = mdbKey
+		app.state.DebugAndSimulate = true
 		app.state.AutomateDryRun = boolPtr(true)
 		app.mu.Unlock()
 		if err := app.RefreshUserAndLists(ctx); err != nil {
@@ -1284,6 +1290,7 @@ func TestAutomateEarlyLoopBreakOnQuotaCap(t *testing.T) {
 	app.mu.Lock()
 	app.state.MDBListAPIKey = "mdb"
 	app.state.SiloAPIKey = "silo"
+	app.state.DebugAndSimulate = true
 	app.state.AutomateDryRun = boolPtr(true)
 	app.state.CachedLists = []MDBListMeta{{ID: 501, Name: "Big List", Category: "own"}}
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
@@ -1383,8 +1390,13 @@ func TestAutomateGlobalMasterQuotaAndBetaToggle(t *testing.T) {
 		t.Fatalf("expected global quota=3 to cap List1=3 and List2=0, got %+v", sum1)
 	}
 
-	// Enable Beta DisableGlobalQuota -> List2 can now order its 3 items despite global quota=3 already used!
+	// Enable DebugAndSimulate + DisableGlobalQuota -> List2 can now order its 3 items despite global quota=3 already used!
 	mux := app.buildHTTPMux()
+	simOnRec := httptest.NewRecorder()
+	mux.ServeHTTP(simOnRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":true}`)))
+	if simOnRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings/general failed: %d", simOnRec.Code)
+	}
 	togRec := httptest.NewRecorder()
 	mux.ServeHTTP(togRec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"disable_global_quota":true}`)))
 	if togRec.Code != http.StatusOK {
@@ -1395,19 +1407,14 @@ func TestAutomateGlobalMasterQuotaAndBetaToggle(t *testing.T) {
 		t.Fatalf("cycle 2 failed: %v", err)
 	}
 	if sum2.TotalOrdered != 4 || sum2.ListResults[0].OrderedCount != 1 || sum2.ListResults[1].OrderedCount != 3 {
-		t.Fatalf("expected List1=1 (remaining 4th item) and List2=3 when DisableGlobalQuota=true on beta, got %+v", sum2)
+		t.Fatalf("expected List1=1 (remaining 4th item) and List2=3 when DisableGlobalQuota=true, got %+v", sum2)
 	}
 
-	// Main build forces DisableGlobalQuota=false even if previously set or attempted via API!
-	app.pluginVersionOverride = "1.4.0"
-	app.loadState()
-	if app.isDisableGlobalQuota() {
-		t.Fatal("expected main build to force DisableGlobalQuota=false")
-	}
-	mainRec := httptest.NewRecorder()
-	mux.ServeHTTP(mainRec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"disable_global_quota":true}`)))
-	if mainRec.Code != http.StatusOK || app.isDisableGlobalQuota() {
-		t.Fatalf("expected main build to reject/force false on DisableGlobalQuota, got %v", app.isDisableGlobalQuota())
+	// Turning DebugAndSimulate OFF forces effective DisableGlobalQuota=false while preserving raw state!
+	simOffRec := httptest.NewRecorder()
+	mux.ServeHTTP(simOffRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":false}`)))
+	if simOffRec.Code != http.StatusOK || app.isDisableGlobalQuota() || !app.state.DisableGlobalQuota {
+		t.Fatalf("expected effective DisableGlobalQuota=false and raw preserved=true when DebugAndSimulate=false, got eff=%v raw=%v", app.isDisableGlobalQuota(), app.state.DisableGlobalQuota)
 	}
 }
 
@@ -1483,6 +1490,7 @@ func TestAutomateGetModesMediaFilterAndSkipUnreleased(t *testing.T) {
 	app.mu.Lock()
 	app.state.MDBListAPIKey = "mdb"
 	app.state.SiloAPIKey = "silo"
+	app.state.DebugAndSimulate = true
 	app.state.AutomateDryRun = boolPtr(true)
 	app.state.CachedLists = []MDBListMeta{{ID: 701, Name: "Modes List"}}
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
@@ -1890,16 +1898,17 @@ func TestBetaDeleteNexusAutomateTitlesFlow(t *testing.T) {
 
 	mux := app.buildHTTPMux()
 
-	// 1. Main build must forbid Beta delete endpoints.
-	app.pluginVersionOverride = "1.4.0"
+	// 1. DebugAndSimulate OFF must forbid tagged delete endpoints.
 	forbRec := httptest.NewRecorder()
 	mux.ServeHTTP(forbRec, httptest.NewRequest(http.MethodGet, "/api/automate/lists/901/tagged-movies", nil))
 	if forbRec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 on main build for tagged-movies, got %d", forbRec.Code)
+		t.Fatalf("expected 403 when DebugAndSimulate=false for tagged-movies, got %d", forbRec.Code)
 	}
 
-	// 2. Beta build: GET tagged-movies returns ONLY verified nexus-automate movie for list 901 (201).
-	app.pluginVersionOverride = "1.4.0-beta.5"
+	// 2. Enable DebugAndSimulate: GET tagged-movies returns ONLY verified nexus-automate movie for list 901 (201).
+	app.mu.Lock()
+	app.state.DebugAndSimulate = true
+	app.mu.Unlock()
 	getRec := httptest.NewRecorder()
 	mux.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/automate/lists/901/tagged-movies", nil))
 	if getRec.Code != http.StatusOK {
@@ -2479,6 +2488,7 @@ func TestAutomateHouseholdWatchedModesAndGraceCleanup(t *testing.T) {
 	mu.Unlock()
 	_ = app.RunAutomateWatchedSweep(context.Background(), "test4")
 	app.mu.Lock()
+	app.state.DebugAndSimulate = true
 	app.state.LabClockOffsetSec = int64((4 * time.Hour).Seconds())
 	app.mu.Unlock()
 	_ = app.RunAutomateWatchedSweep(context.Background(), "lab_grace_done")
@@ -2498,18 +2508,22 @@ func TestAutomateBetaTestLabGatingAndVirtualClock(t *testing.T) {
 	app := newTestAppForAutomate(t)
 	mux := app.buildHTTPMux()
 
-	// Production build must forbid all Test Lab endpoints with 403.
-	app.pluginVersionOverride = "1.4.0"
-	for _, ep := range []string{"/api/automate/lab/clock", "/api/automate/lab/simulate", "/api/automate/lab/delete-all-tagged"} {
+	// DebugAndSimulate OFF must forbid all Test Lab endpoints with 403.
+	app.pluginVersionOverride = "1.5.0-beta.3"
+	for _, ep := range []string{"/api/automate/lab/clock", "/api/automate/lab/simulate", "/api/automate/lab/delete-all-tagged", "/api/automate/lab/clear-simulated"} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, ep, strings.NewReader(`{}`)))
 		if rec.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 on production build for %s, got %d", ep, rec.Code)
+			t.Fatalf("expected 403 when DebugAndSimulate=false for %s, got %d", ep, rec.Code)
 		}
 	}
 
-	// Beta build allows shifting Virtual Clock & resetting it cleanly.
-	app.pluginVersionOverride = "1.4.0-beta.6"
+	// Enabling DebugAndSimulate allows shifting Virtual Clock & resetting it cleanly.
+	enRec := httptest.NewRecorder()
+	mux.ServeHTTP(enRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":true}`)))
+	if enRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 enabling DebugAndSimulate, got %d", enRec.Code)
+	}
 	shiftRec := httptest.NewRecorder()
 	mux.ServeHTTP(shiftRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clock", strings.NewReader(`{"action":"add","delta_seconds":3600}`)))
 	if shiftRec.Code != http.StatusOK {
@@ -2790,6 +2804,7 @@ func TestAutomateMinuteGracePeriodsAndLocal404QuietSweep(t *testing.T) {
 
 	// Advance clock by 6 minutes -> 5m grace expires and Radarr movie is deleted!
 	app.mu.Lock()
+	app.state.DebugAndSimulate = true
 	app.state.LabClockOffsetSec = 6 * 60
 	app.mu.Unlock()
 	if err := app.RunAutomateWatchedSweep(context.Background(), "sweep_6m"); err != nil {
@@ -2859,6 +2874,7 @@ func TestAutomateSimulatedPurgeAndClearEndpoint(t *testing.T) {
 	app.state.MDBListAPIKey = "mdb-key"
 	app.state.SiloBaseURL = "https://mock.silo.local"
 	app.state.SiloAPIKey = "silo-key"
+	app.state.DebugAndSimulate = true
 	app.state.AutomateDryRun = boolPtr(false)
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 1, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
 	app.state.CachedLists = []MDBListMeta{{ID: 930, Name: "Live List", Category: "own"}}
@@ -2943,5 +2959,245 @@ func TestAutomateCycleDeletedProgressAndQuotaQuietNotice(t *testing.T) {
 	}
 	if qSum.TotalOrdered != 0 || !strings.Contains(qSum.Notice, "Quiet Hours") {
 		t.Fatalf("expected 0 orders with Quiet Hours notice, got %+v", qSum)
+	}
+}
+
+func TestDebugAndSimulateNonDestructiveToggleAndGating(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.loadState()
+	mux := app.buildHTTPMux()
+
+	// By default DebugAndSimulate is OFF and /api/automate/lab/* returns 403 Forbidden.
+	if app.isDebugSimulateEnabled() {
+		t.Fatalf("expected DebugAndSimulate default false")
+	}
+	labBlockedRec := httptest.NewRecorder()
+	mux.ServeHTTP(labBlockedRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clock", strings.NewReader(`{"offset_seconds":3600}`)))
+	if labBlockedRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on lab endpoint while DebugAndSimulate is OFF, got %d", labBlockedRec.Code)
+	}
+
+	// Turn DebugAndSimulate ON and configure DryRunMode, AutomateDryRun, DisableGlobalQuota, DebugLogging, and LabClockOffsetSec.
+	onReq := httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{
+		"debug_and_simulate": true,
+		"dry_run_mode": true,
+		"automate_dry_run": true,
+		"disable_global_quota": true,
+		"debug_logging": true
+	}`))
+	onRec := httptest.NewRecorder()
+	mux.ServeHTTP(onRec, onReq)
+	if onRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings/general failed: %d %s", onRec.Code, onRec.Body.String())
+	}
+
+	clkRec := httptest.NewRecorder()
+	mux.ServeHTTP(clkRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clock", strings.NewReader(`{"action":"add","delta_seconds":7200}`)))
+	if clkRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on lab clock while DebugAndSimulate is ON, got %d %s", clkRec.Code, clkRec.Body.String())
+	}
+	if !app.effectiveDryRun() || !app.effectiveAutomateDryRun() || !app.effectiveDisableGlobalQuota() || app.effectiveLabClockOffsetSec() != 7200 || !app.isDebugLogging() {
+		t.Fatalf("expected all effective debug states active, got dry=%v autoDry=%v noQuota=%v clk=%d debugLog=%v",
+			app.effectiveDryRun(), app.effectiveAutomateDryRun(), app.effectiveDisableGlobalQuota(), app.effectiveLabClockOffsetSec(), app.isDebugLogging())
+	}
+
+	// Toggle DebugAndSimulate OFF: effective helpers return normal production values, Lab returns 403,
+	// DebugLogging stays independent (true), and raw fields remain preserved in state.json.
+	offRec := httptest.NewRecorder()
+	mux.ServeHTTP(offRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate": false}`)))
+	if offRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings/general off failed: %d %s", offRec.Code, offRec.Body.String())
+	}
+	if app.effectiveDryRun() || app.effectiveAutomateDryRun() || app.effectiveDisableGlobalQuota() || app.effectiveLabClockOffsetSec() != 0 {
+		t.Fatalf("expected effective debug helpers false/0 when DebugAndSimulate=false")
+	}
+	if !app.isDebugLogging() {
+		t.Fatalf("expected DebugLogging to remain independent when DebugAndSimulate=false")
+	}
+	for _, ep := range []string{"/api/automate/lab/clock", "/api/automate/lab/simulate", "/api/automate/lab/clear-simulated"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, ep, strings.NewReader(`{}`)))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 on %s while DebugAndSimulate=false, got %d", ep, rec.Code)
+		}
+	}
+
+	// Verify GET /api/state exposes effective production values while DebugAndSimulate=false.
+	stOffRec := httptest.NewRecorder()
+	mux.ServeHTTP(stOffRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	if stOffRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state failed: %d", stOffRec.Code)
+	}
+	var stOff StateResponse
+	if err := json.Unmarshal(stOffRec.Body.Bytes(), &stOff); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	if stOff.DebugAndSimulate || stOff.DryRunMode || stOff.AutomateDryRun || stOff.DisableGlobalQuota || stOff.LabClockOffsetSec != 0 || !stOff.DebugLogging {
+		t.Fatalf("unexpected effective state when DebugAndSimulate=false: %+v", stOff)
+	}
+
+	// Reload from state.json on disk to verify raw simulation states survived non-destructively.
+	reloaded := newTestAppForAutomate(t)
+	reloaded.statePath = app.statePath
+	reloaded.logPath = app.logPath
+	reloaded.logDir = app.logDir
+	reloaded.loadState()
+	if reloaded.state.DebugAndSimulate {
+		t.Fatalf("expected DebugAndSimulate=false after reload")
+	}
+	if !reloaded.state.DryRunMode || reloaded.state.AutomateDryRun == nil || !*reloaded.state.AutomateDryRun || !reloaded.state.DisableGlobalQuota || reloaded.state.LabClockOffsetSec != 7200 || !reloaded.state.DebugLogging {
+		t.Fatalf("expected raw debug fields preserved across state.json reload, got dry=%v autoDry=%v noQuota=%v clk=%d debug=%v",
+			reloaded.state.DryRunMode, reloaded.state.AutomateDryRun, reloaded.state.DisableGlobalQuota, reloaded.state.LabClockOffsetSec, reloaded.state.DebugLogging)
+	}
+
+	// Re-enabling DebugAndSimulate immediately restores remembered settings without reconfiguring them.
+	reloadedMux := reloaded.buildHTTPMux()
+	reOnRec := httptest.NewRecorder()
+	reloadedMux.ServeHTTP(reOnRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate": true}`)))
+	if reOnRec.Code != http.StatusOK {
+		t.Fatalf("re-enable DebugAndSimulate failed: %d %s", reOnRec.Code, reOnRec.Body.String())
+	}
+	stOnRec := httptest.NewRecorder()
+	reloadedMux.ServeHTTP(stOnRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	var stOn StateResponse
+	if err := json.Unmarshal(stOnRec.Body.Bytes(), &stOn); err != nil {
+		t.Fatalf("decode restored state: %v", err)
+	}
+	if !stOn.DebugAndSimulate || !stOn.DryRunMode || !stOn.AutomateDryRun || !stOn.DisableGlobalQuota || stOn.LabClockOffsetSec != 7200 {
+		t.Fatalf("expected remembered debug settings restored immediately on re-enable, got %+v", stOn)
+	}
+}
+
+func TestRecentAutomateRunsPersistenceAndFiltering(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.loadState()
+	mux := app.buildHTTPMux()
+
+	app.mu.Lock()
+	app.state.DebugAndSimulate = false
+	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
+		RunID:        "run-1-live-ok",
+		Timestamp:    "2026-12-03T08:00:00Z",
+		Trigger:      "schedule",
+		Mode:         "LIVE",
+		TotalOrdered: 2,
+		ListResults: []AutomateListRunResult{
+			{ListID: 1, ListName: "Noir", OrderedCount: 2, DeliveredCount: 2, DeletedCount: 1},
+		},
+	}, true)
+	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
+		RunID:        "run-2-sim",
+		Timestamp:    "2026-12-03T08:10:00Z",
+		Trigger:      "lab_sim",
+		Mode:         "DRY RUN",
+		DryRun:       true,
+		Simulated:    true,
+		TotalOrdered: 3,
+		ListResults: []AutomateListRunResult{
+			{ListID: 1, ListName: "Noir", OrderedCount: 3},
+		},
+	}, true)
+	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
+		RunID:        "run-3-warn",
+		Timestamp:    "2026-12-03T08:20:00Z",
+		Trigger:      "manual",
+		Mode:         "LIVE",
+		TotalOrdered: 4,
+		ListResults: []AutomateListRunResult{
+			{ListID: 2, ListName: "Sci-Fi", OrderedCount: 4, DeliveredCount: 3, ReplacementsCount: 1, DeletedCount: 2},
+		},
+	}, true)
+	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
+		RunID:        "run-4-err",
+		Timestamp:    "2026-12-03T08:30:00Z",
+		Trigger:      "manual",
+		Mode:         "LIVE",
+		Error:        "radarr unreachable",
+		ListResults: []AutomateListRunResult{
+			{ListID: 3, ListName: "Horror", Error: "radarr unreachable"},
+		},
+	}, true)
+	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
+		RunID:        "run-5-live",
+		Timestamp:    "2026-12-03T08:40:00Z",
+		Trigger:      "schedule",
+		Mode:         "LIVE",
+		TotalOrdered: 1,
+		ListResults: []AutomateListRunResult{
+			{ListID: 4, ListName: "Action", OrderedCount: 1, DeliveredCount: 1},
+		},
+	}, true)
+	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
+		RunID:        "run-6-live",
+		Timestamp:    "2026-12-03T08:50:00Z",
+		Trigger:      "schedule",
+		Mode:         "LIVE",
+		TotalOrdered: 1,
+		ListResults: []AutomateListRunResult{
+			{ListID: 5, ListName: "Drama", OrderedCount: 1, DeliveredCount: 1},
+		},
+	}, true)
+	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
+		RunID:        "run-7-live",
+		Timestamp:    "2026-12-03T09:00:00Z",
+		Trigger:      "schedule",
+		Mode:         "LIVE",
+		TotalOrdered: 2,
+		ListResults: []AutomateListRunResult{
+			{ListID: 6, ListName: "Comedy", OrderedCount: 2, DeliveredCount: 2},
+		},
+	}, true)
+	app.mu.Unlock()
+
+	// With DebugAndSimulate=false: simulated run-2-sim is filtered out, and newest 5 live runs remain.
+	stOffRec := httptest.NewRecorder()
+	mux.ServeHTTP(stOffRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	if stOffRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state failed: %d", stOffRec.Code)
+	}
+	var stOff StateResponse
+	if err := json.Unmarshal(stOffRec.Body.Bytes(), &stOff); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	if len(stOff.RecentAutomateRuns) != 5 {
+		t.Fatalf("expected 5 recent runs (capped), got %d", len(stOff.RecentAutomateRuns))
+	}
+	if stOff.RecentAutomateRuns[0].RunID != "run-7-live" || stOff.RecentAutomateRuns[0].StatusTone != "success" {
+		t.Fatalf("expected newest run-7-live success first, got %+v", stOff.RecentAutomateRuns[0])
+	}
+	for _, run := range stOff.RecentAutomateRuns {
+		if run.Simulated || run.DryRun || run.RunID == "run-2-sim" {
+			t.Fatalf("expected simulated/dry-run filtered when DebugAndSimulate=false, got %+v", run)
+		}
+		if run.RunID == "run-3-warn" && (run.StatusTone != "warning" || run.DeletedCount != 2 || run.ReplacementsCount != 1) {
+			t.Fatalf("expected warning tone + counts on run-3-warn, got %+v", run)
+		}
+		if run.RunID == "run-4-err" && run.StatusTone != "error" {
+			t.Fatalf("expected error tone on run-4-err, got %+v", run)
+		}
+	}
+
+	// With DebugAndSimulate=true: simulated runs are visible in StateResponse (newest 5).
+	app.mu.Lock()
+	app.state.DebugAndSimulate = true
+	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
+		RunID:        "run-8-sim-top",
+		Timestamp:    "2026-12-03T09:10:00Z",
+		Trigger:      "lab_sim",
+		Mode:         "DRY RUN",
+		DryRun:       true,
+		Simulated:    true,
+		TotalOrdered: 1,
+	}, true)
+	app.mu.Unlock()
+
+	stOnRec := httptest.NewRecorder()
+	mux.ServeHTTP(stOnRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	var stOn StateResponse
+	if err := json.Unmarshal(stOnRec.Body.Bytes(), &stOn); err != nil {
+		t.Fatalf("decode state on: %v", err)
+	}
+	if len(stOn.RecentAutomateRuns) != 5 || stOn.RecentAutomateRuns[0].RunID != "run-8-sim-top" {
+		t.Fatalf("expected run-8-sim-top visible first when DebugAndSimulate=true, got %+v", stOn.RecentAutomateRuns)
 	}
 }

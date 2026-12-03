@@ -709,6 +709,7 @@ func TestOver200DryRunTraceAndSortOrderLogging(t *testing.T) {
 	app.state.MDBListAPIKey = "mdb-key"
 	app.state.SiloAPIKey = "silo-key"
 	app.state.SiloBaseURL = "https://silo.mock"
+	app.state.DebugAndSimulate = true
 	app.state.DryRunMode = true
 	app.state.DebugLogging = true
 	disabledPoster := false

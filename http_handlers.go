@@ -131,8 +131,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		}
 		schedInfo := a.schedulerInfoLocked()
 		isPrerelease := a.isPrereleaseBuild()
-		autoDryRun := a.isAutomateDryRunLocked()
-		disableGlobalQuota := a.isDisableGlobalQuotaLocked()
+		debugSim := a.isDebugSimulateEnabledLocked()
+		dryRunEff := a.effectiveDryRunLocked()
+		autoDryRun := a.effectiveAutomateDryRunLocked()
+		disableGlobalQuota := a.effectiveDisableGlobalQuotaLocked()
 		nowUTC := a.nowUTCLocked()
 		quotaUsed := make(map[int]int)
 		for _, r := range a.state.Rules {
@@ -140,7 +142,16 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 				quotaUsed[r.ListID] = a.countRecentAutomateOrdersLocked(r.ListID, nowUTC)
 			}
 		}
-		ordersCopy := append([]AutomateOrderRecord(nil), a.state.AutomateOrders...)
+		var ordersCopy []AutomateOrderRecord
+		if debugSim {
+			ordersCopy = append([]AutomateOrderRecord(nil), a.state.AutomateOrders...)
+		} else {
+			for _, ord := range a.state.AutomateOrders {
+				if !isSimulatedOrderRecord(ord) {
+					ordersCopy = append(ordersCopy, ord)
+				}
+			}
+		}
 		hasActiveOrders := a.hasActiveAutomateOrdersLocked()
 		listRuntime := a.buildAutomateListRuntimeLocked(nowUTC)
 		globalMovieUsed := a.countGlobalRecentAutomateOrdersLocked("movie", nowUTC)
@@ -158,17 +169,41 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			}
 			pacerCopy.ActiveCycleReplacements = rep
 		}
-		historyCopy := append([]AutomateHistoryEntry(nil), a.state.AutomateHistory...)
+		var historyCopy []AutomateHistoryEntry
+		if debugSim {
+			historyCopy = append([]AutomateHistoryEntry(nil), a.state.AutomateHistory...)
+		} else {
+			for _, ent := range a.state.AutomateHistory {
+				if !isSimulatedHistoryEntry(ent) {
+					historyCopy = append(historyCopy, ent)
+				}
+			}
+		}
+		var recentRunsCopy []AutomateRunSummary
+		for _, run := range a.state.RecentAutomateRuns {
+			if !debugSim && isSimulatedRunSummary(run) {
+				continue
+			}
+			recentRunsCopy = append(recentRunsCopy, *cloneAutomateRunSummary(&run))
+			if len(recentRunsCopy) >= 5 {
+				break
+			}
+		}
+		var lastRunCopy *AutomateRunSummary
+		if a.state.LastAutomateRun != nil && (debugSim || !isSimulatedRunSummary(*a.state.LastAutomateRun)) {
+			lastRunCopy = cloneAutomateRunSummary(a.state.LastAutomateRun)
+		} else if len(recentRunsCopy) > 0 {
+			lastRunCopy = cloneAutomateRunSummary(&recentRunsCopy[0])
+		}
 		profilesCopy := append([]SiloProfileRef(nil), a.cachedSiloProfiles...)
 		var watchdogCopy *WatchdogReport
 		if a.state.LastWatchdogReport != nil {
 			cp := *a.state.LastWatchdogReport
 			watchdogCopy = &cp
 		}
-		var labOffset int64
+		labOffset := a.effectiveLabClockOffsetSecLocked()
 		var labVirtualNow string
-		if isPrerelease {
-			labOffset = a.state.LabClockOffsetSec
+		if debugSim {
 			labVirtualNow = nowUTC.Format(time.RFC3339)
 		}
 
@@ -183,12 +218,14 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			CredentialsCheckedAt:         checkedAt,
 			AutoSyncOnEvent:              a.isAutoSyncOnEventEnabled(),
 			DebugLogging:                 a.state.DebugLogging,
-			DryRunMode:                   a.state.DryRunMode,
+			DebugAndSimulate:             debugSim,
+			DryRunMode:                   dryRunEff,
 			IsPrerelease:                 isPrerelease,
 			AutomateDryRun:               autoDryRun,
 			DisableGlobalQuota:           disableGlobalQuota,
 			SonarrPaused:                 !automateSonarrExecutionEnabled,
-			LastAutomateRun:              cloneAutomateRunSummary(a.state.LastAutomateRun),
+			LastAutomateRun:              lastRunCopy,
+			RecentAutomateRuns:           recentRunsCopy,
 			PosterSettings:               normalizePosterMasterSettings(a.state.PosterSettings),
 			TMDBSettings:                 normalizeTMDBBackdropSettings(a.state.TMDBSettings),
 			BuiltinPosterTemplates:       BuiltinPosterTemplates(),
@@ -244,10 +281,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 
-	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
+	handleGeneralSettingsPut := func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			AutoSyncOnEvent    *bool `json:"auto_sync_on_event"`
 			DebugLogging       *bool `json:"debug_logging"`
+			DebugAndSimulate   *bool `json:"debug_and_simulate"`
 			DryRunMode         *bool `json:"dry_run_mode"`
 			AutomateDryRun     *bool `json:"automate_dry_run"`
 			DisableGlobalQuota *bool `json:"disable_global_quota"`
@@ -260,9 +298,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		a.mu.Lock()
 		prevAuto := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 		prevDebug := a.state.DebugLogging
-		prevDryRun := a.state.DryRunMode
-		prevAutoDryRun := a.isAutomateDryRunLocked()
-		prevDisableGlobal := a.isDisableGlobalQuotaLocked()
+		prevDebugSim := a.state.DebugAndSimulate
+		prevDryRun := a.effectiveDryRunLocked()
+		prevAutoDryRun := a.effectiveAutomateDryRunLocked()
+		prevDisableGlobal := a.effectiveDisableGlobalQuotaLocked()
 
 		if body.AutoSyncOnEvent != nil {
 			a.state.AutoSyncOnEvent = body.AutoSyncOnEvent
@@ -270,38 +309,33 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if body.DebugLogging != nil {
 			a.state.DebugLogging = *body.DebugLogging
 		}
+		if body.DebugAndSimulate != nil {
+			a.state.DebugAndSimulate = *body.DebugAndSimulate
+		}
 		if body.DryRunMode != nil {
 			a.state.DryRunMode = *body.DryRunMode
 		}
 		if body.AutomateDryRun != nil {
-			if isPrerelease {
-				a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
-			} else {
-				a.state.AutomateDryRun = boolPtr(false)
-			}
+			a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
 		}
 		if body.DisableGlobalQuota != nil {
-			if isPrerelease {
-				a.state.DisableGlobalQuota = *body.DisableGlobalQuota
-			} else {
-				a.state.DisableGlobalQuota = false
-			}
-		} else if !isPrerelease {
-			a.state.DisableGlobalQuota = false
+			a.state.DisableGlobalQuota = *body.DisableGlobalQuota
 		}
 
 		autoVal := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 		debugVal := a.state.DebugLogging
-		dryRunVal := a.state.DryRunMode
-		autoDryRunVal := a.isAutomateDryRunLocked()
-		disableGlobalVal := a.isDisableGlobalQuotaLocked()
+		debugSimVal := a.state.DebugAndSimulate
+		dryRunVal := a.effectiveDryRunLocked()
+		autoDryRunVal := a.effectiveAutomateDryRunLocked()
+		disableGlobalVal := a.effectiveDisableGlobalQuotaLocked()
 
 		autoChanged := prevAuto != autoVal
 		debugChanged := prevDebug != debugVal
+		debugSimChanged := prevDebugSim != debugSimVal
 		dryRunChanged := prevDryRun != dryRunVal
 		autoDryRunChanged := prevAutoDryRun != autoDryRunVal
 		disableGlobalChanged := prevDisableGlobal != disableGlobalVal
-		if autoChanged || dryRunChanged || autoDryRunChanged || disableGlobalChanged {
+		if autoChanged || debugSimChanged || dryRunChanged || autoDryRunChanged || disableGlobalChanged {
 			a.cacheEpoch++
 		}
 		err := a.saveStateLocked()
@@ -317,6 +351,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if debugChanged {
 			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Debug logging set to %v", debugVal), "")
 		}
+		if debugSimChanged {
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Debug and Simulate mode set to %v", debugSimVal), "")
+		}
 		if dryRunChanged {
 			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Dry-Run simulation mode set to %v", dryRunVal), "")
 		}
@@ -331,12 +368,15 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			"ok":                   true,
 			"auto_sync_on_event":   autoVal,
 			"debug_logging":        debugVal,
+			"debug_and_simulate":   debugSimVal,
 			"dry_run_mode":         dryRunVal,
 			"is_prerelease":        isPrerelease,
 			"automate_dry_run":     autoDryRunVal,
 			"disable_global_quota": disableGlobalVal,
 		})
-	})
+	}
+	mux.HandleFunc("PUT /api/settings", handleGeneralSettingsPut)
+	mux.HandleFunc("PUT /api/settings/general", handleGeneralSettingsPut)
 
 	mux.HandleFunc("POST /api/schedule", func(w http.ResponseWriter, r *http.Request) {
 		if a.isAutomateTakeoverActive() {
@@ -679,23 +719,13 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			a.state.AutomateWatched = normalizeAutomateWatchedSettings(ws)
 		}
 		if body.AutomateDryRun != nil {
-			if isPrerelease {
-				a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
-			} else {
-				a.state.AutomateDryRun = boolPtr(false)
-			}
+			a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
 		}
 		if body.DisableGlobalQuota != nil {
-			if isPrerelease {
-				a.state.DisableGlobalQuota = *body.DisableGlobalQuota
-			} else {
-				a.state.DisableGlobalQuota = false
-			}
-		} else if !isPrerelease {
-			a.state.DisableGlobalQuota = false
+			a.state.DisableGlobalQuota = *body.DisableGlobalQuota
 		}
-		autoDryRunVal := a.isAutomateDryRunLocked()
-		disableGlobalVal := a.isDisableGlobalQuotaLocked()
+		autoDryRunVal := a.effectiveAutomateDryRunLocked()
+		disableGlobalVal := a.effectiveDisableGlobalQuotaLocked()
 		a.cacheEpoch++
 		err := a.saveStateLocked()
 		radCfg := a.state.Radarr
@@ -1071,8 +1101,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("POST /api/automate/lab/clock", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isPrereleaseBuild() {
-			http.Error(w, "Beta/Dev Test Lab unavailable on production builds", http.StatusForbidden)
+		if !a.isDebugSimulateEnabled() {
+			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
 			return
 		}
 		var body struct {
@@ -1097,8 +1127,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("POST /api/automate/lab/simulate", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isPrereleaseBuild() {
-			http.Error(w, "Beta/Dev Test Lab unavailable on production builds", http.StatusForbidden)
+		if !a.isDebugSimulateEnabled() {
+			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
 			return
 		}
 		var body struct {
@@ -1125,8 +1155,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("POST /api/automate/lab/delete-all-tagged", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isPrereleaseBuild() {
-			http.Error(w, "Beta/Dev Test Lab unavailable on production builds", http.StatusForbidden)
+		if !a.isDebugSimulateEnabled() {
+			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
@@ -1148,8 +1178,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("POST /api/automate/lab/clear-simulated", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isPrereleaseBuild() {
-			http.Error(w, "Beta/Dev Test Lab unavailable on production builds", http.StatusForbidden)
+		if !a.isDebugSimulateEnabled() {
+			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
 			return
 		}
 		ordersPurged, histPurged, err := a.ClearSimulatedAutomateData()
@@ -1166,8 +1196,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("GET /api/automate/lists/{list_id}/tagged-movies", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isPrereleaseBuild() {
-			http.Error(w, "Beta/Dev debug endpoint unavailable on production builds", http.StatusForbidden)
+		if !a.isDebugSimulateEnabled() {
+			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
 			return
 		}
 		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
@@ -1193,8 +1223,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("POST /api/automate/lists/{list_id}/delete-tagged", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isPrereleaseBuild() {
-			http.Error(w, "Beta/Dev debug endpoint unavailable on production builds", http.StatusForbidden)
+		if !a.isDebugSimulateEnabled() {
+			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
 			return
 		}
 		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
