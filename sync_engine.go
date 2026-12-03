@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -16,10 +18,39 @@ import (
 	"github.com/hashicorp/go-hclog"
 )
 
+func buildPooledHTTPClient(timeout time.Duration) *http.Client {
+	tr := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+	}
+}
+
 // App coordinates plugin state, background jobs, event debouncing, and Silo/MDBList syncing.
 type App struct {
 	mu                    sync.RWMutex
+	stateWriteMu          sync.Mutex
+	dirtyMu               sync.Mutex
+	stateDirty            bool
+	dirtyFlushTimer       *time.Timer
+	shutdownOnce          sync.Once
 	logMu                 sync.Mutex
+	logFileDay            string
+	logFile               *os.File
+	logFileBytes          int64
 	eventMu               sync.Mutex
 	jobMu                 sync.RWMutex
 	syncRunMu             sync.Mutex
@@ -29,15 +60,27 @@ type App struct {
 	discoverPosterMu      sync.RWMutex
 	artworkImgMu          sync.Mutex
 	artworkImgCache       map[string][]byte
+	artworkImgOrder       []string
 	tmdbTextlessMu        sync.RWMutex
 	tmdbTextlessCache     map[string]tmdbTextlessEntry
+	tmdbTextlessOrder     []string
 	tmdbGenreMu           sync.RWMutex
 	tmdbGenreCache        map[string]tmdbGenreCacheEntry
 	tmdbGenreLoaded       bool
 	tmdbTitlePostersMu    sync.RWMutex
 	tmdbTitlePostersCache map[string]tmdbTitlePostersEntry
+	tmdbTitlePostersOrder []string
 	tmdbTVAirMu           sync.RWMutex
 	tmdbTVAirCache        map[int]tmdbTVAirEntry
+	arrClientOnce         sync.Once
+	arrStdCli             *http.Client
+	arrInsecureCli        *http.Client
+	siloMovieLookupMu     sync.Mutex
+	siloMovieLookupCached *siloMovieCatalogLookup
+	siloMovieLookupAt     time.Time
+	cachedUIBaseOnce      sync.Once
+	cachedUIBaseHTML      string
+	cachedUIBaseErr       error
 	startupPosterOnce     sync.Once
 	statePath             string
 	logPath               string
@@ -119,8 +162,8 @@ func NewApp(logger hclog.Logger) *App {
 		statePath:             filepath.Join(dir, "state.json"),
 		logPath:               filepath.Join(dir, "sync.log"),
 		logDir:                filepath.Join(dir, "logs"),
-		httpCli:               &http.Client{Timeout: 12 * time.Second},
-		siloCli:               &http.Client{Timeout: 10 * time.Second},
+		httpCli:               buildPooledHTTPClient(12 * time.Second),
+		siloCli:               buildPooledHTTPClient(10 * time.Second),
 		logger:                logger,
 		seenEvents:            make(map[string]time.Time),
 		jobQueue:              make(chan JobRequest, 32),
@@ -185,6 +228,34 @@ func NewApp(logger hclog.Logger) *App {
 
 	app.writeLog("INFO", "SYSTEM", "Nexus plugin initialized", "version="+pluginVersion)
 	return app
+}
+
+// Shutdown stops background loops gracefully, flushes dirty state.json, and closes open log handles.
+func (a *App) Shutdown() {
+	a.shutdownOnce.Do(func() {
+		for _, ch := range []chan struct{}{a.schedStopCh, a.orderMonStopCh, a.pacerStopCh, a.watchdogStopCh, a.watchedStopCh} {
+			if ch != nil {
+				select {
+				case <-ch:
+				default:
+					close(ch)
+				}
+			}
+		}
+		a.eventMu.Lock()
+		if a.debounceStop != nil {
+			select {
+			case <-a.debounceStop:
+			default:
+				close(a.debounceStop)
+			}
+			a.debounceStop = nil
+		}
+		a.eventMu.Unlock()
+
+		_ = a.flushStateNow()
+		a.closeLogFile()
+	})
 }
 
 // --- Background Serial Worker ---
@@ -291,6 +362,7 @@ func (a *App) runJobWorker() {
 
 // ScheduleDebouncedEventSync deduplicates Silo library events and triggers a debounced sync.
 func (a *App) ScheduleDebouncedEventSync(eventID, eventName string) {
+	a.invalidateSiloMovieLookupCache()
 	if !a.isAutoSyncOnEventEnabled() {
 		return
 	}
@@ -557,7 +629,7 @@ func (a *App) saveCollectionWithFallback(
 				saved.CustomTitle = candidateTitle
 			}
 			if fallbackUsed || descNeedsSave {
-				_ = a.saveStateLocked()
+				a.markStateDirtyLocked()
 			}
 		}
 		a.mu.Unlock()
@@ -811,7 +883,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			a.mu.Lock()
 			if saved, ok := a.state.Rules[rule.ListID]; ok {
 				saved.Description = ""
-				_ = a.saveStateLocked()
+				a.markStateDirtyLocked()
 			}
 			a.mu.Unlock()
 		}
@@ -1075,10 +1147,15 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		a.mu.Lock()
 		a.state.LastFullSync = time.Now().UTC().Format(time.RFC3339)
 		a.state.LastSyncTrigger = trigger
-		_ = a.saveStateLocked()
+		rawState, serErr := a.serializeStateLocked()
 		a.mu.Unlock()
+		if serErr == nil {
+			_ = a.writeSerializedState(rawState)
+		}
+		_ = a.flushStateNow()
 		trace.Finish(fmt.Sprintf("Completed sync of %d list(s) in %s", len(rulesToRun), time.Since(start).Round(time.Millisecond)), nil)
 	} else {
+		_ = a.flushStateIfDirty()
 		trace.Finish(fmt.Sprintf("Completed Dry-Run simulation of %d list(s) in %s", len(rulesToRun), time.Since(start).Round(time.Millisecond)), nil)
 	}
 	return nil
@@ -1106,7 +1183,7 @@ func (a *App) recordDryRunRuleStatus(listID int, category string, matched int, t
 			}
 		}
 	}
-	_ = a.saveStateLocked()
+	a.markStateDirtyLocked()
 }
 
 func (a *App) recordRuleStatus(listID int, category, colID string, matched int, total int, posters []string, status string) {
@@ -1135,7 +1212,7 @@ func (a *App) recordRuleStatus(listID int, category, colID string, matched int, 
 			}
 		}
 	}
-	_ = a.saveStateLocked()
+	a.markStateDirtyLocked()
 }
 
 func (a *App) scheduleStartupPosterReconcile() {
@@ -1204,7 +1281,7 @@ func (a *App) syncCollectionPosterIfNeededWithTrace(ctx context.Context, trace *
 			a.mu.Lock()
 			if r := a.state.Rules[listID]; r != nil {
 				r.PendingPosterPush = false
-				_ = a.saveStateLocked()
+				a.markStateDirtyLocked()
 			}
 			a.mu.Unlock()
 		}
@@ -1241,7 +1318,7 @@ func (a *App) syncCollectionPosterIfNeededWithTrace(ctx context.Context, trace *
 		a.mu.Lock()
 		if r := a.state.Rules[listID]; r != nil {
 			r.PendingPosterPush = true
-			_ = a.saveStateLocked()
+			a.markStateDirtyLocked()
 		}
 		a.mu.Unlock()
 		a.writeLog("ERROR", "POSTER", fmt.Sprintf("Failed rendering Nexus poster for list #%d", listID), err.Error())
@@ -1253,7 +1330,7 @@ func (a *App) syncCollectionPosterIfNeededWithTrace(ctx context.Context, trace *
 		a.mu.Lock()
 		if r := a.state.Rules[listID]; r != nil {
 			r.PendingPosterPush = true
-			_ = a.saveStateLocked()
+			a.markStateDirtyLocked()
 		}
 		a.mu.Unlock()
 		a.writeLog("ERROR", "POSTER", fmt.Sprintf("Failed uploading Nexus poster to Silo collection %s (list #%d)", colID, listID), upErr.Error())
@@ -1268,7 +1345,7 @@ func (a *App) syncCollectionPosterIfNeededWithTrace(ctx context.Context, trace *
 		if spec.ResolvedArtworkURL != "" && r.PosterAutoArtworkURL == "" {
 			r.PosterAutoArtworkURL = spec.ResolvedArtworkURL
 		}
-		_ = a.saveStateLocked()
+		a.markStateDirtyLocked()
 	}
 	a.cacheEpoch++
 	a.mu.Unlock()
@@ -1323,9 +1400,10 @@ func (a *App) RegenerateAllActivePosters(ctx context.Context, forceAll bool) err
 	if !dryRun && failCount == 0 && len(targets) > 0 {
 		a.mu.Lock()
 		a.state.LastFullSync = time.Now().UTC().Format(time.RFC3339)
-		_ = a.saveStateLocked()
+		a.markStateDirtyLocked()
 		a.mu.Unlock()
 	}
+	_ = a.flushStateIfDirty()
 	trace.Finish(fmt.Sprintf("Completed poster update pass for %d active collection(s) (failures=%d)", len(targets), failCount), firstErr)
 	if firstErr != nil {
 		return fmt.Errorf("%d poster upload(s) failed: %w", failCount, firstErr)

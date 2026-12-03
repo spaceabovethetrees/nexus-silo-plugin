@@ -1,8 +1,7 @@
 {
   "back": "← Terug naar Silo",
-  "refresh": "↻ MDBList vernieuwen",
+  "refresh": "Nu vernieuwen",
   "syncAll": "Actieve synchroniseren",
-  "setupNotice": "Voer je <strong>MDBList API Key (Vereist)</strong> en <strong>Silo Admin API Key (Vereist)</strong> in onder <em>Beheer → Integraties → Plug-ins → Nexus</em> en klik op <strong>Lijsten vernieuwen van MDBList</strong>.",
   "plan": "MDBList-abonnement",
   "reset": "Reset",
   "remaining": "resterend",

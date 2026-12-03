@@ -1,8 +1,7 @@
 {
   "back": "← Nazaj v Silo",
-  "refresh": "↻ Osveži MDBList",
+  "refresh": "Osveži zdaj",
   "syncAll": "Sinhroniziraj aktivne",
-  "setupNotice": "Vnesite svoj <strong>MDBList API Key (Obvezno)</strong> in <strong>Silo Admin API Key (Obvezno)</strong> pod <em>Skrbništvo → Integracije → Vtičniki → Nexus</em> in kliknite <strong>Osveži sezname iz MDBList</strong>.",
   "plan": "Paket MDBList",
   "reset": "Ponastavitev",
   "remaining": "preostalo",

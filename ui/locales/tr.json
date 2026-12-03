@@ -1,8 +1,7 @@
 {
   "back": "← Silo'ya Dön",
-  "refresh": "↻ MDBList'i yenile",
+  "refresh": "Şimdi Yenile",
   "syncAll": "Aktif olanları eşitle",
-  "setupNotice": "<em>Yönetim → Entegrasyonlar → Eklentiler → Nexus</em> altından <strong>MDBList API Key (Gerekli)</strong> ve <strong>Silo Admin API Key (Gerekli)</strong> bilgilerinizi girin ve <strong>Listeleri MDBList'ten yenile</strong> düğmesine tıklayın.",
   "plan": "MDBList Planı",
   "reset": "Sıfırlanma",
   "remaining": "kaldı",

@@ -123,12 +123,25 @@ func (a *App) loadState() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	raw, err := os.ReadFile(a.statePath)
+	loadedFromFile := false
 	var legacyRules map[int]struct {
 		PreserveOrder *bool  `json:"preserve_order"`
 		SortOrder     string `json:"sort_order"`
 	}
-	if err == nil {
-		_ = json.Unmarshal(raw, &a.state)
+	if err == nil && len(raw) > 0 {
+		if uErr := json.Unmarshal(raw, &a.state); uErr == nil {
+			loadedFromFile = true
+		}
+	}
+	if !loadedFromFile {
+		if bakRaw, bakErr := os.ReadFile(a.statePath + ".bak"); bakErr == nil && len(bakRaw) > 0 {
+			if uErr := json.Unmarshal(bakRaw, &a.state); uErr == nil {
+				raw = bakRaw
+				loadedFromFile = true
+			}
+		}
+	}
+	if loadedFromFile {
 		var probe struct {
 			Rules map[int]struct {
 				PreserveOrder *bool  `json:"preserve_order"`
@@ -345,12 +358,108 @@ func (a *App) loadState() {
 	}
 }
 
-func (a *App) saveStateLocked() error {
-	raw, err := json.MarshalIndent(a.state, "", "  ")
+func (a *App) serializeStateLocked() ([]byte, error) {
+	return json.Marshal(a.state)
+}
+
+func (a *App) writeSerializedState(raw []byte) error {
+	if strings.TrimSpace(a.statePath) == "" {
+		return nil
+	}
+	a.stateWriteMu.Lock()
+	defer a.stateWriteMu.Unlock()
+
+	dir := filepath.Dir(a.statePath)
+	if dir != "" && dir != "." {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+
+	tmpPath := a.statePath + ".tmp"
+	if err := os.WriteFile(tmpPath, raw, 0o600); err != nil {
+		return err
+	}
+
+	if existing, rErr := os.ReadFile(a.statePath); rErr == nil && len(existing) > 0 && json.Valid(existing) {
+		bakTmp := a.statePath + ".bak.tmp"
+		if bErr := os.WriteFile(bakTmp, existing, 0o600); bErr == nil {
+			_ = os.Rename(bakTmp, a.statePath+".bak")
+		}
+	}
+
+	if err := os.Rename(tmpPath, a.statePath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func (a *App) markStateDirtyLocked() {
+	a.dirtyMu.Lock()
+	defer a.dirtyMu.Unlock()
+	a.stateDirty = true
+	if a.dirtyFlushTimer != nil {
+		a.dirtyFlushTimer.Stop()
+	}
+	a.dirtyFlushTimer = time.AfterFunc(1500*time.Millisecond, func() {
+		_ = a.flushStateIfDirty()
+	})
+}
+
+func (a *App) flushStateIfDirty() error {
+	a.dirtyMu.Lock()
+	dirty := a.stateDirty
+	if a.dirtyFlushTimer != nil {
+		a.dirtyFlushTimer.Stop()
+		a.dirtyFlushTimer = nil
+	}
+	if !dirty {
+		a.dirtyMu.Unlock()
+		return nil
+	}
+	a.stateDirty = false
+	a.dirtyMu.Unlock()
+
+	a.mu.RLock()
+	raw, err := a.serializeStateLocked()
+	a.mu.RUnlock()
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(a.statePath, raw, 0o600)
+	return a.writeSerializedState(raw)
+}
+
+func (a *App) flushStateNow() error {
+	a.dirtyMu.Lock()
+	if a.dirtyFlushTimer != nil {
+		a.dirtyFlushTimer.Stop()
+		a.dirtyFlushTimer = nil
+	}
+	a.stateDirty = false
+	a.dirtyMu.Unlock()
+
+	a.mu.RLock()
+	raw, err := a.serializeStateLocked()
+	a.mu.RUnlock()
+	if err != nil {
+		return err
+	}
+	return a.writeSerializedState(raw)
+}
+
+func (a *App) saveStateLocked() error {
+	a.dirtyMu.Lock()
+	if a.dirtyFlushTimer != nil {
+		a.dirtyFlushTimer.Stop()
+		a.dirtyFlushTimer = nil
+	}
+	a.stateDirty = false
+	a.dirtyMu.Unlock()
+
+	raw, err := a.serializeStateLocked()
+	if err != nil {
+		return err
+	}
+	return a.writeSerializedState(raw)
 }
 
 func (a *App) isAutoSyncOnEventEnabled() bool {

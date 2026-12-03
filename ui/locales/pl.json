@@ -1,8 +1,7 @@
 {
   "back": "← Powrót do Silo",
-  "refresh": "↻ Odśwież MDBList",
+  "refresh": "Odśwież teraz",
   "syncAll": "Synchronizuj aktywne",
-  "setupNotice": "Wprowadź <strong>MDBList API Key (Wymagane)</strong> oraz <strong>Silo Admin API Key (Wymagane)</strong> w <em>Administracja → Integracje → Wtyczki → Nexus</em>, a następnie kliknij <strong>Odśwież listy z MDBList</strong>.",
   "plan": "Plan MDBList",
   "reset": "Reset",
   "remaining": "pozostało",

@@ -1,8 +1,7 @@
 {
   "back": "← Tagasi Silosse",
-  "refresh": "↻ Värskenda MDBList",
+  "refresh": "Värskenda kohe",
   "syncAll": "Sünkrooni aktiivsed",
-  "setupNotice": "Sisesta oma <strong>MDBList API Key (Nõutav)</strong> ja <strong>Silo Admin API Key (Nõutav)</strong> jaotises <em>Haldus → Integratsioonid → Pluginad → Nexus</em> ning klõpsa <strong>Värskenda loendeid MDBListist</strong>.",
   "plan": "MDBListi pakett",
   "reset": "Lähtestub",
   "remaining": "alles",

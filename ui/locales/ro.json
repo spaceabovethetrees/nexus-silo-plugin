@@ -1,8 +1,7 @@
 {
   "back": "← Înapoi la Silo",
-  "refresh": "↻ Actualizează MDBList",
+  "refresh": "Actualizează acum",
   "syncAll": "Sincronizează activele",
-  "setupNotice": "Introdu <strong>MDBList API Key (Obligatoriu)</strong> și <strong>Silo Admin API Key (Obligatoriu)</strong> în <em>Administrare → Integrări → Pluginuri → Nexus</em>, apoi apasă <strong>Actualizează listele din MDBList</strong>.",
   "plan": "Plan MDBList",
   "reset": "Resetare",
   "remaining": "rămase",

@@ -1,8 +1,7 @@
 {
   "back": "Silo العودة إلى ←",
-  "refresh": "↻ تحديث MDBList",
+  "refresh": "تحديث الآن",
   "syncAll": "مزامنة القوائم النشطة",
-  "setupNotice": "أدخل <strong>MDBList API Key (مطلوب)</strong> و <strong>Silo Admin API Key (مطلوب)</strong> ضمن <em>الإدارة ← التكاملات ← الإضافات ← Nexus</em>، ثم انقر على <strong>تحديث القوائم من MDBList</strong>.",
   "plan": "خطة MDBList",
   "reset": "إعادة التعيين",
   "remaining": "متبقٍ",

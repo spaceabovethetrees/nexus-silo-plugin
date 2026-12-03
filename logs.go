@@ -230,19 +230,43 @@ func readJSONLFile(path string, cutoff time.Time) []LogEntry {
 	return out
 }
 
+func (a *App) closeLogFileLocked() {
+	if a.logFile != nil {
+		_ = a.logFile.Close()
+		a.logFile = nil
+	}
+	a.logFileDay = ""
+	a.logFileBytes = 0
+}
+
+func (a *App) closeLogFile() {
+	a.logMu.Lock()
+	defer a.logMu.Unlock()
+	a.closeLogFileLocked()
+}
+
 func (a *App) appendDailyFileLocked(day string, line []byte) {
-	dir := a.resolveLogDir()
-	_ = os.MkdirAll(dir, 0o755)
-	p := filepath.Join(dir, "nexus-"+day+".jsonl")
-	if info, err := os.Stat(p); err == nil && info.Size()+int64(len(line)) > maxDailyLogBytes {
+	if a.logFile == nil || a.logFileDay != day {
+		a.closeLogFileLocked()
+		dir := a.resolveLogDir()
+		_ = os.MkdirAll(dir, 0o755)
+		p := filepath.Join(dir, "nexus-"+day+".jsonl")
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return
+		}
+		a.logFile = f
+		a.logFileDay = day
+	}
+	if info, statErr := a.logFile.Stat(); statErr == nil {
+		a.logFileBytes = info.Size()
+	}
+	if a.logFileBytes+int64(len(line)) > maxDailyLogBytes {
 		return
 	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return
+	if n, err := a.logFile.Write(line); err == nil {
+		a.logFileBytes += int64(n)
 	}
-	_, _ = f.Write(line)
-	_ = f.Close()
 }
 
 func (a *App) purgeExpiredLogFilesLocked(now time.Time) {
@@ -399,6 +423,7 @@ func (a *App) clearLogs() error {
 	a.logMu.Lock()
 	defer a.logMu.Unlock()
 
+	a.closeLogFileLocked()
 	a.logRing = nil
 	a.logLoaded = true
 	dir := a.resolveLogDir()

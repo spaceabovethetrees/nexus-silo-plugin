@@ -1770,13 +1770,24 @@ func (a *App) fetchCachedArtworkBytes(ctx context.Context, rawURL string) ([]byt
 		return nil, err
 	}
 
+	const artworkImgMaxCache = 200
 	a.artworkImgMu.Lock()
-	if len(a.artworkImgCache) >= 64 {
-		// Evict arbitrary entry to bound memory cleanly.
-		for k := range a.artworkImgCache {
-			delete(a.artworkImgCache, k)
-			break
+	if a.artworkImgCache == nil {
+		a.artworkImgCache = make(map[string][]byte)
+	}
+	if _, exists := a.artworkImgCache[u]; !exists {
+		for len(a.artworkImgCache) >= artworkImgMaxCache && len(a.artworkImgOrder) > 0 {
+			oldest := a.artworkImgOrder[0]
+			a.artworkImgOrder = a.artworkImgOrder[1:]
+			delete(a.artworkImgCache, oldest)
 		}
+		for len(a.artworkImgCache) >= artworkImgMaxCache {
+			for k := range a.artworkImgCache {
+				delete(a.artworkImgCache, k)
+				break
+			}
+		}
+		a.artworkImgOrder = append(a.artworkImgOrder, u)
 	}
 	a.artworkImgCache[u] = data
 	a.artworkImgMu.Unlock()

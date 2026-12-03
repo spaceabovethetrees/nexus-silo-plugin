@@ -1,8 +1,7 @@
 {
   "back": "← Torna a Silo",
-  "refresh": "↻ Actualitza MDBList",
+  "refresh": "Actualitza ara",
   "syncAll": "Sincronitza les actives",
-  "setupNotice": "Introdueix la teva <strong>MDBList API Key (Obligatori)</strong> i <strong>Silo Admin API Key (Obligatori)</strong> a <em>Administració → Integracions → Connectors → Nexus</em> i fes clic a <strong>Actualitza les llistes d'MDBList</strong>.",
   "plan": "Pla MDBList",
   "reset": "Reinici",
   "remaining": "restants",

@@ -1,0 +1,1172 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func isAutomateOrderActiveStatus(st string) bool {
+	switch strings.ToLower(strings.TrimSpace(st)) {
+	case AutomateOrderStatusOrdered, AutomateOrderStatusSearching, AutomateOrderStatusDownloading, AutomateOrderStatusImporting, AutomateOrderStatusIndexing:
+		return true
+	default:
+		return false
+	}
+}
+
+func isAutomateOrderCompleteStatus(st string) bool {
+	switch strings.ToLower(strings.TrimSpace(st)) {
+	case AutomateOrderStatusComplete, AutomateOrderStatusCompleteUnmatched:
+		return true
+	default:
+		return false
+	}
+}
+
+func automateOrderBannerPriority(status string) int {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case AutomateOrderStatusDownloading:
+		return 6
+	case AutomateOrderStatusImporting:
+		return 5
+	case AutomateOrderStatusIndexing:
+		return 4
+	case AutomateOrderStatusSearching, AutomateOrderStatusOrdered:
+		return 3
+	case AutomateOrderStatusPendingDelete:
+		return 2
+	case AutomateOrderStatusComplete, AutomateOrderStatusCompleteUnmatched:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func selectPriorityBannerOrder(orders []AutomateOrderRecord) *AutomateOrderRecord {
+	if len(orders) == 0 {
+		return nil
+	}
+	bestIdx := -1
+	bestPrio := -1
+	for i := range orders {
+		ord := &orders[i]
+		prio := automateOrderBannerPriority(ord.Status)
+		if prio > bestPrio {
+			bestPrio = prio
+			bestIdx = i
+			continue
+		}
+		if prio == bestPrio && bestIdx >= 0 {
+			best := &orders[bestIdx]
+			if prio == 6 { // downloading: pick highest progress_pct
+				if ord.ProgressPct > best.ProgressPct {
+					bestIdx = i
+				}
+			} else if prio == 2 { // pending_delete: pick soonest delete_eligible_at
+				tA, okA := parseFlexTime(ord.DeleteEligibleAt)
+				tB, okB := parseFlexTime(best.DeleteEligibleAt)
+				if okA && (!okB || tA.Before(tB)) {
+					bestIdx = i
+				}
+			} else { // prefer newer updated_at
+				if ord.UpdatedAt > best.UpdatedAt {
+					bestIdx = i
+				}
+			}
+		}
+	}
+	if bestIdx < 0 {
+		return nil
+	}
+	cp := orders[bestIdx]
+	return &cp
+}
+
+
+// triggerAutomateFillUp immediately searches and orders a replacement title when an active order
+// becomes unavailable or fails, up to min(dailyTarget, MaxAutomateReplacementsPerCycle) per cycle.
+func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID string, failedTMDBID int) {
+	now := a.nowUTC()
+	if a.isAutomateDryRun() || a.isInQuietHours(now) {
+		return
+	}
+	a.mu.Lock()
+	rule := a.state.Rules[listID]
+	if rule == nil || !rule.AutomateEnabled || !rule.AutomateConfigured {
+		a.mu.Unlock()
+		return
+	}
+	dailyLimit := normalizeListDailyLimit(rule.AutomateDailyLimit)
+	maxRep := dailyLimit
+	if maxRep > MaxAutomateReplacementsPerCycle {
+		maxRep = MaxAutomateReplacementsPerCycle
+	}
+	if a.state.AutomatePacer.ActiveCycleReplacements == nil {
+		a.state.AutomatePacer.ActiveCycleReplacements = make(map[string]int)
+	}
+	repKey := strconv.Itoa(listID)
+	usedRep := a.state.AutomatePacer.ActiveCycleReplacements[repKey]
+	if usedRep >= maxRep {
+		a.mu.Unlock()
+		a.writeLog("WARN", "AUTOMATE", fmt.Sprintf("Replacement fill-up cap reached for list #%d (%d/%d)", listID, usedRep, maxRep), "")
+		return
+	}
+	if a.CountEffectiveOrdersLocked(listID, now) >= dailyLimit {
+		a.mu.Unlock()
+		return
+	}
+	a.state.AutomatePacer.ActiveCycleReplacements[repKey] = usedRep + 1
+	_ = a.saveStateLocked()
+	a.mu.Unlock()
+
+	_, _ = a.runAutomateSingleList(ctx, listID, "fillup", cycleID, 1, usedRep+2, failedTMDBID)
+}
+
+// --- Lightweight Active-Order Lifecycle Monitor & Beta Tagged Cleanup ---
+
+func (a *App) hasActiveAutomateOrdersLocked() bool {
+	debugSim := a.isDebugSimulateEnabledLocked()
+	for _, ord := range a.state.AutomateOrders {
+		if !debugSim && isSimulatedOrderRecord(ord) {
+			continue
+		}
+		if isAutomateOrderActiveStatus(ord.Status) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) hasActiveAutomateOrders() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.hasActiveAutomateOrdersLocked()
+}
+
+func (a *App) wakeOrderMonitor() {
+	if a.orderMonWakeCh == nil {
+		return
+	}
+	select {
+	case a.orderMonWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+// StartAutomateOrderMonitor starts the background active-order poller once.
+// It polls every 12 seconds ONLY while at least one order is active (zero overhead when idle).
+func (a *App) StartAutomateOrderMonitor() {
+	a.orderMonStartOnce.Do(func() {
+		if a.orderMonWakeCh == nil {
+			a.orderMonWakeCh = make(chan struct{}, 1)
+		}
+		if a.orderMonStopCh == nil {
+			a.orderMonStopCh = make(chan struct{})
+		}
+		if a.orderPollInterval <= 0 {
+			a.orderPollInterval = 12 * time.Second
+		}
+		go a.runOrderMonitorLoop(a.orderMonStopCh)
+	})
+}
+
+func (a *App) runOrderMonitorLoop(stopCh <-chan struct{}) {
+	for {
+		if !a.hasActiveAutomateOrders() {
+			select {
+			case <-stopCh:
+				return
+			case <-a.orderMonWakeCh:
+			}
+		}
+
+		interval := a.orderPollInterval
+		if interval <= 0 {
+			interval = 12 * time.Second
+		}
+		ticker := time.NewTicker(interval)
+	activeLoop:
+		for a.hasActiveAutomateOrders() {
+			select {
+			case <-stopCh:
+				ticker.Stop()
+				return
+			case <-a.orderMonWakeCh:
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				_ = a.pollActiveAutomateOrders(ctx, a.nowUTC())
+				cancel()
+				if !a.hasActiveAutomateOrders() {
+					break activeLoop
+				}
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				_ = a.pollActiveAutomateOrders(ctx, a.nowUTC())
+				cancel()
+				if !a.hasActiveAutomateOrders() {
+					break activeLoop
+				}
+			}
+		}
+		ticker.Stop()
+	}
+}
+
+func (a *App) fetchRadarrTagsMap(ctx context.Context, trace *RunTrace, cfg ArrServerConfig) (map[int]string, int, error) {
+	var tags []arrTagRecord
+	if err := a.arrGetJSON(ctx, trace, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, "/api/v3/tag", &tags); err != nil {
+		return nil, 0, err
+	}
+	byID := make(map[int]string, len(tags))
+	nexusTagID := 0
+	for _, tg := range tags {
+		byID[tg.ID] = tg.Label
+		if strings.EqualFold(strings.TrimSpace(tg.Label), AutomateTagLabel) {
+			nexusTagID = tg.ID
+		}
+	}
+	return byID, nexusTagID, nil
+}
+
+func (a *App) fetchRadarrMoviesAll(ctx context.Context, trace *RunTrace, cfg ArrServerConfig) ([]radarrMovieRecord, error) {
+	var records []radarrMovieRecord
+	if err := a.arrGetJSON(ctx, trace, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, "/api/v3/movie", &records); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (a *App) fetchRadarrQueue(ctx context.Context, trace *RunTrace, cfg ArrServerConfig) ([]radarrQueueRecord, error) {
+	raw, err := a.arrRequestJSON(ctx, trace, http.MethodGet, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, "/api/v3/queue?includeUnknownMovieItems=true&pageSize=200", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, nil
+	}
+	if trimmed[0] == '[' {
+		var list []radarrQueueRecord
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return nil, err
+		}
+		return list, nil
+	}
+	var page struct {
+		Records []radarrQueueRecord `json:"records"`
+	}
+	if err := json.Unmarshal(trimmed, &page); err != nil {
+		return nil, err
+	}
+	return page.Records, nil
+}
+
+func (a *App) fetchRadarrCommands(ctx context.Context, trace *RunTrace, cfg ArrServerConfig) ([]radarrCommandRecord, error) {
+	var cmds []radarrCommandRecord
+	if err := a.arrGetJSON(ctx, trace, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, "/api/v3/command", &cmds); err != nil {
+		return nil, err
+	}
+	return cmds, nil
+}
+
+func (a *App) fetchRadarrMovieHistory(ctx context.Context, trace *RunTrace, cfg ArrServerConfig, radarrMovieID int) ([]radarrHistoryRecord, error) {
+	endpoint := fmt.Sprintf("/api/v3/history/movie?movieId=%d", radarrMovieID)
+	var hist []radarrHistoryRecord
+	if err := a.arrGetJSON(ctx, trace, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, endpoint, &hist); err != nil {
+		return nil, err
+	}
+	return hist, nil
+}
+
+func commandTargetsRadarrMovie(cmd radarrCommandRecord, radarrMovieID int) bool {
+	if cmd.Body.MovieID == radarrMovieID {
+		return true
+	}
+	for _, id := range cmd.Body.MovieIDs {
+		if id == radarrMovieID {
+			return true
+		}
+	}
+	return false
+}
+
+func radarrSearchCommandState(cmds []radarrCommandRecord, radarrMovieID int) (active bool, completed bool) {
+	if radarrMovieID <= 0 {
+		return false, false
+	}
+	for _, cmd := range cmds {
+		name := strings.TrimSpace(cmd.Name)
+		if name != "" && !strings.EqualFold(name, "MoviesSearch") {
+			continue
+		}
+		if !commandTargetsRadarrMovie(cmd, radarrMovieID) {
+			continue
+		}
+		st := strings.ToLower(strings.TrimSpace(cmd.Status))
+		if st == "queued" || st == "started" {
+			active = true
+		} else if st == "completed" || st == "failed" {
+			completed = true
+		}
+	}
+	return active, completed
+}
+
+func isRadarrMovieCommandActive(cmds []radarrCommandRecord, radarrMovieID int) bool {
+	active, _ := radarrSearchCommandState(cmds, radarrMovieID)
+	return active
+}
+
+func inspectRadarrHistory(hist []radarrHistoryRecord) (hasGrabbed bool, hasFailed bool, latestEventType string) {
+	var latestTS time.Time
+	for _, h := range hist {
+		ev := strings.ToLower(strings.TrimSpace(h.EventType))
+		if ev == "grabbed" {
+			hasGrabbed = true
+		}
+		if ev == "downloadfailed" || ev == "downloadignored" {
+			hasFailed = true
+		}
+		if ts, ok := parseFlexTime(h.Date); ok {
+			if latestTS.IsZero() || ts.After(latestTS) {
+				latestTS = ts
+				latestEventType = ev
+			}
+		} else if latestEventType == "" {
+			latestEventType = ev
+		}
+	}
+	return hasGrabbed, hasFailed, latestEventType
+}
+
+func (a *App) syncSingleList(ctx context.Context, listID int, trigger string) {
+	if listID == 0 {
+		return
+	}
+	a.mu.RLock()
+	rule := a.state.Rules[listID]
+	shouldSync := rule != nil && (rule.Enabled || rule.SiloCollectionID != "")
+	a.mu.RUnlock()
+	if !shouldSync {
+		return
+	}
+	_ = a.SyncAllEnabled(ctx, listID, trigger)
+}
+
+func (a *App) setTMDBCooldownLocked(tmdbID int, now time.Time, dur time.Duration) {
+	if tmdbID <= 0 || dur <= 0 {
+		return
+	}
+	if a.state.AutomateUnavailableCooldowns == nil {
+		a.state.AutomateUnavailableCooldowns = make(map[int]string)
+	}
+	a.state.AutomateUnavailableCooldowns[tmdbID] = now.UTC().Add(dur).Format(time.RFC3339)
+}
+
+type automateFillUpRequest struct {
+	ListID       int
+	CycleID      string
+	FailedTMDBID int
+}
+
+type automateHistoryPending struct {
+	Kind   string
+	ListID int
+	Title  string
+	Year   int
+	TMDBID int
+	Detail string
+}
+
+func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error {
+	a.orderPollMu.Lock()
+	defer a.orderPollMu.Unlock()
+
+	a.mu.RLock()
+	hasActive := a.hasActiveAutomateOrdersLocked()
+	radarrCfg := a.state.Radarr
+	a.mu.RUnlock()
+	if !hasActive || !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
+		return nil
+	}
+
+	trace := a.StartRunTrace("AUTOMATE", "order_monitor", false)
+
+	_, nexusTagID, tagErr := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
+	if tagErr != nil {
+		trace.Warn("Order monitor failed fetching Radarr tags (aborting delete/unavailable checks this poll)", tagErr.Error())
+	}
+	movies, movErr := a.fetchRadarrMoviesAll(ctx, trace, radarrCfg)
+	if movErr != nil {
+		trace.Finish("Order monitor failed fetching Radarr movies", movErr)
+		return movErr
+	}
+	byRadarrID := make(map[int]radarrMovieRecord, len(movies))
+	byTMDBID := make(map[int]radarrMovieRecord, len(movies))
+	for _, m := range movies {
+		byRadarrID[m.ID] = m
+		if m.TMDBID > 0 {
+			byTMDBID[m.TMDBID] = m
+		}
+	}
+
+	queueItems, qErr := a.fetchRadarrQueue(ctx, trace, radarrCfg)
+	if qErr != nil {
+		trace.Warn("Order monitor failed fetching Radarr queue", qErr.Error())
+	}
+	queueByMovieID := make(map[int]radarrQueueRecord, len(queueItems))
+	for _, qi := range queueItems {
+		if qi.MovieID > 0 {
+			queueByMovieID[qi.MovieID] = qi
+		}
+	}
+
+	cmds, cmdErr := a.fetchRadarrCommands(ctx, trace, radarrCfg)
+	if cmdErr != nil {
+		trace.Warn("Order monitor failed fetching Radarr commands", cmdErr.Error())
+	}
+
+	a.mu.RLock()
+	ordersSnapshot := append([]AutomateOrderRecord(nil), a.state.AutomateOrders...)
+	listNames := make(map[int]string, len(a.state.Rules))
+	unmonitorLists := make(map[int]bool, len(a.state.Rules))
+	metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
+	for _, cl := range a.state.CachedLists {
+		metaMap[cl.ID] = cl
+	}
+	for lid, r := range a.state.Rules {
+		if r != nil {
+			n, _, _ := resolveAutomateRuleTitle(r, metaMap)
+			listNames[lid] = n
+			unmonitorLists[lid] = isAutomateUnmonitorCompleted(r)
+		}
+	}
+	a.mu.RUnlock()
+
+	needsSiloLookup := false
+	for _, ord := range ordersSnapshot {
+		if !isAutomateOrderActiveStatus(ord.Status) || isSimulatedOrderRecord(ord) {
+			continue
+		}
+		if ord.Status == AutomateOrderStatusImporting || ord.Status == AutomateOrderStatusIndexing {
+			needsSiloLookup = true
+			break
+		}
+		var rm radarrMovieRecord
+		hasRM := false
+		if ord.RadarrMovieID > 0 {
+			rm, hasRM = byRadarrID[ord.RadarrMovieID]
+		}
+		if !hasRM && ord.TMDBID > 0 {
+			rm, hasRM = byTMDBID[ord.TMDBID]
+		}
+		if hasRM && rm.HasFile {
+			needsSiloLookup = true
+			break
+		}
+	}
+
+	siloLookup := siloMovieCatalogLookup{
+		ByTMDB:      map[int]string{},
+		ByIMDB:      map[string]string{},
+		ByTitleYear: map[string]siloCatalogItem{},
+	}
+	if needsSiloLookup {
+		loadedLookup, siloErr := a.buildSiloMovieCatalogLookupFresh(ctx, trace)
+		if siloErr != nil {
+			trace.Warn("Order monitor failed indexing Silo catalog", siloErr.Error())
+		} else {
+			siloLookup = loadedLookup
+		}
+	}
+
+	changed := false
+	completedListsMap := make(map[int]bool)
+	fillUpRequests := make(map[int]automateFillUpRequest)
+	var historyEvents []automateHistoryPending
+	var outcomeUpdates []struct {
+		listID  int
+		tmdbID  int
+		cycleID string
+		outcome string
+	}
+	var cooldownUpdates []struct {
+		tmdbID int
+		dur    time.Duration
+	}
+
+	const (
+		searchHardTimeout    = 90 * time.Second
+		postSearchSettleWait = 10 * time.Second
+		regrabGraceWait      = 60 * time.Second
+		stallTimeout         = 45 * time.Minute
+		importTimeout        = 20 * time.Minute
+		siloScanFallbackWait = 45 * time.Second
+		siloIndexingTimeout  = 5 * time.Minute
+	)
+
+	nowStr := now.UTC().Format(time.RFC3339)
+
+	markRemovedFromRadarr := func(ord *AutomateOrderRecord, radMov radarrMovieRecord, isUnavailable bool, reason string) bool {
+		if tagErr != nil {
+			return false
+		}
+		targetStatus := AutomateOrderStatusFailed
+		histKind := "failed"
+		cdDur := 24 * time.Hour
+		msg := fmt.Sprintf("%s failed (%s) — removed from Radarr", formatMovieTitleYear(ord.Title, ord.Year), reason)
+		if isUnavailable {
+			targetStatus = AutomateOrderStatusUnavailable
+			histKind = "unavailable"
+			cdDur = automateUnavailableCooldownDur
+			msg = fmt.Sprintf("Title %s was not available — removed from Radarr", formatMovieTitleYear(ord.Title, ord.Year))
+		}
+		if nexusTagID <= 0 || !hasArrTag(radMov.Tags, nexusTagID) {
+			ord.Status = targetStatus
+			ord.StatusDetail = fmt.Sprintf("Title %s (%s; kept in Radarr: missing %s tag)", formatMovieTitleYear(ord.Title, ord.Year), reason, AutomateTagLabel)
+			ord.FailureReason = reason
+			ord.CompletedAt = nowStr
+			ord.UpdatedAt = nowStr
+			changed = true
+			outcomeUpdates = append(outcomeUpdates, struct {
+				listID  int
+				tmdbID  int
+				cycleID string
+				outcome string
+			}{ord.ListID, ord.TMDBID, ord.CycleID, targetStatus})
+			historyEvents = append(historyEvents, automateHistoryPending{histKind, ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+			trace.Warn(ord.StatusDetail, fmt.Sprintf("radarrMovieId=%d", radMov.ID))
+			return true
+		}
+
+		delEndpoint := fmt.Sprintf("/api/v3/movie/%d?deleteFiles=true", radMov.ID)
+		if delErr := a.arrDelete(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, delEndpoint); delErr != nil {
+			trace.Error(fmt.Sprintf("Failed removing %s from Radarr", formatMovieTitleYear(ord.Title, ord.Year)), delErr.Error())
+			return false
+		}
+
+		ord.Status = targetStatus
+		ord.StatusDetail = msg
+		ord.FailureReason = reason
+		ord.ProgressPct = 0
+		ord.CompletedAt = nowStr
+		ord.UpdatedAt = nowStr
+		changed = true
+		cooldownUpdates = append(cooldownUpdates, struct {
+			tmdbID int
+			dur    time.Duration
+		}{ord.TMDBID, cdDur})
+		outcomeUpdates = append(outcomeUpdates, struct {
+			listID  int
+			tmdbID  int
+			cycleID string
+			outcome string
+		}{ord.ListID, ord.TMDBID, ord.CycleID, targetStatus})
+		historyEvents = append(historyEvents, automateHistoryPending{histKind, ord.ListID, ord.Title, ord.Year, ord.TMDBID, msg})
+		if _, exists := fillUpRequests[ord.ListID]; !exists {
+			fillUpRequests[ord.ListID] = automateFillUpRequest{ListID: ord.ListID, CycleID: ord.CycleID, FailedTMDBID: ord.TMDBID}
+		}
+		trace.Warn(msg, fmt.Sprintf("list=#%d tmdb=%d radarrMovieId=%d", ord.ListID, ord.TMDBID, radMov.ID))
+		return true
+	}
+
+	for i := range ordersSnapshot {
+		ord := &ordersSnapshot[i]
+		if !isAutomateOrderActiveStatus(ord.Status) {
+			continue
+		}
+		label := formatMovieTitleYear(ord.Title, ord.Year)
+		orderedAt, _ := parseFlexTime(ord.OrderedAt)
+		if orderedAt.IsZero() {
+			orderedAt = now.UTC()
+		}
+
+		radMov, inRadarr := byRadarrID[ord.RadarrMovieID]
+		if !inRadarr && ord.TMDBID > 0 {
+			radMov, inRadarr = byTMDBID[ord.TMDBID]
+			if inRadarr && ord.RadarrMovieID == 0 {
+				ord.RadarrMovieID = radMov.ID
+				changed = true
+			}
+		}
+
+		if inRadarr && radMov.HasFile {
+			if ci, inSilo := findMovieInSiloLookup(siloLookup, ord.TMDBID, ord.IMDBID, ord.Title, ord.Year); inSilo {
+				isUnmatched := strings.EqualFold(strings.TrimSpace(ci.Status), "unmatched") || strings.HasPrefix(ci.ContentID, "local-")
+				ord.SiloContentID = ci.ContentID
+				ord.ProgressPct = 100
+				ord.CompletedAt = nowStr
+				ord.UpdatedAt = nowStr
+				changed = true
+				completedListsMap[ord.ListID] = true
+				if isUnmatched {
+					ord.Status = AutomateOrderStatusCompleteUnmatched
+					ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file)", label)
+					outcomeUpdates = append(outcomeUpdates, struct {
+						listID  int
+						tmdbID  int
+						cycleID string
+						outcome string
+					}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusCompleteUnmatched})
+					historyEvents = append(historyEvents, automateHistoryPending{"completed_unmatched", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+					trace.Warn(fmt.Sprintf("Order complete (unmatched in Silo): %s (list #%d, content_id=%s)", label, ord.ListID, ci.ContentID), "matched via title+year fallback")
+				} else {
+					ord.Status = AutomateOrderStatusComplete
+					ord.StatusDetail = fmt.Sprintf("%s is ready in Silo", label)
+					outcomeUpdates = append(outcomeUpdates, struct {
+						listID  int
+						tmdbID  int
+						cycleID string
+						outcome string
+					}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusComplete})
+					historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, "Downloaded and indexed in Silo"})
+					trace.Step(fmt.Sprintf("Order complete: %s (list #%d, tmdb=%d)", label, ord.ListID, ord.TMDBID), "downloaded and indexed in Silo")
+				}
+				if unmonitorLists[ord.ListID] && radMov.Monitored && tagErr == nil && nexusTagID > 0 && hasArrTag(radMov.Tags, nexusTagID) {
+					if uErr := a.unmonitorRadarrMovie(ctx, trace, radarrCfg, radMov.ID, nexusTagID); uErr != nil {
+						trace.Warn(fmt.Sprintf("Failed unmonitoring completed movie %s in Radarr", label), uErr.Error())
+					} else {
+						trace.Step(fmt.Sprintf("Unmonitored completed movie in Radarr: %s", label), fmt.Sprintf("radarrMovieId=%d", radMov.ID))
+					}
+				}
+				continue
+			}
+
+			// Downloaded in Radarr, awaiting Silo index (event-first with single 45s fallback scan & 5m hard timeout).
+			newDetail := fmt.Sprintf("Indexing %s in Silo...", label)
+			if ord.Status != AutomateOrderStatusIndexing || ord.StatusDetail != newDetail {
+				ord.Status = AutomateOrderStatusIndexing
+				ord.ProgressPct = 100
+				ord.StatusDetail = newDetail
+				ord.UpdatedAt = nowStr
+				changed = true
+			}
+			if strings.TrimSpace(ord.IndexingSince) == "" {
+				ord.IndexingSince = nowStr
+				changed = true
+			}
+			idxSince, ok := parseFlexTime(ord.IndexingSince)
+			if !ord.SiloScanSent && ok && now.UTC().Sub(idxSince) >= siloScanFallbackWait {
+				if scanErr := a.triggerSiloLibraryScan(ctx, trace); scanErr == nil {
+					ord.SiloScanSent = true
+					changed = true
+					trace.Step(fmt.Sprintf("Triggered fallback Silo library scan for %s", label), "awaiting Silo catalog indexing >45s")
+				}
+			}
+			if ok && now.UTC().Sub(idxSince) >= siloIndexingTimeout {
+				ord.Status = AutomateOrderStatusFailed
+				ord.FailureReason = "Silo indexing timeout (5m)"
+				ord.StatusDetail = fmt.Sprintf("Indexing timed out for %s after 5m", label)
+				ord.CompletedAt = nowStr
+				ord.UpdatedAt = nowStr
+				changed = true
+				cooldownUpdates = append(cooldownUpdates, struct {
+					tmdbID int
+					dur    time.Duration
+				}{ord.TMDBID, 24 * time.Hour})
+				outcomeUpdates = append(outcomeUpdates, struct {
+					listID  int
+					tmdbID  int
+					cycleID string
+					outcome string
+				}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusFailed})
+				historyEvents = append(historyEvents, automateHistoryPending{"failed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.FailureReason})
+				if _, exists := fillUpRequests[ord.ListID]; !exists {
+					fillUpRequests[ord.ListID] = automateFillUpRequest{ListID: ord.ListID, CycleID: ord.CycleID, FailedTMDBID: ord.TMDBID}
+				}
+				trace.Error(ord.StatusDetail, fmt.Sprintf("list=#%d tmdb=%d", ord.ListID, ord.TMDBID))
+			}
+			continue
+		}
+
+		if inRadarr && !radMov.HasFile {
+			if qi, inQueue := queueByMovieID[radMov.ID]; inQueue {
+				stLower := strings.ToLower(strings.TrimSpace(qi.Status))
+				tdState := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadState))
+				tdStatus := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadStatus))
+
+				if tdStatus == "error" {
+					if ord.FailureReason != "queue_error_grace" {
+						ord.FailureReason = "queue_error_grace"
+						ord.Status = AutomateOrderStatusDownloading
+						ord.StatusDetail = fmt.Sprintf("Download issue for %s — waiting for Radarr re-grab...", label)
+						ord.UpdatedAt = nowStr
+						changed = true
+						continue
+					}
+					errSince, okErr := parseFlexTime(ord.UpdatedAt)
+					if ord.Attempt >= 3 || (okErr && now.UTC().Sub(errSince) >= regrabGraceWait) {
+						reason := strings.TrimSpace(qi.ErrorMessage)
+						if reason == "" {
+							reason = "download failed in queue"
+						}
+						markRemovedFromRadarr(ord, radMov, false, reason)
+					}
+					continue
+				}
+
+				if tdState == "importing" || tdState == "importpending" || tdState == "imported" ||
+					(stLower == "completed" && qi.SizeLeft <= 0 && tdStatus != "warning") {
+					newDetail := fmt.Sprintf("Importing %s...", label)
+					if ord.Status != AutomateOrderStatusImporting || ord.StatusDetail != newDetail {
+						ord.Status = AutomateOrderStatusImporting
+						ord.ProgressPct = 100
+						ord.StatusDetail = newDetail
+						ord.FailureReason = ""
+						ord.UpdatedAt = nowStr
+						changed = true
+					}
+					if strings.TrimSpace(ord.ImportingSince) == "" {
+						ord.ImportingSince = nowStr
+						changed = true
+					}
+					impSince, okImp := parseFlexTime(ord.ImportingSince)
+					if okImp && now.UTC().Sub(impSince) >= importTimeout {
+						markRemovedFromRadarr(ord, radMov, false, "import timed out after 20m")
+					}
+					continue
+				}
+
+				pct := 0.0
+				if qi.Size > 0 {
+					pct = 100.0 * (qi.Size - qi.SizeLeft) / qi.Size
+					if pct < 0 {
+						pct = 0
+					}
+					if pct > 100 {
+						pct = 100
+					}
+				}
+				sizeBytes := int64(qi.Size)
+				sizeLeftBytes := qi.SizeLeft
+				if ord.FailureReason == "queue_error_grace" || ord.FailureReason == "regrab_grace" {
+					ord.Attempt++
+					ord.FailureReason = ""
+					ord.LastQueueProgressAt = nowStr
+					ord.LastQueueBytesLeft = sizeLeftBytes
+					changed = true
+				}
+				if ord.LastQueueProgressAt == "" || ord.SizeBytes != sizeBytes || sizeLeftBytes < ord.LastQueueBytesLeft {
+					ord.SizeBytes = sizeBytes
+					ord.LastQueueBytesLeft = sizeLeftBytes
+					ord.LastQueueProgressAt = nowStr
+					changed = true
+				} else {
+					lastProg, okProg := parseFlexTime(ord.LastQueueProgressAt)
+					if okProg && pct < 100 && now.UTC().Sub(lastProg) >= stallTimeout {
+						markRemovedFromRadarr(ord, radMov, false, "download stalled for 45m")
+						continue
+					}
+				}
+
+				timeLeft := strings.TrimSpace(qi.TimeLeft)
+				newDetail := fmt.Sprintf("Currently downloading %s (%.0f%%)", label, pct)
+				if ord.Status != AutomateOrderStatusDownloading || ord.StatusDetail != newDetail || int(ord.ProgressPct) != int(pct) || ord.TimeLeft != timeLeft {
+					ord.Status = AutomateOrderStatusDownloading
+					ord.ProgressPct = pct
+					ord.TimeLeft = timeLeft
+					ord.StatusDetail = newDetail
+					ord.UpdatedAt = nowStr
+					changed = true
+				}
+				continue
+			}
+
+			// Not in queue: check if MoviesSearch command is actively running.
+			cmdActive, cmdCompleted := radarrSearchCommandState(cmds, radMov.ID)
+			if cmdActive {
+				newDetail := fmt.Sprintf("Searching indexers for %s...", label)
+				if ord.Status != AutomateOrderStatusSearching || ord.StatusDetail != newDetail {
+					ord.Status = AutomateOrderStatusSearching
+					ord.StatusDetail = newDetail
+					ord.UpdatedAt = nowStr
+					changed = true
+				}
+				continue
+			}
+			if cmdCompleted && strings.TrimSpace(ord.SearchDoneAt) == "" {
+				ord.SearchDoneAt = nowStr
+				changed = true
+			}
+
+			hist, histErr := a.fetchRadarrMovieHistory(ctx, trace, radarrCfg, radMov.ID)
+			if histErr != nil {
+				trace.Warn(fmt.Sprintf("Order monitor failed reading Radarr history for %s", label), histErr.Error())
+				continue
+			}
+			hasGrabbed, hasFailed, latestEv := inspectRadarrHistory(hist)
+			elapsed := now.UTC().Sub(orderedAt)
+
+			if hasGrabbed && (hasFailed || latestEv == "downloadfailed" || latestEv == "downloadignored" || ord.Status == AutomateOrderStatusDownloading || ord.Status == AutomateOrderStatusImporting) {
+				if ord.Attempt < 3 && ord.FailureReason != "regrab_grace" {
+					ord.FailureReason = "regrab_grace"
+					ord.Status = AutomateOrderStatusSearching
+					ord.StatusDetail = fmt.Sprintf("Waiting for Radarr re-grab on %s...", label)
+					ord.UpdatedAt = nowStr
+					changed = true
+					continue
+				}
+				graceSince, okGrace := parseFlexTime(ord.UpdatedAt)
+				if ord.Attempt >= 3 || (okGrace && now.UTC().Sub(graceSince) >= regrabGraceWait) {
+					markRemovedFromRadarr(ord, radMov, false, "download failed with no replacement grab")
+				}
+				continue
+			}
+
+			searchDoneTS, hasSearchDone := parseFlexTime(ord.SearchDoneAt)
+			noGrabExpired := (!hasGrabbed && elapsed >= searchHardTimeout) ||
+				(!hasGrabbed && hasSearchDone && now.UTC().Sub(searchDoneTS) >= postSearchSettleWait)
+
+			if noGrabExpired {
+				markRemovedFromRadarr(ord, radMov, true, "0 releases found by Radarr")
+				continue
+			}
+
+			newDetail := fmt.Sprintf("Searching indexers for %s...", label)
+			if ord.Status != AutomateOrderStatusSearching || ord.StatusDetail != newDetail {
+				ord.Status = AutomateOrderStatusSearching
+				ord.StatusDetail = newDetail
+				ord.UpdatedAt = nowStr
+				changed = true
+			}
+			continue
+		}
+
+		// Not found in Radarr at all.
+		if ci, inSilo := findMovieInSiloLookup(siloLookup, ord.TMDBID, ord.IMDBID, ord.Title, ord.Year); inSilo {
+			isUnmatched := strings.EqualFold(strings.TrimSpace(ci.Status), "unmatched") || strings.HasPrefix(ci.ContentID, "local-")
+			ord.SiloContentID = ci.ContentID
+			ord.ProgressPct = 100
+			ord.CompletedAt = nowStr
+			ord.UpdatedAt = nowStr
+			changed = true
+			completedListsMap[ord.ListID] = true
+			if isUnmatched {
+				ord.Status = AutomateOrderStatusCompleteUnmatched
+				ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file)", label)
+				outcomeUpdates = append(outcomeUpdates, struct {
+					listID  int
+					tmdbID  int
+					cycleID string
+					outcome string
+				}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusCompleteUnmatched})
+				historyEvents = append(historyEvents, automateHistoryPending{"completed_unmatched", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+			} else {
+				ord.Status = AutomateOrderStatusComplete
+				ord.StatusDetail = fmt.Sprintf("%s is ready in Silo", label)
+				outcomeUpdates = append(outcomeUpdates, struct {
+					listID  int
+					tmdbID  int
+					cycleID string
+					outcome string
+				}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusComplete})
+				historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, "Ready in Silo"})
+			}
+		} else if now.UTC().Sub(orderedAt) >= 15*time.Second {
+			ord.Status = AutomateOrderStatusUnavailable
+			ord.StatusDetail = fmt.Sprintf("Title %s was not available — removed from Radarr", label)
+			ord.CompletedAt = nowStr
+			ord.UpdatedAt = nowStr
+			changed = true
+			outcomeUpdates = append(outcomeUpdates, struct {
+				listID  int
+				tmdbID  int
+				cycleID string
+				outcome string
+			}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusUnavailable})
+			historyEvents = append(historyEvents, automateHistoryPending{"unavailable", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+			if _, exists := fillUpRequests[ord.ListID]; !exists {
+				fillUpRequests[ord.ListID] = automateFillUpRequest{ListID: ord.ListID, CycleID: ord.CycleID, FailedTMDBID: ord.TMDBID}
+			}
+		}
+	}
+
+	if changed {
+		a.mu.Lock()
+		a.state.AutomateOrders = ordersSnapshot
+		for _, cd := range cooldownUpdates {
+			a.setTMDBCooldownLocked(cd.tmdbID, now, cd.dur)
+		}
+		for _, upd := range outcomeUpdates {
+			a.markOrderHistoryOutcomeLocked(upd.listID, upd.tmdbID, upd.cycleID, upd.outcome)
+		}
+		for _, he := range historyEvents {
+			a.appendAutomateHistoryLocked(now, he.Kind, he.ListID, listNames[he.ListID], he.Title, he.Year, he.TMDBID, he.Detail, false)
+		}
+		a.refreshRecentAutomateRunStatsLocked(now)
+		a.pruneAutomateLifecycleLocked(now)
+		a.cacheEpoch++
+		rawState, serErr := a.serializeStateLocked()
+		a.mu.Unlock()
+		if serErr == nil {
+			_ = a.writeSerializedState(rawState)
+		}
+	}
+
+	for listID := range completedListsMap {
+		go a.syncSingleList(context.Background(), listID, "automate_complete")
+	}
+	for _, req := range fillUpRequests {
+		go a.triggerAutomateFillUp(context.Background(), req.ListID, req.CycleID, req.FailedTMDBID)
+	}
+
+	trace.Finish("Order monitor poll complete", nil)
+	return nil
+}
+
+// GetListTaggedMovies queries live Radarr and returns movies tracked for listID that exist in Radarr AND carry the nexus-automate tag.
+func (a *App) GetListTaggedMovies(ctx context.Context, listID int) ([]AutomateTaggedMovie, error) {
+	a.mu.RLock()
+	radarrCfg := a.state.Radarr
+	trackedTMDB := make(map[int]bool)
+	trackedRadarrID := make(map[int]bool)
+	for _, ent := range a.state.AutomateOrderHistory[listID] {
+		if ent.TMDBID > 0 {
+			trackedTMDB[ent.TMDBID] = true
+		}
+	}
+	for _, ord := range a.state.AutomateOrders {
+		if ord.ListID != listID {
+			continue
+		}
+		if ord.TMDBID > 0 {
+			trackedTMDB[ord.TMDBID] = true
+		}
+		if ord.RadarrMovieID > 0 {
+			trackedRadarrID[ord.RadarrMovieID] = true
+		}
+	}
+	a.mu.RUnlock()
+
+	if NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
+		return nil, fmt.Errorf("Radarr URL and API key must be configured")
+	}
+	if len(trackedTMDB) == 0 && len(trackedRadarrID) == 0 {
+		return []AutomateTaggedMovie{}, nil
+	}
+
+	trace := a.StartRunTrace("AUTOMATE", "list_tagged_movies", false)
+	_, nexusTagID, err := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
+	if err != nil {
+		trace.Finish("Failed fetching Radarr tags", err)
+		return nil, err
+	}
+	if nexusTagID <= 0 {
+		trace.Finish("No nexus-automate tag found in Radarr", nil)
+		return []AutomateTaggedMovie{}, nil
+	}
+
+	movies, err := a.fetchRadarrMoviesAll(ctx, trace, radarrCfg)
+	if err != nil {
+		trace.Finish("Failed fetching Radarr movies", err)
+		return nil, err
+	}
+
+	var matched []AutomateTaggedMovie
+	for _, m := range movies {
+		if !hasArrTag(m.Tags, nexusTagID) {
+			continue
+		}
+		if !trackedTMDB[m.TMDBID] && !trackedRadarrID[m.ID] {
+			continue
+		}
+		matched = append(matched, AutomateTaggedMovie{
+			RadarrMovieID: m.ID,
+			TMDBID:        m.TMDBID,
+			Title:         m.Title,
+			Year:          m.Year,
+		})
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		if matched[i].Title != matched[j].Title {
+			return matched[i].Title < matched[j].Title
+		}
+		return matched[i].TMDBID < matched[j].TMDBID
+	})
+	trace.Finish(fmt.Sprintf("Found %d verified %s movies for list #%d", len(matched), AutomateTagLabel, listID), nil)
+	return matched, nil
+}
+
+// DeleteListTaggedMovies deletes all verified nexus-automate movies for listID from Radarr disk
+// and immediately resets list state/orders/quotas synchronously so the UI responds right away,
+// while running Silo catalog removal polling, fallback scan, and single-list collection sync
+// asynchronously in the background.
+func (a *App) DeleteListTaggedMovies(ctx context.Context, listID int) ([]AutomateTaggedMovie, error) {
+	trace := a.StartRunTrace("AUTOMATE", "beta_delete_tagged", false)
+	tagged, err := a.GetListTaggedMovies(ctx, listID)
+	if err != nil {
+		trace.Finish("Failed listing tagged movies for deletion", err)
+		return nil, err
+	}
+
+	a.mu.RLock()
+	radarrCfg := a.state.Radarr
+	hasSiloKey := strings.TrimSpace(a.state.SiloAPIKey) != ""
+	rule := a.state.Rules[listID]
+	listMetaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
+	for _, cl := range a.state.CachedLists {
+		listMetaMap[cl.ID] = cl
+	}
+	listName := fmt.Sprintf("List #%d", listID)
+	if rule != nil {
+		listName, _, _ = resolveAutomateRuleTitle(rule, listMetaMap)
+	}
+	a.mu.RUnlock()
+
+	deletedTMDB := make(map[int]bool, len(tagged))
+	type deletedTitleKey struct {
+		tmdbID int
+		title  string
+		year   int
+	}
+	var deletedKeys []deletedTitleKey
+
+	if len(tagged) > 0 {
+		for _, m := range tagged {
+			delEndpoint := fmt.Sprintf("/api/v3/movie/%d?deleteFiles=true", m.RadarrMovieID)
+			if delErr := a.arrDelete(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, delEndpoint); delErr != nil {
+				trace.Finish(fmt.Sprintf("Failed deleting Radarr movie %d (%s)", m.RadarrMovieID, m.Title), delErr)
+				return nil, delErr
+			}
+			deletedTMDB[m.TMDBID] = true
+			deletedKeys = append(deletedKeys, deletedTitleKey{tmdbID: m.TMDBID, title: m.Title, year: m.Year})
+			trace.Step(fmt.Sprintf("Deleted %s from Radarr disk", formatMovieTitleYear(m.Title, m.Year)), fmt.Sprintf("radarrMovieId=%d tmdb=%d", m.RadarrMovieID, m.TMDBID))
+		}
+	}
+
+	// Full state reset for listID immediately: clear ALL orders (including stale unavailable/failed),
+	// rolling quota history, cooldowns, exhausted marker, pacer cycle counters, and LastAutomateRun slice.
+	now := a.nowUTC()
+	a.mu.Lock()
+	for _, ent := range a.state.AutomateOrderHistory[listID] {
+		if ent.TMDBID > 0 {
+			deletedTMDB[ent.TMDBID] = true
+		}
+	}
+	delete(a.state.AutomateOrderHistory, listID)
+
+	if len(a.state.AutomateOrders) > 0 {
+		keptOrders := a.state.AutomateOrders[:0]
+		for _, ord := range a.state.AutomateOrders {
+			if ord.ListID == listID {
+				if ord.TMDBID > 0 {
+					deletedTMDB[ord.TMDBID] = true
+				}
+				continue
+			}
+			keptOrders = append(keptOrders, ord)
+		}
+		a.state.AutomateOrders = append([]AutomateOrderRecord(nil), keptOrders...)
+	}
+	for tid := range deletedTMDB {
+		delete(a.state.AutomateUnavailableCooldowns, tid)
+	}
+	delete(a.state.AutomateListExhausted, listID)
+	delete(a.state.AutomatePacer.ActiveCycleReplacements, strconv.Itoa(listID))
+	if a.state.AutomatePacer.CurrentListID == listID {
+		a.state.AutomatePacer.CurrentListID = 0
+		a.state.AutomatePacer.CurrentCycleID = ""
+		a.state.AutomatePacer.ListStartedAt = ""
+		a.state.AutomatePacer.SettleDeadlineAt = ""
+	}
+	if a.state.LastAutomateRun != nil && len(a.state.LastAutomateRun.ListResults) > 0 {
+		keptRes := a.state.LastAutomateRun.ListResults[:0]
+		for _, lr := range a.state.LastAutomateRun.ListResults {
+			if lr.ListID == listID {
+				continue
+			}
+			keptRes = append(keptRes, lr)
+		}
+		a.state.LastAutomateRun.ListResults = append([]AutomateListRunResult(nil), keptRes...)
+	}
+	a.appendAutomateHistoryLocked(now, "deleted", listID, listName, "", 0, 0, fmt.Sprintf("Cleared %d tagged movie(s) and reset list state", len(tagged)), false)
+	a.cacheEpoch++
+	rawState, serErr := a.serializeStateLocked()
+	a.mu.Unlock()
+	if serErr == nil {
+		_ = a.writeSerializedState(rawState)
+	}
+	a.invalidateSiloMovieLookupCache()
+
+	waitWindow := a.siloScanWaitTimeout
+	a.deleteCleanupWG.Add(1)
+	go func() {
+		defer a.deleteCleanupWG.Done()
+		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		bgTrace := a.StartRunTrace("AUTOMATE", "beta_delete_silo_cleanup", false)
+
+		if len(deletedKeys) > 0 && hasSiloKey {
+			w := waitWindow
+			if w <= 0 {
+				w = 30 * time.Second
+			}
+			pollInterval := 2 * time.Second
+			if w < 2*time.Second {
+				pollInterval = 50 * time.Millisecond
+			}
+			checkAllGoneFromSilo := func() (bool, error) {
+				lookup, sErr := a.buildSiloMovieCatalogLookupFresh(bgCtx, bgTrace)
+				if sErr != nil {
+					return false, sErr
+				}
+				for _, dk := range deletedKeys {
+					if _, found := findMovieInSiloLookup(lookup, dk.tmdbID, "", dk.title, dk.year); found {
+						return false, nil
+					}
+				}
+				return true, nil
+			}
+			deadline := time.Now().Add(w)
+			allGone := false
+			for {
+				gone, cErr := checkAllGoneFromSilo()
+				if cErr == nil && gone {
+					allGone = true
+					break
+				}
+				if time.Now().After(deadline) {
+					break
+				}
+				select {
+				case <-bgCtx.Done():
+					bgTrace.Finish("Background Silo cleanup cancelled", bgCtx.Err())
+					return
+				case <-time.After(pollInterval):
+				}
+			}
+			if !allGone {
+				bgTrace.Step("Deleted titles still present in Silo after wait window — triggering Silo library scan", fmt.Sprintf("list_id=%d", listID))
+				_ = a.triggerSiloLibraryScan(bgCtx, bgTrace)
+				postScanDeadline := time.Now().Add(w)
+				for {
+					gone, cErr := checkAllGoneFromSilo()
+					if cErr == nil && gone {
+						break
+					}
+					if time.Now().After(postScanDeadline) {
+						break
+					}
+					select {
+					case <-bgCtx.Done():
+						bgTrace.Finish("Background Silo cleanup cancelled", bgCtx.Err())
+						return
+					case <-time.After(pollInterval):
+					}
+				}
+			}
+		}
+
+		a.syncSingleList(bgCtx, listID, "automate_cleanup")
+		bgTrace.Finish(fmt.Sprintf("Background Silo cleanup completed for list #%d", listID), nil)
+	}()
+
+	trace.Finish(fmt.Sprintf("Deleted %d %s movie(s) and reset Automate state for list #%d (Silo cleanup running in background)", len(tagged), AutomateTagLabel, listID), nil)
+	return tagged, nil
+}

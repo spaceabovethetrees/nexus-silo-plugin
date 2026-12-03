@@ -1,8 +1,7 @@
 {
   "back": "← Kembali ke Silo",
-  "refresh": "↻ Segar semula MDBList",
+  "refresh": "Segar Sekarang",
   "syncAll": "Segerakkan yang aktif",
-  "setupNotice": "Masukkan <strong>MDBList API Key (Diperlukan)</strong> dan <strong>Silo Admin API Key (Diperlukan)</strong> di bawah <em>Pentadbiran → Integrasi → Pemalam → Nexus</em>, kemudian klik <strong>Segar semula senarai dari MDBList</strong>.",
   "plan": "Pelan MDBList",
   "reset": "Ditetapkan semula",
   "remaining": "baki",

@@ -1,8 +1,7 @@
 {
   "back": "← Назад към Silo",
-  "refresh": "↻ Обнови MDBList",
+  "refresh": "Обнови сега",
   "syncAll": "Синхронизирай активните",
-  "setupNotice": "Въведете вашите <strong>MDBList API Key (Задължително)</strong> и <strong>Silo Admin API Key (Задължително)</strong> в <em>Администрация → Интеграции → Плъгини → Nexus</em> и натиснете <strong>Обнови списъците от MDBList</strong>.",
   "plan": "План MDBList",
   "reset": "Нулиране",
   "remaining": "оставащи",

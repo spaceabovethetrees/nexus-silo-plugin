@@ -1,9 +1,11 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -443,12 +445,23 @@ func TestManifestRouteParitySettingsLinkAndReleaseWorkflow(t *testing.T) {
 	if !strings.Contains(string(htmlBytes), `href="/admin/plugins/community.nexus"`) {
 		t.Fatal("expected /admin/plugins/community.nexus link in ui/index.html")
 	}
-	jsBytes, err := os.ReadFile("ui/app.js")
-	if err != nil {
-		t.Fatalf("read ui/app.js failed: %v", err)
+	jsPaths, err := filepath.Glob("ui/js/*.js")
+	if err != nil || len(jsPaths) == 0 {
+		t.Fatalf("glob ui/js/*.js failed: %v", err)
 	}
-	if !strings.Contains(string(jsBytes), "/admin/plugins/community.nexus") {
-		t.Fatal("expected /admin/plugins/community.nexus link in ui/app.js")
+	foundSettingsPath := false
+	for _, jp := range jsPaths {
+		jsBytes, readErr := os.ReadFile(jp)
+		if readErr != nil {
+			t.Fatalf("read %s failed: %v", jp, readErr)
+		}
+		if strings.Contains(string(jsBytes), "/admin/plugins/community.nexus") {
+			foundSettingsPath = true
+			break
+		}
+	}
+	if !foundSettingsPath {
+		t.Fatal("expected /admin/plugins/community.nexus link in ui/js/*.js")
 	}
 
 	wfBytes, err := os.ReadFile(".github/workflows/release.yml")
@@ -535,10 +548,33 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`id="masterTabTmdb"`,
 		`id="masterPanelTmdb"`,
 		`id="btnLogDownloadDebug"`,
+		`id="setupNotice"`,
+		`./css/tokens-base.css`,
+		`./js/core-state-session.js`,
 	}
 	for _, frag := range removedFragments {
 		if strings.Contains(html, frag) {
 			t.Errorf("expected GET / HTML NOT to contain removed element %q", frag)
+		}
+	}
+
+	// Verify gzip encoding works cleanly for GET / and GET /api/poster/catalog
+	for _, route := range []string{"/", "/api/poster/catalog"} {
+		gzReq := httptest.NewRequest(http.MethodGet, route, nil)
+		gzReq.Header.Set("Accept-Encoding", "gzip, deflate")
+		gzRec := httptest.NewRecorder()
+		mux.ServeHTTP(gzRec, gzReq)
+		if gzRec.Code != http.StatusOK || gzRec.Header().Get("Content-Encoding") != "gzip" {
+			t.Fatalf("expected gzip 200 on %s, got code=%d enc=%q", route, gzRec.Code, gzRec.Header().Get("Content-Encoding"))
+		}
+		gr, err := gzip.NewReader(gzRec.Body)
+		if err != nil {
+			t.Fatalf("gzip reader on %s failed: %v", route, err)
+		}
+		raw, err := io.ReadAll(gr)
+		_ = gr.Close()
+		if err != nil || len(raw) == 0 {
+			t.Fatalf("decompress %s failed: err=%v len=%d", route, err, len(raw))
 		}
 	}
 }

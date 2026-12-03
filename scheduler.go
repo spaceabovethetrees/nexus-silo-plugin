@@ -193,6 +193,8 @@ func (a *App) runSchedulerLoop(stopCh <-chan struct{}) {
 	}
 }
 
+const schedMaxIdleSleep = 5 * time.Minute
+
 func (a *App) nextSchedulerSleepDuration(now time.Time) time.Duration {
 	a.mu.RLock()
 	mins := a.scheduleIntervalLocked()
@@ -201,25 +203,29 @@ func (a *App) nextSchedulerSleepDuration(now time.Time) time.Duration {
 	a.mu.RUnlock()
 
 	if !takeover && mins == 0 {
-		return 30 * time.Second
+		return schedMaxIdleSleep
 	}
 	if nextRaw == "" {
 		eff := mins
 		if eff <= 0 {
 			eff = DefaultScheduleIntervalMinutes
 		}
-		return time.Duration(eff) * time.Minute
+		wait := time.Duration(eff) * time.Minute
+		if wait > schedMaxIdleSleep {
+			return schedMaxIdleSleep
+		}
+		return wait
 	}
 	due, err := time.Parse(time.RFC3339, nextRaw)
 	if err != nil {
-		return 30 * time.Second
+		return schedMaxIdleSleep
 	}
 	wait := due.Sub(now)
 	if wait <= 0 {
 		return 1 * time.Second
 	}
-	if wait > 30*time.Second {
-		return 30 * time.Second
+	if wait > schedMaxIdleSleep {
+		return schedMaxIdleSleep
 	}
 	return wait
 }

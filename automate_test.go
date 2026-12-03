@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -3199,5 +3200,150 @@ func TestRecentAutomateRunsPersistenceAndFiltering(t *testing.T) {
 	}
 	if len(stOn.RecentAutomateRuns) != 5 || stOn.RecentAutomateRuns[0].RunID != "run-8-sim-top" {
 		t.Fatalf("expected run-8-sim-top visible first when DebugAndSimulate=true, got %+v", stOn.RecentAutomateRuns)
+	}
+}
+
+func TestAtomicStatePersistenceBackupRecoveryAndCoalescedFlush(t *testing.T) {
+	app := newTestAppForAutomate(t)
+
+	app.mu.Lock()
+	app.state.MDBListAPIKey = "mdb-key-v1"
+	raw1, err := app.serializeStateLocked()
+	app.mu.Unlock()
+	if err != nil {
+		t.Fatalf("serialize v1 failed: %v", err)
+	}
+	app.writeSerializedState(raw1)
+
+	app.mu.Lock()
+	app.state.MDBListAPIKey = "mdb-key-v2"
+	raw2, err := app.serializeStateLocked()
+	app.mu.Unlock()
+	if err != nil {
+		t.Fatalf("serialize v2 failed: %v", err)
+	}
+	app.writeSerializedState(raw2)
+
+	bakBytes, err := os.ReadFile(app.statePath + ".bak")
+	if err != nil {
+		t.Fatalf("expected backup state file to exist: %v", err)
+	}
+	if !strings.Contains(string(bakBytes), "mdb-key-v1") {
+		t.Fatalf("expected backup file to hold prior v1 state, got %s", string(bakBytes))
+	}
+
+	// Corrupt primary state.json and confirm loadState falls back cleanly to state.json.bak
+	if err := os.WriteFile(app.statePath, []byte("{corrupt json"), 0o600); err != nil {
+		t.Fatalf("corrupt primary failed: %v", err)
+	}
+	appRecovered := &App{
+		statePath: app.statePath,
+		logPath:   app.logPath,
+		logger:    hclog.NewNullLogger(),
+		state: PluginState{
+			Rules: make(map[int]*ListSyncRule),
+		},
+	}
+	appRecovered.loadState()
+	if appRecovered.state.MDBListAPIKey != "mdb-key-v1" {
+		t.Fatalf("expected recovery from .bak to restore mdb-key-v1, got %q", appRecovered.state.MDBListAPIKey)
+	}
+
+	// Verify markStateDirtyLocked + Shutdown flushes dirty state immediately
+	app.mu.Lock()
+	app.state.MDBListAPIKey = "mdb-key-v3"
+	app.markStateDirtyLocked()
+	app.mu.Unlock()
+
+	app.Shutdown()
+	finalBytes, err := os.ReadFile(app.statePath)
+	if err != nil {
+		t.Fatalf("read flushed state failed: %v", err)
+	}
+	if !strings.Contains(string(finalBytes), "mdb-key-v3") {
+		t.Fatalf("expected Shutdown to flush mdb-key-v3, got %s", string(finalBytes))
+	}
+}
+
+func TestPooledArrClientAndMockPreservation(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.httpCli = &http.Client{
+		Transport: &http.Transport{MaxIdleConnsPerHost: 4},
+		Timeout:   15 * time.Second,
+	}
+
+	std1 := app.buildArrHTTPClient(false)
+	std2 := app.buildArrHTTPClient(false)
+	insec := app.buildArrHTTPClient(true)
+	if std1 != std2 {
+		t.Fatalf("expected pooled standard Arr client reuse")
+	}
+	if std1 == insec {
+		t.Fatalf("expected separate standard vs insecure Arr pooled clients")
+	}
+	tr, ok := std1.Transport.(*http.Transport)
+	if !ok || tr.MaxIdleConnsPerHost <= 0 {
+		t.Fatalf("expected pooled *http.Transport with KeepAlive connections")
+	}
+
+	// Non-*http.Transport mocks (e.g. httptest roundTripFunc) must still be honored
+	mockTransport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, context.Canceled
+	})
+	app.httpCli = &http.Client{Transport: mockTransport}
+	if got := app.buildArrHTTPClient(false); got != app.httpCli {
+		t.Fatalf("expected custom mock httpCli transport to be preserved")
+	}
+}
+
+func TestSiloMovieLookupCacheAndInvalidation(t *testing.T) {
+	var hits int
+	var lastMediaType string
+	app := newTestAppForAutomate(t)
+	app.state.SiloBaseURL = "http://silo.local"
+	app.state.SiloAPIKey = "silo-test-key"
+	app.siloCli = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/v2/admin/catalog/items" {
+				hits++
+				lastMediaType = r.URL.Query().Get("type")
+				body := `{"items":[{"content_id":"mov-99","type":"movie","title":"The Matrix","year":1999,"tmdb_id":"603"}],"page":{"has_more":false,"next_cursor":""}}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("")),
+			}, nil
+		}),
+	}
+
+	lk1, err := app.buildSiloMovieCatalogLookup(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("first lookup failed: %v", err)
+	}
+	if hits != 1 || lastMediaType != "movie" || lk1.ByTMDB[603] != "mov-99" {
+		t.Fatalf("unexpected first lookup result: hits=%d type=%q lk=%+v", hits, lastMediaType, lk1.ByTMDB)
+	}
+
+	// Second call within 25s hits RAM cache
+	lk2, err := app.buildSiloMovieCatalogLookup(context.Background(), nil)
+	if err != nil || hits != 1 || lk2.ByTMDB[603] != "mov-99" {
+		t.Fatalf("expected cached lookup with hits=1, got hits=%d err=%v", hits, err)
+	}
+
+	// Invalidation forces fresh query on next call
+	app.invalidateSiloMovieLookupCache()
+	if _, err := app.buildSiloMovieCatalogLookup(context.Background(), nil); err != nil || hits != 2 {
+		t.Fatalf("expected cache miss after invalidation (hits=2), got hits=%d err=%v", hits, err)
+	}
+
+	// Fresh helper bypasses cache
+	if _, err := app.buildSiloMovieCatalogLookupFresh(context.Background(), nil); err != nil || hits != 3 {
+		t.Fatalf("expected fresh lookup bypass (hits=3), got hits=%d err=%v", hits, err)
 	}
 }

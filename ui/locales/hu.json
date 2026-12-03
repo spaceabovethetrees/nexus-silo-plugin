@@ -1,8 +1,7 @@
 {
   "back": "← Vissza a Silo-ba",
-  "refresh": "↻ MDBList frissítése",
+  "refresh": "Frissítés most",
   "syncAll": "Aktívak szinkronizálása",
-  "setupNotice": "Adja meg az <strong>MDBList API Key (Kötelező)</strong> és <strong>Silo Admin API Key (Kötelező)</strong> kulcsokat az <em>Adminisztráció → Integrációk → Bővítmények → Nexus</em> menüpontban, majd kattintson a <strong>Listák frissítése az MDBListről</strong> gombra.",
   "plan": "MDBList csomag",
   "reset": "Nullázás",
   "remaining": "maradt",

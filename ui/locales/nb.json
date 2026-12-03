@@ -1,8 +1,7 @@
 {
   "back": "← Tilbake til Silo",
-  "refresh": "↻ Oppdater MDBList",
+  "refresh": "Oppdater nå",
   "syncAll": "Synkroniser aktive",
-  "setupNotice": "Skriv inn din <strong>MDBList API Key (Påkrevd)</strong> og <strong>Silo Admin API Key (Påkrevd)</strong> under <em>Administrasjon → Integrasjoner → Utvidelser → Nexus</em>, og klikk deretter på <strong>Oppdater lister fra MDBList</strong>.",
   "plan": "MDBList-plan",
   "reset": "Nullstilles",
   "remaining": "gjenstår",

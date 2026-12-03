@@ -1,8 +1,7 @@
 {
   "back": "← Takaisin Siloon",
-  "refresh": "↻ Päivitä MDBList",
+  "refresh": "Päivitä nyt",
   "syncAll": "Synkronoi aktiiviset",
-  "setupNotice": "Syötä <strong>MDBList API Key (Pakollinen)</strong> ja <strong>Silo Admin API Key (Pakollinen)</strong> kohdassa <em>Hallinta → Integraatiot → Lisäosat → Nexus</em> ja napsauta <strong>Päivitä listat MDBLististä</strong>.",
   "plan": "MDBList-tilaus",
   "reset": "Nollautuu",
   "remaining": "jäljellä",

@@ -1,8 +1,7 @@
 {
   "back": "← Späť do Silo",
-  "refresh": "↻ Obnoviť MDBList",
+  "refresh": "Obnoviť teraz",
   "syncAll": "Synchronizovať aktívne",
-  "setupNotice": "Zadajte svoj <strong>MDBList API Key (Povinné)</strong> a <strong>Silo Admin API Key (Povinné)</strong> v <em>Administrácia → Integrácie → Doplnky → Nexus</em> a kliknite na <strong>Obnoviť zoznamy z MDBList</strong>.",
   "plan": "Plán MDBList",
   "reset": "Obnovenie",
   "remaining": "zostáva",

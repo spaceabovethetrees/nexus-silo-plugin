@@ -467,9 +467,13 @@ func (a *App) buildSiloCatalogIndex(ctx context.Context) ([]siloCatalogItem, err
 	return a.buildSiloCatalogIndexWithTrace(ctx, nil)
 }
 
-func (a *App) buildSiloCatalogIndexWithTrace(ctx context.Context, trace *RunTrace) ([]siloCatalogItem, error) {
+func (a *App) buildSiloCatalogIndexWithTrace(ctx context.Context, trace *RunTrace, mediaTypes ...string) ([]siloCatalogItem, error) {
+	typesToFetch := mediaTypes
+	if len(typesToFetch) == 0 {
+		typesToFetch = []string{"movie", "series"}
+	}
 	var all []siloCatalogItem
-	for _, mediaType := range []string{"movie", "series"} {
+	for _, mediaType := range typesToFetch {
 		cursor := ""
 		for {
 			q := url.Values{}
@@ -535,7 +539,42 @@ type siloMovieCatalogLookup struct {
 	ByTitleYear map[string]siloCatalogItem
 }
 
+const siloMovieLookupTTL = 25 * time.Second
+
+func (a *App) invalidateSiloMovieLookupCache() {
+	a.siloMovieLookupMu.Lock()
+	a.siloMovieLookupCached = nil
+	a.siloMovieLookupAt = time.Time{}
+	a.siloMovieLookupMu.Unlock()
+}
+
+func cloneSiloMovieCatalogLookup(src siloMovieCatalogLookup) siloMovieCatalogLookup {
+	out := siloMovieCatalogLookup{
+		ByTMDB:      make(map[int]string, len(src.ByTMDB)),
+		ByIMDB:      make(map[string]string, len(src.ByIMDB)),
+		ByTitleYear: make(map[string]siloCatalogItem, len(src.ByTitleYear)),
+	}
+	for k, v := range src.ByTMDB {
+		out.ByTMDB[k] = v
+	}
+	for k, v := range src.ByIMDB {
+		out.ByIMDB[k] = v
+	}
+	for k, v := range src.ByTitleYear {
+		out.ByTitleYear[k] = v
+	}
+	return out
+}
+
 func (a *App) buildSiloMovieCatalogLookup(ctx context.Context, trace *RunTrace) (siloMovieCatalogLookup, error) {
+	return a.buildSiloMovieCatalogLookupWithOpts(ctx, trace, false)
+}
+
+func (a *App) buildSiloMovieCatalogLookupFresh(ctx context.Context, trace *RunTrace) (siloMovieCatalogLookup, error) {
+	return a.buildSiloMovieCatalogLookupWithOpts(ctx, trace, true)
+}
+
+func (a *App) buildSiloMovieCatalogLookupWithOpts(ctx context.Context, trace *RunTrace, forceFresh bool) (siloMovieCatalogLookup, error) {
 	out := siloMovieCatalogLookup{
 		ByTMDB:      make(map[int]string),
 		ByIMDB:      make(map[string]string),
@@ -547,7 +586,16 @@ func (a *App) buildSiloMovieCatalogLookup(ctx context.Context, trace *RunTrace) 
 	if !hasSiloKey {
 		return out, nil
 	}
-	catalog, err := a.buildSiloCatalogIndexWithTrace(ctx, trace)
+	if !forceFresh {
+		a.siloMovieLookupMu.Lock()
+		if a.siloMovieLookupCached != nil && time.Since(a.siloMovieLookupAt) < siloMovieLookupTTL {
+			cached := cloneSiloMovieCatalogLookup(*a.siloMovieLookupCached)
+			a.siloMovieLookupMu.Unlock()
+			return cached, nil
+		}
+		a.siloMovieLookupMu.Unlock()
+	}
+	catalog, err := a.buildSiloCatalogIndexWithTrace(ctx, trace, "movie")
 	if err != nil {
 		return out, err
 	}
@@ -579,6 +627,11 @@ func (a *App) buildSiloMovieCatalogLookup(ctx context.Context, trace *RunTrace) 
 			}
 		}
 	}
+	a.siloMovieLookupMu.Lock()
+	cp := cloneSiloMovieCatalogLookup(out)
+	a.siloMovieLookupCached = &cp
+	a.siloMovieLookupAt = time.Now()
+	a.siloMovieLookupMu.Unlock()
 	return out, nil
 }
 

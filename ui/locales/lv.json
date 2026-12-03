@@ -1,8 +1,7 @@
 {
   "back": "← Atpakaļ uz Silo",
-  "refresh": "↻ Atsvaidzināt MDBList",
+  "refresh": "Atsvaidzināt tagad",
   "syncAll": "Sinhronizēt aktīvos",
-  "setupNotice": "Ievadiet savu <strong>MDBList API Key (Obligāts)</strong> un <strong>Silo Admin API Key (Obligāts)</strong> sadaļā <em>Administrēšana → Integrācijas → Spraudņi → Nexus</em> un noklikšķiniet uz <strong>Atsvaidzināt sarakstus no MDBList</strong>.",
   "plan": "MDBList plāns",
   "reset": "Atiestatās",
   "remaining": "atlikuši",

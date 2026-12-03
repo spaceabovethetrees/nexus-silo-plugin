@@ -2400,21 +2400,34 @@ func TestPosterEmojiAndSkipJobEndpoints(t *testing.T) {
 		t.Fatalf("expected 404 for unknown emoji code, got %d", missRec.Code)
 	}
 
-	// 2. GET /api/state exposes poster_emojis catalog and categorized poster_fonts
+	// 2. GET /api/state stays lean (omits static poster catalogs) and GET /api/poster/catalog serves them
 	stReq := httptest.NewRequest(http.MethodGet, "/api/state", nil)
 	stRec := httptest.NewRecorder()
 	mux.ServeHTTP(stRec, stReq)
 	if stRec.Code != http.StatusOK {
 		t.Fatalf("GET /api/state status=%d", stRec.Code)
 	}
-	var stResp StateResponse
-	if err := json.Unmarshal(stRec.Body.Bytes(), &stResp); err != nil {
-		t.Fatalf("decode state response failed: %v", err)
+	var rawState map[string]any
+	if err := json.Unmarshal(stRec.Body.Bytes(), &rawState); err != nil {
+		t.Fatalf("decode raw state failed: %v", err)
 	}
-	if len(stResp.PosterEmojis) < 70 {
-		t.Fatalf("expected >= 70 bundled Twemoji entries, got %d", len(stResp.PosterEmojis))
+	if _, exists := rawState["poster_emojis"]; exists {
+		t.Fatalf("expected GET /api/state to omit static poster_emojis catalog")
 	}
-	for _, f := range stResp.PosterFonts {
+	catReq := httptest.NewRequest(http.MethodGet, "/api/poster/catalog", nil)
+	catRec := httptest.NewRecorder()
+	mux.ServeHTTP(catRec, catReq)
+	if catRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/poster/catalog status=%d", catRec.Code)
+	}
+	var catResp PosterCatalogResponse
+	if err := json.Unmarshal(catRec.Body.Bytes(), &catResp); err != nil {
+		t.Fatalf("decode poster catalog failed: %v", err)
+	}
+	if len(catResp.PosterEmojis) < 70 {
+		t.Fatalf("expected >= 70 bundled Twemoji entries, got %d", len(catResp.PosterEmojis))
+	}
+	for _, f := range catResp.PosterFonts {
 		if strings.TrimSpace(f.Category) == "" {
 			t.Fatalf("expected font %q to have non-empty category", f.ID)
 		}

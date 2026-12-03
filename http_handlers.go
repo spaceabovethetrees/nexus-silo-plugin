@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,10 +14,60 @@ import (
 	"time"
 )
 
+func acceptsGzip(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip")
+}
+
+func writeBytesWithGzip(w http.ResponseWriter, r *http.Request, contentType string, raw []byte) {
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	if acceptsGzip(r) && len(raw) >= 512 {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		if _, err := gz.Write(raw); err == nil && gz.Close() == nil {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Add("Vary", "Accept-Encoding")
+			_, _ = w.Write(buf.Bytes())
+			return
+		}
+	}
+	_, _ = w.Write(raw)
+}
+
+func writeJSONWithGzip(w http.ResponseWriter, r *http.Request, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeBytesWithGzip(w, r, "application/json", append(raw, '\n'))
+}
+
 var (
 	localeTagRe  = regexp.MustCompile(`^[A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{1,8})*$`)
-	stylesLinkRe = regexp.MustCompile(`<link\s+rel="stylesheet"\s+href="\./styles\.css"\s*/?>`)
-	appScriptRe  = regexp.MustCompile(`<script\s+src="\./app\.js"\s*></script>`)
+	stylesLinkRe = regexp.MustCompile(`(?s)(?:<link\s+rel="stylesheet"\s+href="\./[^"]+\.css"\s*/?>\s*)+`)
+	appScriptRe  = regexp.MustCompile(`(?s)(?:<script\s+src="\./[^"]+\.js"\s*></script>\s*)+`)
+)
+
+var (
+	uiCSSModules = []string{
+		"ui/css/tokens-base.css",
+		"ui/css/dashboard-cards.css",
+		"ui/css/settings-studio.css",
+		"ui/css/automate.css",
+	}
+	uiJSModules = []string{
+		"ui/js/core-state-session.js",
+		"ui/js/dashboard-status-cards.js",
+		"ui/js/discover-backdrop.js",
+		"ui/js/poster-studio.js",
+		"ui/js/automate-ui.js",
+		"ui/js/settings-logs-init.js",
+	}
 )
 
 func extractHostLocale(r *http.Request) string {
@@ -31,6 +83,46 @@ func extractHostLocale(r *http.Request) string {
 	return "en"
 }
 
+func readConcatEmbeddedAssets(paths []string) (string, error) {
+	var b strings.Builder
+	for i, p := range paths {
+		raw, err := embeddedUI.ReadFile(p)
+		if err != nil {
+			return "", err
+		}
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.Write(raw)
+	}
+	return b.String(), nil
+}
+
+func (a *App) getCachedUIBaseHTML() (string, error) {
+	a.cachedUIBaseOnce.Do(func() {
+		data, err := embeddedUI.ReadFile("ui/index.html")
+		if err != nil {
+			a.cachedUIBaseErr = err
+			return
+		}
+		cssData, err := readConcatEmbeddedAssets(uiCSSModules)
+		if err != nil {
+			a.cachedUIBaseErr = err
+			return
+		}
+		jsData, err := readConcatEmbeddedAssets(uiJSModules)
+		if err != nil {
+			a.cachedUIBaseErr = err
+			return
+		}
+		html := string(data)
+		html = stylesLinkRe.ReplaceAllLiteralString(html, "<style>\n"+cssData+"\n</style>\n")
+		html = appScriptRe.ReplaceAllLiteralString(html, "<script>\n"+jsData+"\n</script>\n")
+		a.cachedUIBaseHTML = html
+	})
+	return a.cachedUIBaseHTML, a.cachedUIBaseErr
+}
+
 func (a *App) buildHTTPMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	uiSub, _ := fs.Sub(embeddedUI, "ui")
@@ -41,31 +133,17 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
-		data, err := embeddedUI.ReadFile("ui/index.html")
+		html, err := a.getCachedUIBaseHTML()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		cssData, err := embeddedUI.ReadFile("ui/styles.css")
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		jsData, err := embeddedUI.ReadFile("ui/app.js")
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		html := string(data)
-		html = stylesLinkRe.ReplaceAllLiteralString(html, "<style>\n"+string(cssData)+"\n</style>")
-		html = appScriptRe.ReplaceAllLiteralString(html, "<script>\n"+string(jsData)+"\n</script>")
 		lang := extractHostLocale(r)
 		html = strings.Replace(html, `data-host-lang="en"`, `data-host-lang="`+lang+`"`, 1)
 		if strings.EqualFold(r.Header.Get("X-Silo-Theme"), "light") {
 			html = strings.Replace(html, `data-theme="midnight-cinema"`, `data-theme="midnight-cinema" class="light"`, 1)
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(html))
+		writeBytesWithGzip(w, r, "text/html; charset=utf-8", []byte(html))
 	})
 
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
@@ -228,9 +306,6 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			RecentAutomateRuns:           recentRunsCopy,
 			PosterSettings:               normalizePosterMasterSettings(a.state.PosterSettings),
 			TMDBSettings:                 normalizeTMDBBackdropSettings(a.state.TMDBSettings),
-			BuiltinPosterTemplates:       BuiltinPosterTemplates(),
-			PosterFonts:                  GetPosterFontCatalog(),
-			PosterEmojis:                 GetPosterEmojiCatalog(),
 			RateLimit:                    a.state.RateLimit,
 			Profile:                      a.state.Profile,
 			Stats:                        a.state.Stats,
@@ -276,9 +351,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		}
 		a.mu.RUnlock()
 
-		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(resp)
+		writeJSONWithGzip(w, r, resp)
 	})
 
 	handleGeneralSettingsPut := func(w http.ResponseWriter, r *http.Request) {
@@ -338,8 +412,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if autoChanged || debugSimChanged || dryRunChanged || autoDryRunChanged || disableGlobalChanged {
 			a.cacheEpoch++
 		}
-		err := a.saveStateLocked()
+		rawState, err := a.serializeStateLocked()
 		a.mu.Unlock()
+		if err == nil {
+			err = a.writeSerializedState(rawState)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -453,8 +530,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		saved := normalizeDateTimeSettings(&cur)
 		a.state.DateTimeSettings = &saved
 		a.cacheEpoch++
-		err := a.saveStateLocked()
+		rawState, err := a.serializeStateLocked()
 		a.mu.Unlock()
+		if err == nil {
+			err = a.writeSerializedState(rawState)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -565,8 +645,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if prevTakeover != newTakeover {
 			a.refreshNextScheduledSyncLocked(time.Now().UTC())
 		}
-		err := a.saveStateLocked()
+		rawState, err := a.serializeStateLocked()
 		a.mu.Unlock()
+		if err == nil {
+			err = a.writeSerializedState(rawState)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -579,678 +662,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	type arrConfigPatch struct {
-		Enabled                 *bool   `json:"enabled"`
-		URL                     *string `json:"url"`
-		AllowInsecureSSL        *bool   `json:"allow_insecure_ssl"`
-		APIKey                  *string `json:"api_key"`
-		ClearAPIKey             bool    `json:"clear_api_key"`
-		DefaultQualityProfileID *int    `json:"default_quality_profile_id"`
-		DefaultRootFolder       *string `json:"default_root_folder"`
-		GlobalDailyMovieLimit   *int    `json:"global_daily_movie_limit"`
-		GlobalDailyShowLimit    *int    `json:"global_daily_show_limit"`
-	}
-	applyArrPatch := func(kind string, dst *ArrServerConfig, patch *arrConfigPatch) bool {
-		if patch == nil {
-			return false
-		}
-		connChanged := false
-		if patch.Enabled != nil {
-			dst.Enabled = *patch.Enabled
-		}
-		if patch.URL != nil {
-			norm := NormalizeArrURL(*patch.URL)
-			if norm != dst.URL {
-				connChanged = true
-			}
-			dst.URL = norm
-		}
-		if patch.AllowInsecureSSL != nil {
-			if *patch.AllowInsecureSSL != dst.AllowInsecureSSL {
-				connChanged = true
-			}
-			dst.AllowInsecureSSL = *patch.AllowInsecureSSL
-		}
-		if patch.ClearAPIKey {
-			if dst.APIKey != "" {
-				connChanged = true
-			}
-			dst.APIKey = ""
-		} else if patch.APIKey != nil && strings.TrimSpace(*patch.APIKey) != "" {
-			nextKey := strings.TrimSpace(*patch.APIKey)
-			if nextKey != dst.APIKey {
-				connChanged = true
-			}
-			dst.APIKey = nextKey
-		}
-		if patch.DefaultQualityProfileID != nil {
-			dst.DefaultQualityProfileID = *patch.DefaultQualityProfileID
-		}
-		if patch.DefaultRootFolder != nil {
-			dst.DefaultRootFolder = strings.TrimSpace(*patch.DefaultRootFolder)
-		}
-		if kind == "radarr" && patch.GlobalDailyMovieLimit != nil {
-			dst.GlobalDailyMovieLimit = normalizeGlobalDailyLimit(*patch.GlobalDailyMovieLimit)
-		}
-		if kind == "sonarr" && patch.GlobalDailyShowLimit != nil {
-			dst.GlobalDailyShowLimit = normalizeGlobalDailyLimit(*patch.GlobalDailyShowLimit)
-		}
-		return connChanged
-	}
 
-	mux.HandleFunc("PUT /api/automate/config", func(w http.ResponseWriter, r *http.Request) {
-		type globalConfigPatch struct {
-			PauseEnabled    *bool   `json:"pause_enabled"`
-			PauseStartLocal *string `json:"pause_start_local"`
-			PauseEndLocal   *string `json:"pause_end_local"`
-			SettleMinutes   *int    `json:"settle_minutes"`
-			MinFreeDiskGB   *int    `json:"min_free_disk_gb"`
-		}
-		type watchedConfigPatch struct {
-			Mode               *string `json:"mode"`
-			SelectedProfileID  *string `json:"selected_profile_id"`
-			GracePeriodHours   *int    `json:"grace_period_hours"`
-			GracePeriodMinutes *int    `json:"grace_period_minutes"`
-		}
-		var body struct {
-			Radarr             *arrConfigPatch     `json:"radarr"`
-			Sonarr             *arrConfigPatch     `json:"sonarr"`
-			AutomateDryRun     *bool               `json:"automate_dry_run"`
-			DisableGlobalQuota *bool               `json:"disable_global_quota"`
-			AutomateConfig     *globalConfigPatch  `json:"automate_config"`
-			AutomateWatched    *watchedConfigPatch `json:"automate_watched"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		isPrerelease := a.isPrereleaseBuild()
-		a.mu.Lock()
-		prevAutoDryRun := a.isAutomateDryRunLocked()
-		prevDisableGlobal := a.isDisableGlobalQuotaLocked()
-		radConnChanged := applyArrPatch("radarr", &a.state.Radarr, body.Radarr)
-		sonConnChanged := applyArrPatch("sonarr", &a.state.Sonarr, body.Sonarr)
-		if body.AutomateConfig != nil {
-			cfg := normalizeAutomateGlobalConfig(a.state.AutomateConfig)
-			if body.AutomateConfig.PauseEnabled != nil {
-				cfg.PauseEnabled = *body.AutomateConfig.PauseEnabled
-			}
-			if body.AutomateConfig.PauseStartLocal != nil {
-				cfg.PauseStartLocal = strings.TrimSpace(*body.AutomateConfig.PauseStartLocal)
-			}
-			if body.AutomateConfig.PauseEndLocal != nil {
-				cfg.PauseEndLocal = strings.TrimSpace(*body.AutomateConfig.PauseEndLocal)
-			}
-			sNorm, eNorm, _, wErr := validatePauseWindow(cfg.PauseStartLocal, cfg.PauseEndLocal)
-			if wErr != nil {
-				a.mu.Unlock()
-				http.Error(w, wErr.Error(), http.StatusBadRequest)
-				return
-			}
-			cfg.PauseStartLocal = sNorm
-			cfg.PauseEndLocal = eNorm
-			if body.AutomateConfig.SettleMinutes != nil {
-				cfg.SettleMinutes = *body.AutomateConfig.SettleMinutes
-			}
-			if body.AutomateConfig.MinFreeDiskGB != nil {
-				val := *body.AutomateConfig.MinFreeDiskGB
-				if val < 0 {
-					val = 0
-				}
-				cfg.MinFreeDiskGB = intPtr(val)
-			}
-			a.state.AutomateConfig = normalizeAutomateGlobalConfig(cfg)
-		}
-		if body.AutomateWatched != nil {
-			ws := normalizeAutomateWatchedSettings(a.state.AutomateWatched)
-			if body.AutomateWatched.Mode != nil {
-				ws.Mode = *body.AutomateWatched.Mode
-			}
-			if body.AutomateWatched.SelectedProfileID != nil {
-				ws.SelectedProfileID = *body.AutomateWatched.SelectedProfileID
-			}
-			if body.AutomateWatched.GracePeriodMinutes != nil {
-				ws.GracePeriodMinutes = *body.AutomateWatched.GracePeriodMinutes
-				ws.GracePeriodHours = ws.GracePeriodMinutes / 60
-			} else if body.AutomateWatched.GracePeriodHours != nil {
-				ws.GracePeriodHours = *body.AutomateWatched.GracePeriodHours
-				ws.GracePeriodMinutes = ws.GracePeriodHours * 60
-			}
-			a.state.AutomateWatched = normalizeAutomateWatchedSettings(ws)
-		}
-		if body.AutomateDryRun != nil {
-			a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
-		}
-		if body.DisableGlobalQuota != nil {
-			a.state.DisableGlobalQuota = *body.DisableGlobalQuota
-		}
-		autoDryRunVal := a.effectiveAutomateDryRunLocked()
-		disableGlobalVal := a.effectiveDisableGlobalQuotaLocked()
-		a.cacheEpoch++
-		err := a.saveStateLocked()
-		radCfg := a.state.Radarr
-		sonCfg := a.state.Sonarr
-		savedAutoCfg := a.state.AutomateConfig
-		savedWatched := a.state.AutomateWatched
-		a.mu.Unlock()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if radConnChanged {
-			a.resetArrProbeState("radarr")
-		}
-		if sonConnChanged {
-			a.resetArrProbeState("sonarr")
-		}
-		a.wakeAutomatePacer()
-		if prevAutoDryRun != autoDryRunVal {
-			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Dry Run set to %v", autoDryRunVal), "")
-		}
-		if prevDisableGlobal != disableGlobalVal {
-			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Disable Global Quota set to %v", disableGlobalVal), "")
-		}
-		if body.Radarr != nil || body.Sonarr != nil || body.AutomateConfig != nil || body.AutomateWatched != nil {
-			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, pause=%v, settle=%dm, watched=%s/%dm)", radCfg.Enabled, sonCfg.Enabled, savedAutoCfg.PauseEnabled, savedAutoCfg.SettleMinutes, savedWatched.Mode, savedWatched.GracePeriodMinutes), "")
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":                   true,
-			"radarr":               toPublicArrConfigForKind("radarr", radCfg, a.getArrProbeResult("radarr")),
-			"sonarr":               toPublicArrConfigForKind("sonarr", sonCfg, a.getArrProbeResult("sonarr")),
-			"automate_config":      savedAutoCfg,
-			"automate_watched":     savedWatched,
-			"is_prerelease":        isPrerelease,
-			"automate_dry_run":     autoDryRunVal,
-			"disable_global_quota": disableGlobalVal,
-		})
-	})
-
-	handleArrTest := func(kind string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			var body struct {
-				URL              *string `json:"url"`
-				APIKey           *string `json:"api_key"`
-				ClearAPIKey      bool    `json:"clear_api_key"`
-				AllowInsecureSSL *bool   `json:"allow_insecure_ssl"`
-			}
-			if r.Body != nil {
-				_ = json.NewDecoder(r.Body).Decode(&body)
-			}
-			a.mu.RLock()
-			var cfg ArrServerConfig
-			if kind == "sonarr" {
-				cfg = a.state.Sonarr
-			} else {
-				cfg = a.state.Radarr
-			}
-			a.mu.RUnlock()
-
-			if body.URL != nil {
-				cfg.URL = NormalizeArrURL(*body.URL)
-			} else {
-				cfg.URL = NormalizeArrURL(cfg.URL)
-			}
-			if body.AllowInsecureSSL != nil {
-				cfg.AllowInsecureSSL = *body.AllowInsecureSSL
-			}
-			if body.ClearAPIKey {
-				cfg.APIKey = ""
-			} else if body.APIKey != nil && strings.TrimSpace(*body.APIKey) != "" {
-				cfg.APIKey = strings.TrimSpace(*body.APIKey)
-			}
-
-			if strings.TrimSpace(cfg.URL) == "" || strings.TrimSpace(cfg.APIKey) == "" {
-				http.Error(w, "Server URL and API key are required", http.StatusBadRequest)
-				return
-			}
-
-			probe, err := a.ProbeArrServer(r.Context(), kind, cfg)
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-			if err != nil {
-				w.WriteHeader(http.StatusBadGateway)
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok":             err == nil && probe != nil && probe.Connected,
-				"normalized_url": cfg.URL,
-				"probe":          probe,
-			})
-		}
-	}
-	mux.HandleFunc("POST /api/automate/radarr/test", handleArrTest("radarr"))
-	mux.HandleFunc("POST /api/automate/sonarr/test", handleArrTest("sonarr"))
-
-	mux.HandleFunc("POST /api/automate/run", func(w http.ResponseWriter, r *http.Request) {
-		a.setJobStatus(true, "automate", "Running Nexus Automate...", "")
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-		defer cancel()
-
-		summary, err := a.RunAutomateCycle(ctx, "manual")
-		if err != nil {
-			a.setJobStatus(false, "automate", "", err.Error())
-		} else {
-			a.setJobStatus(false, "automate", "", "")
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		if err != nil {
-			code := http.StatusBadGateway
-			if strings.Contains(err.Error(), "already running") {
-				code = http.StatusConflict
-			} else if strings.Contains(err.Error(), "must be enabled") {
-				code = http.StatusBadRequest
-			}
-			w.WriteHeader(code)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok":                false,
-				"error":             err.Error(),
-				"summary":           summary,
-				"last_automate_run": summary,
-			})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":                true,
-			"summary":           summary,
-			"last_automate_run": summary,
-			"automate_dry_run":  summary.DryRun,
-			"notice":            summary.Notice,
-		})
-	})
-
-	mux.HandleFunc("PUT /api/automate/rule", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			ListID                   int      `json:"list_id"`
-			AutomateEnabled          *bool    `json:"automate_enabled"`
-			AutomateQualityProfileID int      `json:"automate_quality_profile_id"`
-			AutomateRootFolder       string   `json:"automate_root_folder"`
-			AutomateDailyLimit         int      `json:"automate_daily_limit"`
-			AutomateDeleteWatched      bool     `json:"automate_delete_watched"`
-			AutomateUnmonitorCompleted *bool    `json:"automate_unmonitor_completed"`
-			AutomateMedia              *string  `json:"automate_media"`
-			AutomateGetMode          *string  `json:"automate_get_mode"`
-			AutomateMinVotes         *int     `json:"automate_min_votes"`
-			AutomateMinIMDb          *float64 `json:"automate_min_imdb"`
-			AutomateYearMin          *int     `json:"automate_year_min"`
-			AutomateYearMax          *int     `json:"automate_year_max"`
-			AutomatePriority         *int     `json:"automate_priority"`
-			Configure                *bool    `json:"configure"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ListID == 0 {
-			http.Error(w, "invalid list_id or body", http.StatusBadRequest)
-			return
-		}
-
-		a.mu.Lock()
-		var meta MDBListMeta
-		var hasMeta bool
-		for _, cl := range a.state.CachedLists {
-			if cl.ID == body.ListID {
-				meta = cl
-				hasMeta = true
-				break
-			}
-		}
-		defMedia := DefaultAutomateMediaForMeta(meta, hasMeta)
-
-		rule, exists := a.state.Rules[body.ListID]
-		if !exists || rule == nil {
-			rule = &ListSyncRule{
-				ListID:           body.ListID,
-				SortOrder:        SortOrderMDBListDefault,
-				AutomateMedia:    defMedia,
-				AutomateGetMode:  AutomateGetListOrder,
-				AutomatePriority: normalizeAutomatePriority(0),
-			}
-		} else {
-			cp := *rule
-			rule = &cp
-		}
-
-		if body.AutomateEnabled != nil {
-			rule.AutomateEnabled = *body.AutomateEnabled
-		} else {
-			rule.AutomateEnabled = true
-		}
-		rule.AutomateQualityProfileID = body.AutomateQualityProfileID
-		rule.AutomateRootFolder = strings.TrimSpace(body.AutomateRootFolder)
-		if body.AutomateDailyLimit > 0 {
-			rule.AutomateDailyLimit = normalizeListDailyLimit(body.AutomateDailyLimit)
-		} else {
-			rule.AutomateDailyLimit = normalizeListDailyLimit(rule.AutomateDailyLimit)
-		}
-		rule.AutomateDeleteWatched = body.AutomateDeleteWatched
-		if body.AutomateUnmonitorCompleted != nil {
-			rule.AutomateUnmonitorCompleted = boolPtr(*body.AutomateUnmonitorCompleted)
-		} else if rule.AutomateUnmonitorCompleted == nil {
-			rule.AutomateUnmonitorCompleted = boolPtr(true)
-		}
-		if body.AutomateMedia != nil {
-			rule.AutomateMedia = NormalizeAutomateMedia(*body.AutomateMedia, defMedia)
-		} else {
-			rule.AutomateMedia = NormalizeAutomateMedia(rule.AutomateMedia, defMedia)
-		}
-		if body.AutomateGetMode != nil {
-			rule.AutomateGetMode = NormalizeAutomateGetMode(*body.AutomateGetMode)
-		} else {
-			rule.AutomateGetMode = NormalizeAutomateGetMode(rule.AutomateGetMode)
-		}
-		if body.AutomateMinVotes != nil {
-			if *body.AutomateMinVotes < 0 {
-				rule.AutomateMinVotes = 0
-			} else {
-				rule.AutomateMinVotes = *body.AutomateMinVotes
-			}
-		}
-		if body.AutomateMinIMDb != nil {
-			if *body.AutomateMinIMDb < 0 {
-				rule.AutomateMinIMDb = 0
-			} else if *body.AutomateMinIMDb > 10 {
-				rule.AutomateMinIMDb = 10
-			} else {
-				rule.AutomateMinIMDb = *body.AutomateMinIMDb
-			}
-		}
-		if body.AutomateYearMin != nil {
-			if *body.AutomateYearMin < 0 {
-				rule.AutomateYearMin = 0
-			} else {
-				rule.AutomateYearMin = *body.AutomateYearMin
-			}
-		}
-		if body.AutomateYearMax != nil {
-			if *body.AutomateYearMax < 0 {
-				rule.AutomateYearMax = 0
-			} else {
-				rule.AutomateYearMax = *body.AutomateYearMax
-			}
-		}
-		if body.AutomatePriority != nil {
-			rule.AutomatePriority = normalizeAutomatePriority(*body.AutomatePriority)
-		} else {
-			rule.AutomatePriority = normalizeAutomatePriority(rule.AutomatePriority)
-		}
-		if body.Configure == nil || *body.Configure {
-			rule.AutomateConfigured = true
-		}
-
-		if err := a.applyAutomateRuleFieldsLocked(a.state.Rules[body.ListID], rule); err != nil {
-			a.mu.Unlock()
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-
-		a.state.Rules[body.ListID] = rule
-		a.cacheEpoch++
-		err := a.saveStateLocked()
-		schedInfo := a.schedulerInfoLocked()
-		activeCount := a.countAutomateEnabledLocked(0)
-		savedRule := *rule
-		a.mu.Unlock()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		a.wakeAutomatePacer()
-
-		a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Saved Automate rule #%d for list #%d (enabled=%v, configured=%v, media=%s, get=%s, daily_limit=%d, priority=%d)", savedRule.AutomateID, savedRule.ListID, savedRule.AutomateEnabled, savedRule.AutomateConfigured, savedRule.AutomateMedia, savedRule.AutomateGetMode, savedRule.AutomateDailyLimit, savedRule.AutomatePriority), "")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":                    true,
-			"rule":                  savedRule,
-			"scheduler":             schedInfo,
-			"automate_active_count": activeCount,
-		})
-	})
-
-	mux.HandleFunc("GET /api/automate/silo-profiles", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
-		profiles, err := a.FetchAllSiloProfiles(ctx, nil)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if profiles == nil {
-			profiles = []SiloProfileRef{}
-		}
-		a.mu.Lock()
-		a.cachedSiloProfiles = append([]SiloProfileRef(nil), profiles...)
-		a.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":       true,
-			"profiles": profiles,
-		})
-	})
-
-	mux.HandleFunc("GET /api/automate/lists/{list_id}/preview", func(w http.ResponseWriter, r *http.Request) {
-		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
-		if err != nil || listID == 0 {
-			http.Error(w, "invalid list_id", http.StatusBadRequest)
-			return
-		}
-		q := r.URL.Query()
-		override := &ListSyncRule{
-			AutomateMinVotes: -1,
-			AutomateMinIMDb:  -1,
-			AutomateYearMin:  -1,
-			AutomateYearMax:  -1,
-		}
-		if gm := strings.TrimSpace(q.Get("get_mode")); gm != "" {
-			override.AutomateGetMode = gm
-		}
-		if am := strings.TrimSpace(q.Get("media")); am != "" {
-			override.AutomateMedia = am
-		}
-		if v := strings.TrimSpace(q.Get("min_votes")); v != "" {
-			if n, convErr := strconv.Atoi(v); convErr == nil {
-				override.AutomateMinVotes = n
-			}
-		}
-		if v := strings.TrimSpace(q.Get("min_imdb")); v != "" {
-			if f, convErr := strconv.ParseFloat(v, 64); convErr == nil {
-				override.AutomateMinIMDb = f
-			}
-		}
-		if v := strings.TrimSpace(q.Get("year_min")); v != "" {
-			if n, convErr := strconv.Atoi(v); convErr == nil {
-				override.AutomateYearMin = n
-			}
-		}
-		if v := strings.TrimSpace(q.Get("year_max")); v != "" {
-			if n, convErr := strconv.Atoi(v); convErr == nil {
-				override.AutomateYearMax = n
-			}
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-		defer cancel()
-		candidates, err := a.PreviewAutomateCandidates(ctx, listID, override)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if candidates == nil {
-			candidates = []AutomateCandidatePreview{}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":         true,
-			"list_id":    listID,
-			"candidates": candidates,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/watchdog/run", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-		defer cancel()
-		report, err := a.RunAutomateWatchdog(ctx, "manual")
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":     true,
-			"report": report,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lab/clock", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		var body struct {
-			Action       string `json:"action"`
-			DeltaSeconds int64  `json:"delta_seconds"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		offset, vNow, err := a.LabShiftClock(body.Action, body.DeltaSeconds)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusForbidden)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":                   true,
-			"lab_clock_offset_sec": offset,
-			"lab_virtual_now":      vNow,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lab/simulate", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		var body struct {
-			Action string `json:"action"`
-			ListID int    `json:"list_id"`
-			TMDBID int    `json:"tmdb_id"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-		defer cancel()
-		msg, err := a.LabSimulateScenario(ctx, body.Action, body.ListID, body.TMDBID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":      true,
-			"message": msg,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lab/delete-all-tagged", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-		defer cancel()
-		deleted, err := a.DeleteAllTaggedMovies(ctx)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if deleted == nil {
-			deleted = []AutomateTaggedMovie{}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":            true,
-			"deleted_count": len(deleted),
-			"deleted":       deleted,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lab/clear-simulated", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		ordersPurged, histPurged, err := a.ClearSimulatedAutomateData()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":             true,
-			"orders_purged":  ordersPurged,
-			"history_purged": histPurged,
-		})
-	})
-
-	mux.HandleFunc("GET /api/automate/lists/{list_id}/tagged-movies", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
-		if err != nil || listID == 0 {
-			http.Error(w, "invalid list_id", http.StatusBadRequest)
-			return
-		}
-		movies, err := a.GetListTaggedMovies(r.Context(), listID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if movies == nil {
-			movies = []AutomateTaggedMovie{}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":      true,
-			"list_id": listID,
-			"movies":  movies,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lists/{list_id}/delete-tagged", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
-		if err != nil || listID == 0 {
-			http.Error(w, "invalid list_id", http.StatusBadRequest)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-		defer cancel()
-		deleted, err := a.DeleteListTaggedMovies(ctx, listID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if deleted == nil {
-			deleted = []AutomateTaggedMovie{}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":            true,
-			"list_id":       listID,
-			"deleted_count": len(deleted),
-			"deleted":       deleted,
-		})
-	})
+	a.registerAutomateRoutes(mux)
 
 	mux.HandleFunc("POST /api/lists/preview-posters", func(w http.ResponseWriter, r *http.Request) {
 		listID, err := strconv.Atoi(r.URL.Query().Get("list_id"))
@@ -1436,335 +849,6 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	mux.HandleFunc("GET /api/poster/preview", func(w http.ResponseWriter, r *http.Request) {
-		listID, _ := strconv.Atoi(r.URL.Query().Get("list_id"))
-
-		a.mu.RLock()
-		rule := a.state.Rules[listID]
-		var meta MDBListMeta
-		var hasMeta bool
-		for _, cl := range a.state.CachedLists {
-			if cl.ID == listID {
-				meta = cl
-				hasMeta = true
-				break
-			}
-		}
-		master := normalizePosterMasterSettings(a.state.PosterSettings)
-		autoSyncLib := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
-		a.mu.RUnlock()
-
-		var spec CollectionPosterSpec
-		if listID == 0 {
-			masterRule := ListSyncRule{Enabled: true, PosterUseDefault: boolPtr(true)}
-			spec = a.preparePosterSpec(r.Context(), 0, &masterRule, MDBListMeta{Name: "Nexus Collection"}, true, master, autoSyncLib, false)
-		} else {
-			spec = a.preparePosterSpec(r.Context(), listID, rule, meta, hasMeta, master, autoSyncLib, true)
-		}
-
-		jpgBytes, err := RenderPosterJPEG(spec)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_, _ = w.Write(jpgBytes)
-	})
-
-	mux.HandleFunc("POST /api/poster/preview", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			ListID           int           `json:"list_id"`
-			Text             string        `json:"text"`
-			PosterText       string        `json:"poster_text"`
-			PosterAutoTitle  *bool         `json:"poster_auto_title"`
-			PosterUseDefault *bool         `json:"poster_use_default"`
-			PosterTemplateID string        `json:"poster_template_id"`
-			PosterCustom     *PosterConfig `json:"poster_custom"`
-			Config           *PosterConfig `json:"config"`
-			SyncEnabled      *bool         `json:"sync_enabled"`
-			AutoSyncLibrary  *bool         `json:"auto_sync_library"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-
-		a.mu.RLock()
-		master := normalizePosterMasterSettings(a.state.PosterSettings)
-		autoSyncLib := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
-		existingRule := a.state.Rules[body.ListID]
-		var meta MDBListMeta
-		var hasMeta bool
-		for _, cl := range a.state.CachedLists {
-			if cl.ID == body.ListID {
-				meta = cl
-				hasMeta = true
-				break
-			}
-		}
-		a.mu.RUnlock()
-
-		if body.AutoSyncLibrary != nil {
-			autoSyncLib = *body.AutoSyncLibrary
-		}
-
-		var tempRule ListSyncRule
-		if body.ListID != 0 && existingRule != nil {
-			tempRule = *existingRule
-		} else {
-			tempRule.ListID = body.ListID
-			tempRule.Enabled = true
-		}
-		if body.PosterAutoTitle != nil {
-			tempRule.PosterAutoTitle = body.PosterAutoTitle
-		}
-		if body.PosterText != "" || body.Text != "" {
-			txt := body.PosterText
-			if txt == "" {
-				txt = body.Text
-			}
-			tempRule.PosterText = txt
-			if tempRule.PosterAutoTitle == nil && body.PosterText != "" {
-				tempRule.PosterAutoTitle = boolPtr(false)
-			}
-		} else if body.ListID != 0 {
-			tempRule.PosterText = ""
-		}
-		if body.PosterUseDefault != nil {
-			tempRule.PosterUseDefault = body.PosterUseDefault
-		}
-		if body.PosterTemplateID != "" {
-			tempRule.PosterTemplateID = body.PosterTemplateID
-		}
-		if body.Config != nil {
-			cfg := normalizePosterConfig(*body.Config)
-			tempRule.PosterCustom = &cfg
-			tempRule.PosterUseDefault = boolPtr(false)
-		} else if body.PosterCustom != nil {
-			cfg := normalizePosterConfig(*body.PosterCustom)
-			tempRule.PosterCustom = &cfg
-		}
-		if body.SyncEnabled != nil {
-			tempRule.Enabled = *body.SyncEnabled
-		}
-
-		if body.ListID == 0 {
-			txt := strings.TrimSpace(body.Text)
-			if txt == "" {
-				txt = strings.TrimSpace(body.PosterText)
-			}
-			if txt == "" {
-				txt = "Nexus Collection"
-			}
-			meta = MDBListMeta{Name: txt}
-			hasMeta = true
-			tempRule.PosterText = txt
-			tempRule.PosterAutoTitle = boolPtr(false)
-		}
-
-		spec := a.preparePosterSpec(r.Context(), body.ListID, &tempRule, meta, hasMeta, master, autoSyncLib, false)
-
-		jpgBytes, err := RenderPosterJPEG(spec)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_, _ = w.Write(jpgBytes)
-	})
-
-	mux.HandleFunc("PUT /api/poster/settings", func(w http.ResponseWriter, r *http.Request) {
-		var incoming PosterMasterSettings
-		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		userTplCount := 0
-		seenUserTpl := make(map[string]bool)
-		for _, tpl := range incoming.Templates {
-			id := strings.TrimSpace(tpl.ID)
-			name := strings.TrimSpace(tpl.Name)
-			if id == "" || name == "" || tpl.BuiltIn || seenUserTpl[id] {
-				continue
-			}
-			seenUserTpl[id] = true
-			userTplCount++
-		}
-		if userTplCount > posterMaxUserTemplates {
-			http.Error(w, fmt.Sprintf("maximum %d saved user templates allowed", posterMaxUserTemplates), http.StatusBadRequest)
-			return
-		}
-
-		normalized := normalizePosterMasterSettings(incoming)
-
-		a.mu.Lock()
-		a.state.PosterSettings = normalized
-		a.cacheEpoch++
-		hasSiloKey := a.state.SiloAPIKey != ""
-		err := a.saveStateLocked()
-		a.mu.Unlock()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		skipJob := r.URL.Query().Get("skip_job") == "1" || r.URL.Query().Get("skip_job") == "true"
-		if hasSiloKey && !skipJob {
-			a.enqueueJob(JobRequest{Kind: "posters", SingleListID: 0})
-		}
-		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Poster Designer Master Settings (default_enabled=%v, template=%s)", *normalized.EnabledByDefault, normalized.DefaultTemplateID), "")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":              true,
-			"poster_settings": normalized,
-		})
-	})
-
-	mux.HandleFunc("POST /api/poster/regenerate", func(w http.ResponseWriter, r *http.Request) {
-		a.enqueueJob(JobRequest{Kind: "posters", SingleListID: 1})
-		w.WriteHeader(http.StatusAccepted)
-	})
-
-	mux.HandleFunc("GET /api/poster/artwork", func(w http.ResponseWriter, r *http.Request) {
-		listID, _ := strconv.Atoi(r.URL.Query().Get("list_id"))
-		shuffle := r.URL.Query().Get("shuffle") == "1" || r.URL.Query().Get("shuffle") == "true"
-		source := strings.TrimSpace(r.URL.Query().Get("source"))
-		genre := strings.TrimSpace(r.URL.Query().Get("genre"))
-		if genre == "" && strings.HasPrefix(strings.ToLower(source), "genre:") {
-			genre = strings.TrimSpace(source[len("genre:"):])
-		}
-
-		var allURLs []string
-		if genre != "" {
-			if a.tmdbAPIKey() == "" {
-				http.Error(w, "TMDB API key is not configured", http.StatusBadRequest)
-				return
-			}
-			var err error
-			allURLs, err = a.collectTMDBGenreTextlessArtworkURLs(r.Context(), genre, shuffle)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadGateway)
-				return
-			}
-		} else {
-			a.mu.RLock()
-			var meta MDBListMeta
-			var hasMeta bool
-			for _, cl := range a.state.CachedLists {
-				if cl.ID == listID {
-					meta = cl
-					hasMeta = true
-					break
-				}
-			}
-			rule := a.state.Rules[listID]
-			colID := ""
-			if rule != nil {
-				colID = rule.SiloCollectionID
-			}
-			a.mu.RUnlock()
-
-			allURLs = a.collectListArtworkURLs(r.Context(), listID, meta, hasMeta, colID, shuffle)
-		}
-
-		total := len(allURLs)
-		urls := allURLs
-		if len(urls) > 18 {
-			urls = urls[:18]
-		}
-		if urls == nil {
-			urls = []string{}
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"urls":  urls,
-			"total": total,
-		})
-	})
-
-	mux.HandleFunc("POST /api/poster/extract-colors", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			URL string `json:"url"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, "invalid request body", http.StatusBadRequest)
-			return
-		}
-		primary, secondary, err := a.ExtractColorsFromImageURL(r.Context(), body.URL)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"primary_color":   primary,
-			"secondary_color": secondary,
-		})
-	})
-
-	mux.HandleFunc("DELETE /api/poster", func(w http.ResponseWriter, r *http.Request) {
-		listID, err := strconv.Atoi(r.URL.Query().Get("list_id"))
-		if err != nil || listID == 0 {
-			http.Error(w, "invalid list_id", http.StatusBadRequest)
-			return
-		}
-		a.mu.RLock()
-		rule := a.state.Rules[listID]
-		colID := ""
-		if rule != nil {
-			colID = rule.SiloCollectionID
-		}
-		a.mu.RUnlock()
-
-		if colID != "" {
-			if err := a.DeleteCollectionPoster(r.Context(), colID); err != nil {
-				http.Error(w, err.Error(), http.StatusBadGateway)
-				return
-			}
-		}
-
-		if a.isDryRunMode() {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-
-		a.mu.Lock()
-		if r := a.state.Rules[listID]; r != nil {
-			r.LastPosterHash = ""
-			r.PendingPosterPush = false
-			r.SiloPosterIsCollage = true
-			_ = a.saveStateLocked()
-		}
-		a.cacheEpoch++
-		a.mu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
-	})
-
-	mux.HandleFunc("PUT /api/tmdb/settings", func(w http.ResponseWriter, r *http.Request) {
-		var incoming TMDBBackdropSettings
-		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		normalized := normalizeTMDBBackdropSettings(incoming)
-		a.mu.Lock()
-		a.state.TMDBSettings = normalized
-		err := a.saveStateLocked()
-		a.mu.Unlock()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated TMDB backdrop settings (interval=%ds, fade=%ds, ken_burns=%s)", normalized.SlideIntervalSec, normalized.FadeDurationSec, normalized.KenBurnsMode), "")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":            true,
-			"tmdb_settings": normalized,
-		})
-	})
 
 	mux.HandleFunc("POST /api/credentials/validate", func(w http.ResponseWriter, r *http.Request) {
 		creds, checkedAt := a.ValidateAllCredentials(r.Context())
@@ -1789,104 +873,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		})
 	})
 
-	mux.HandleFunc("POST /api/tmdb/backdrops/refresh", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isTMDBValid() {
-			http.Error(w, "TMDB API key is not configured or invalid", http.StatusBadRequest)
-			return
-		}
-		backdrops, err := a.ForceRefreshHeroBackdrops(r.Context())
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":             true,
-			"hero_backdrops": backdrops,
-			"count":          len(backdrops),
-		})
-	})
 
-	mux.HandleFunc("GET /api/tmdb/search", func(w http.ResponseWriter, r *http.Request) {
-		if a.tmdbAPIKey() == "" {
-			http.Error(w, "TMDB API key is not configured", http.StatusBadRequest)
-			return
-		}
-		mediaType := strings.TrimSpace(r.URL.Query().Get("type"))
-		q := strings.TrimSpace(r.URL.Query().Get("q"))
-		results, err := a.SearchTMDBTitles(r.Context(), mediaType, q)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if results == nil {
-			results = []TMDBSearchResult{}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"results": results,
-		})
-	})
-
-	mux.HandleFunc("GET /api/tmdb/title-posters", func(w http.ResponseWriter, r *http.Request) {
-		if a.tmdbAPIKey() == "" {
-			http.Error(w, "TMDB API key is not configured", http.StatusBadRequest)
-			return
-		}
-		mediaType := strings.TrimSpace(r.URL.Query().Get("type"))
-		tmdbID, err := strconv.Atoi(r.URL.Query().Get("tmdb_id"))
-		if err != nil || tmdbID <= 0 {
-			http.Error(w, "invalid tmdb_id", http.StatusBadRequest)
-			return
-		}
-		shuffle := r.URL.Query().Get("shuffle") == "1" || r.URL.Query().Get("shuffle") == "true"
-
-		allURLs, err := a.GetTMDBTitlePosters(r.Context(), mediaType, tmdbID, shuffle)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		total := len(allURLs)
-		urls := allURLs
-		if len(urls) > 18 {
-			urls = urls[:18]
-		}
-		if urls == nil {
-			urls = []string{}
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"urls":  urls,
-			"total": total,
-		})
-	})
-
-	mux.HandleFunc("GET /api/poster/emojis", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"emojis": GetPosterEmojiCatalog(),
-		})
-	})
-
-	mux.HandleFunc("GET /api/poster/emoji", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query().Get("code")
-		if q == "" {
-			q = r.URL.Query().Get("emoji")
-		}
-		pngBytes, ok := getEmojiPNGBytes(q)
-		if !ok {
-			http.Error(w, "emoji not found", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "image/png")
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		_, _ = w.Write(pngBytes)
-	})
+	a.registerStudioTMDBRoutes(mux)
 
 	return mux
 }

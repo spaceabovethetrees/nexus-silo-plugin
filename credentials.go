@@ -303,6 +303,7 @@ func (a *App) purgeTMDBCaches() {
 
 	a.tmdbTextlessMu.Lock()
 	a.tmdbTextlessCache = make(map[string]tmdbTextlessEntry)
+	a.tmdbTextlessOrder = nil
 	a.tmdbTextlessMu.Unlock()
 
 	a.tmdbGenreMu.Lock()
@@ -316,6 +317,7 @@ func (a *App) purgeTMDBCaches() {
 
 	a.tmdbTitlePostersMu.Lock()
 	a.tmdbTitlePostersCache = make(map[string]tmdbTitlePostersEntry)
+	a.tmdbTitlePostersOrder = nil
 	a.tmdbTitlePostersMu.Unlock()
 
 	a.tmdbTVAirMu.Lock()
@@ -324,6 +326,7 @@ func (a *App) purgeTMDBCaches() {
 
 	a.artworkImgMu.Lock()
 	a.artworkImgCache = make(map[string][]byte)
+	a.artworkImgOrder = nil
 	a.artworkImgMu.Unlock()
 }
 

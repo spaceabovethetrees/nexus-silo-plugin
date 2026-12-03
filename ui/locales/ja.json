@@ -1,8 +1,7 @@
 {
   "back": "← Silo に戻る",
-  "refresh": "↻ MDBList を更新",
+  "refresh": "今すぐ更新",
   "syncAll": "有効なリストを同期",
-  "setupNotice": "<em>管理 → 連携 → プラグイン → Nexus</em> で <strong>MDBList API Key （必須）</strong> と <strong>Silo Admin API Key （必須）</strong> を入力し、<strong>MDBList からリストを更新</strong>をクリックしてください。",
   "plan": "MDBList プラン",
   "reset": "リセット日時",
   "remaining": "残り",

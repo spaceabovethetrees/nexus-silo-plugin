@@ -1,8 +1,7 @@
 {
   "back": "← Silo로 돌아가기",
-  "refresh": "↻ MDBList 새로고침",
+  "refresh": "지금 새로고침",
   "syncAll": "활성 목록 동기화",
-  "setupNotice": "<em>관리 → 연동 → 플러그인 → Nexus</em>에서 <strong>MDBList API Key (필수)</strong>와 <strong>Silo Admin API Key (필수)</strong>를 입력한 후 <strong>MDBList에서 목록 새로고침</strong>을 클릭하세요.",
   "plan": "MDBList 플랜",
   "reset": "초기화 시간",
   "remaining": "남음",

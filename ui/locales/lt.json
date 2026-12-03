@@ -1,8 +1,7 @@
 {
   "back": "← Grįžti į Silo",
-  "refresh": "↻ Atnaujinti MDBList",
+  "refresh": "Atnaujinti dabar",
   "syncAll": "Sinchronizuoti aktyvius",
-  "setupNotice": "Įveskite savo <strong>MDBList API Key (Privaloma)</strong> ir <strong>Silo Admin API Key (Privaloma)</strong> skiltyje <em>Administravimas → Integracijos → Įskiepiai → Nexus</em> ir spustelėkite <strong>Atnaujinti sąrašus iš MDBList</strong>.",
   "plan": "MDBList planas",
   "reset": "Atsinaujina",
   "remaining": "liko",

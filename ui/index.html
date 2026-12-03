@@ -152,7 +152,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./css/tokens-base.css" />
+  <link rel="stylesheet" href="./css/dashboard-cards.css" />
+  <link rel="stylesheet" href="./css/settings-studio.css" />
+  <link rel="stylesheet" href="./css/automate.css" />
 </head>
 <body onclick="closeAllDropdowns(event)">
   <div id="heroBackdrop" class="hero-backdrop" aria-hidden="true">
@@ -198,8 +201,6 @@
         <button id="btnMasterSettings" type="button" class="settings-btn" onclick="openMasterSettingsModal()">Settings</button>
       </div>
     </div>
-
-    <div id="setupNotice" class="notice" style="display:none;"></div>
 
     <!-- Personal MDBList Account Overview (Static Always-Visible Dashboard Blocks) -->
     <section id="personalOverview" class="personal-overview" aria-label="MDBList Account Overview"></section>
@@ -438,7 +439,7 @@
                   </div>
                   <p id="generalRefreshMdblistDesc" class="general-card-desc">Fetch your latest lists, Watchlist, account stats, and achievements from MDBList.</p>
                 </div>
-                <button type="button" id="btnRefresh" class="sm" onclick="refreshLists()">Refresh MDBList</button>
+                <button type="button" id="btnRefresh" class="primary sm" onclick="refreshLists()">Refresh Now</button>
               </div>
             </div>
 
@@ -1374,7 +1375,7 @@
             <div class="master-panel-head whatsnew-panel-head">
               <div class="release-notes-title-row">
                 <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.3</span>
+                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.4</span>
               </div>
               <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
@@ -1436,7 +1437,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.3</span>
+                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.4</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>
@@ -1756,6 +1757,11 @@
   <!-- Floating Emoji Picker Popup -->
   <div id="emojiPickerPopover" class="emoji-picker-popover hidden" role="dialog" aria-label="Emoji picker" onclick="event.stopPropagation()"></div>
 
-  <script src="./app.js"></script>
+  <script src="./js/core-state-session.js"></script>
+  <script src="./js/dashboard-status-cards.js"></script>
+  <script src="./js/discover-backdrop.js"></script>
+  <script src="./js/poster-studio.js"></script>
+  <script src="./js/automate-ui.js"></script>
+  <script src="./js/settings-logs-init.js"></script>
 </body>
 </html>

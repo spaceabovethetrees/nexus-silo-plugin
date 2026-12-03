@@ -1,8 +1,7 @@
 {
   "back": "← Retour à Silo",
-  "refresh": "↻ Actualiser MDBList",
+  "refresh": "Actualiser",
   "syncAll": "Synchroniser les actives",
-  "setupNotice": "Saisissez votre <strong>clé API MDBList (Requis)</strong> et votre <strong>clé API Admin Silo (Requis)</strong> dans <em>Administration → Intégrations → Plugins → Nexus</em>, puis cliquez sur <strong>Actualiser les listes MDBList</strong>.",
   "plan": "Forfait MDBList",
   "reset": "Réinitialisation",
   "remaining": "restants",

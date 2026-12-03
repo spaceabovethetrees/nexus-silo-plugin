@@ -1,8 +1,7 @@
 {
   "back": "← Quay lại Silo",
-  "refresh": "↻ Làm mới MDBList",
+  "refresh": "Làm mới ngay",
   "syncAll": "Đồng bộ danh sách đang bật",
-  "setupNotice": "Nhập <strong>MDBList API Key (Bắt buộc)</strong> và <strong>Silo Admin API Key (Bắt buộc)</strong> trong mục <em>Quản trị → Tích hợp → Plugin → Nexus</em>, sau đó nhấp <strong>Làm mới danh sách từ MDBList</strong>.",
   "plan": "Gói MDBList",
   "reset": "Đặt lại",
   "remaining": "còn lại",

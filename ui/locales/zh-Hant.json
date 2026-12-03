@@ -1,8 +1,7 @@
 {
   "back": "← 返回 Silo",
-  "refresh": "↻ 重新整理 MDBList",
+  "refresh": "立即重新整理",
   "syncAll": "同步已啟用清單",
-  "setupNotice": "請在 <em>管理 → 整合 → 外掛程式 → Nexus</em> 中輸入您的 <strong>MDBList API Key （必填）</strong> 與 <strong>Silo Admin API Key （必填）</strong>，然後點擊 <strong>從 MDBList 重新整理清單</strong>。",
   "plan": "MDBList 方案",
   "reset": "重設時間",
   "remaining": "剩餘",

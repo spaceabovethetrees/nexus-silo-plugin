@@ -1,0 +1,1290 @@
+// --- Embedded Release Notes Modal (English-only) ---
+
+function formatChangelogInline(raw, depth = 0) {
+  const s = String(raw || "");
+  if (depth > 3) return escapeHtml(s);
+  const re = /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|\*\*([^*\n]+)\*\*|(^|[^A-Za-z0-9_/#&])#(\d+)\b/g;
+  let out = "";
+  let lastIdx = 0;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (m.index > lastIdx) {
+      out += escapeHtml(s.slice(lastIdx, m.index));
+    }
+    if (m[1] !== undefined) {
+      out += `<code>${escapeHtml(m[1])}</code>`;
+    } else if (m[2] !== undefined && m[3] !== undefined) {
+      out += `<a class="rn-link" href="${escapeHtml(m[3])}" target="_blank" rel="noopener noreferrer">${escapeHtml(m[2])}</a>`;
+    } else if (m[4] !== undefined) {
+      out += `<strong>${formatChangelogInline(m[4], depth + 1)}</strong>`;
+    } else if (m[6] !== undefined) {
+      const lead = m[5] || "";
+      const num = m[6];
+      out += `${escapeHtml(lead)}<a class="rn-link" href="https://github.com/spaceabovethetrees/nexus-silo-plugin/issues/${num}" target="_blank" rel="noopener noreferrer">#${num}</a>`;
+    }
+    lastIdx = re.lastIndex;
+  }
+  if (lastIdx < s.length) {
+    out += escapeHtml(s.slice(lastIdx));
+  }
+  return out;
+}
+
+function parseChangelogSections(md) {
+  const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+  const sections = [];
+  let current = null;
+  for (const line of lines) {
+    const hm = line.match(/^##\s+\[([^\]]+)\](.*)$/);
+    if (hm) {
+      if (current) sections.push(current);
+      current = { tag: hm[1].trim(), meta: hm[2].trim(), lines: [] };
+      continue;
+    }
+    if (current) current.lines.push(line);
+  }
+  if (current) sections.push(current);
+
+  return sections.filter(sec => {
+    if (/^unreleased$/i.test(sec.tag)) {
+      const cleanLines = sec.lines.join("\n").replace(/<!--[\s\S]*?-->/g, "").split("\n");
+      return cleanLines.some(l => /^\s*[-*]\s+\S/.test(l));
+    }
+    return true;
+  });
+}
+
+function renderReleaseNotes(md) {
+  const sections = parseChangelogSections(md);
+  if (sections.length === 0) {
+    return `<div class="rn-empty">No release notes available.</div>`;
+  }
+
+  let firstReleasedAssigned = false;
+  return sections.map(sec => {
+    const isUnreleased = /^unreleased$/i.test(sec.tag);
+    const metaClean = sec.meta.replace(/^\s*[-–—]\s*/, "").trim();
+    const dateMatch = metaClean.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+    const dateStr = dateMatch ? dateMatch[1] : "";
+    let label = metaClean.replace(/\b\d{4}-\d{2}-\d{2}\b/, "").replace(/^\s*[-–—]\s*/, "").trim();
+    if (label.startsWith("(") && label.endsWith(")")) {
+      label = label.slice(1, -1).trim();
+    }
+
+    const pills = [];
+    if (isUnreleased) {
+      pills.push(`<span class="rn-pill upcoming">Upcoming</span>`);
+    } else {
+      if (!firstReleasedAssigned) {
+        pills.push(`<span class="rn-pill latest">Latest</span>`);
+        firstReleasedAssigned = true;
+      }
+      if (label) {
+        pills.push(`<span class="rn-pill">${escapeHtml(label)}</span>`);
+      }
+    }
+
+    const bodyLines = sec.lines.join("\n").replace(/<!--[\s\S]*?-->/g, "").split("\n");
+    const chunks = [];
+    let inList = false;
+    const closeList = () => {
+      if (inList) {
+        chunks.push("</ul>");
+        inList = false;
+      }
+    };
+
+    for (const rawLine of bodyLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        closeList();
+        continue;
+      }
+      const subMatch = trimmed.match(/^###\s+(.+)$/);
+      if (subMatch) {
+        closeList();
+        chunks.push(`<h4 class="rn-section-title">${escapeHtml(subMatch[1].trim())}</h4>`);
+        continue;
+      }
+      const bulletMatch = trimmed.match(/^[-*]\s+(.+)$/);
+      if (bulletMatch) {
+        if (!inList) {
+          chunks.push('<ul class="rn-list">');
+          inList = true;
+        }
+        chunks.push(`<li>${formatChangelogInline(bulletMatch[1])}</li>`);
+        continue;
+      }
+      closeList();
+      chunks.push(`<p class="rn-overview">${formatChangelogInline(trimmed)}</p>`);
+    }
+    closeList();
+
+    const verLabel = isUnreleased ? "Unreleased" : `v${sec.tag.replace(/^v/i, "")}`;
+    return `
+      <section class="rn-release">
+        <div class="rn-release-head">
+          <span class="rn-release-ver">${escapeHtml(verLabel)}</span>
+          ${pills.join("")}
+          ${dateStr ? `<span class="rn-release-date">${escapeHtml(dateStr)}</span>` : ""}
+        </div>
+        ${chunks.join("")}
+      </section>
+    `;
+  }).join("");
+}
+
+let whatsNewLoadedVersion = "";
+
+async function loadWhatsNewSection() {
+  const bodyEl = document.getElementById("whatsNewBody");
+  const badgeEl = document.getElementById("whatsNewVersionBadge");
+  if (!bodyEl) return;
+
+  const activeVer = state.plugin_version ? `v${String(state.plugin_version).replace(/^v/i, "")}` : "";
+  if (badgeEl) {
+    badgeEl.textContent = activeVer;
+    badgeEl.style.display = activeVer ? "inline-flex" : "none";
+  }
+
+  if (whatsNewLoadedVersion && whatsNewLoadedVersion === activeVer && bodyEl.innerHTML.trim() && !bodyEl.querySelector(".rn-empty")) {
+    return;
+  }
+
+  bodyEl.innerHTML = `<div class="rn-empty">${spinnerHTML()} Loading release notes...</div>`;
+  try {
+    const res = await apiFetch("api/changelog");
+    if (!res.ok) {
+      bodyEl.innerHTML = `<div class="rn-empty">Failed to load release notes (HTTP ${escapeHtml(res.status)}).</div>`;
+      return;
+    }
+    const data = await res.json();
+    const resolvedVer = data && data.version ? `v${String(data.version).replace(/^v/i, "")}` : activeVer;
+    if (badgeEl && resolvedVer) {
+      badgeEl.textContent = resolvedVer;
+      badgeEl.style.display = "inline-flex";
+    }
+    whatsNewLoadedVersion = resolvedVer;
+    bodyEl.innerHTML = renderReleaseNotes(data && data.markdown ? data.markdown : "");
+  } catch (_) {
+    bodyEl.innerHTML = `<div class="rn-empty">Failed to load release notes.</div>`;
+  }
+}
+
+
+const CORE_LOG_MODULES = ["SYNC", "AUTOMATE", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG"];
+
+function populateLogModuleFilter() {
+  const msel = document.getElementById("logModuleFilter");
+  if (!msel) return;
+  const prev = msel.value || "ALL";
+  const mods = new Set(CORE_LOG_MODULES);
+  for (const e of logEntries) {
+    const m = String(e.module || e.category || "").trim().toUpperCase();
+    if (m) mods.add(m);
+  }
+  const ordered = Array.from(mods).sort((a, b) => {
+    const ia = CORE_LOG_MODULES.indexOf(a);
+    const ib = CORE_LOG_MODULES.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+  msel.innerHTML = `<option value="ALL">${escapeHtml(t("logFilterModuleAll"))}</option>` +
+    ordered.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+  msel.value = mods.has(prev) ? prev : "ALL";
+}
+
+function updateLogRunFilterChip() {
+  const chip = document.getElementById("logRunFilterChip");
+  const lbl = document.getElementById("logRunFilterLabel");
+  if (!chip || !lbl) return;
+  if (!activeLogRunId) {
+    chip.classList.add("hidden");
+    lbl.textContent = "";
+  } else {
+    chip.classList.remove("hidden");
+    lbl.textContent = t("logRunFilterPrefix", { runId: activeLogRunId });
+  }
+}
+
+function filterLogsByRunId(runId) {
+  activeLogRunId = String(runId || "").trim();
+  updateLogRunFilterChip();
+  renderLogs();
+}
+
+function clearLogRunFilter() {
+  activeLogRunId = "";
+  updateLogRunFilterChip();
+  renderLogs();
+}
+
+async function loadLogs() {
+  const res = await apiFetch("api/logs");
+  if (!res.ok) return;
+  const data = await res.json();
+  logEntries = (data.entries || []).slice().reverse();
+  populateLogModuleFilter();
+  renderLogs();
+}
+
+function renderLogs() {
+  const lvl = document.getElementById("logLevelFilter").value;
+  const modSel = document.getElementById("logModuleFilter")?.value || "ALL";
+  const q = document.getElementById("logSearchInput").value.toLowerCase();
+  const filtered = logEntries.filter(e => {
+    const mod = String(e.module || e.category || "").toUpperCase();
+    if (lvl !== "ALL" && e.level !== lvl) return false;
+    if (modSel !== "ALL" && mod !== modSel) return false;
+    if (activeLogRunId && String(e.run_id || "") !== activeLogRunId) return false;
+    if (q) {
+      const metaStr = e.meta ? JSON.stringify(e.meta).toLowerCase() : "";
+      const hit =
+        String(e.message || "").toLowerCase().includes(q) ||
+        String(e.details || "").toLowerCase().includes(q) ||
+        mod.toLowerCase().includes(q) ||
+        String(e.run_id || "").toLowerCase().includes(q) ||
+        String(e.step || "").toLowerCase().includes(q) ||
+        metaStr.includes(q);
+      if (!hit) return false;
+    }
+    return true;
+  });
+  document.getElementById("logCountInfo").textContent = `${filtered.length} / ${logEntries.length}`;
+  const stream = document.getElementById("logStream");
+  if (filtered.length === 0) {
+    stream.innerHTML = `<div class="muted-empty-inline">${escapeHtml(t("logEmpty"))}</div>`;
+    return;
+  }
+  stream.innerHTML = filtered.map(e => {
+    const mod = String(e.module || e.category || "SYSTEM").toUpperCase();
+    const runBadge = e.run_id
+      ? `<button type="button" class="log-run-badge" onclick="filterLogsByRunId(this.dataset.runId)" data-run-id="${escapeHtml(e.run_id)}">${escapeHtml(e.run_id)}</button>`
+      : "";
+    const stepBadge = e.step
+      ? `<span class="log-step">${escapeHtml(e.step)}</span>`
+      : "";
+    const durBadge = typeof e.duration_ms === "number" && e.duration_ms > 0
+      ? `<span class="log-dur-badge">${e.duration_ms}ms</span>`
+      : "";
+    const dryBadge = e.dry_run
+      ? `<span class="log-dry-badge">${escapeHtml(t("logDryRunBadge"))}</span>`
+      : "";
+    const metaLine = e.meta && Object.keys(e.meta).length > 0
+      ? `<span class="log-meta-line">${escapeHtml(JSON.stringify(e.meta))}</span>`
+      : "";
+    return `
+      <div class="log-row">
+        <div class="log-row-head">
+          <span class="log-ts">${escapeHtml((e.timestamp || "").replace("T", " ").replace("Z", " UTC"))}</span>
+          <span class="log-lvl ${escapeHtml(e.level)}">${escapeHtml(e.level)}</span>
+          <span class="log-mod">${escapeHtml(mod)}</span>
+          ${stepBadge}
+          ${runBadge}
+          ${durBadge}
+          ${dryBadge}
+        </div>
+        <div class="log-msg">${escapeHtml(e.message)}${e.details ? `<span class="log-det">${escapeHtml(e.details)}</span>` : ""}${metaLine}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function clearLogs() {
+  activeLogRunId = "";
+  updateLogRunFilterChip();
+  await apiFetch("api/logs", { method: "DELETE" });
+  await loadLogs();
+}
+
+function exportLogs(fmt) {
+  const ordered = logEntries.slice().reverse();
+  let content = "";
+  let mime = "text/plain;charset=utf-8";
+  let ext = "log";
+  if (fmt === "json") {
+    content = JSON.stringify(ordered, null, 2);
+    mime = "application/json;charset=utf-8";
+    ext = "json";
+  } else {
+    content = ordered.map(e => {
+      const mod = e.module || e.category || "SYSTEM";
+      const runPart = e.run_id ? ` [run=${e.run_id}]` : "";
+      const stepPart = e.step ? ` [step=${e.step}]` : "";
+      const durPart = e.duration_ms > 0 ? ` [${e.duration_ms}ms]` : "";
+      const dryPart = e.dry_run ? " [DRY-RUN]" : "";
+      return `${e.timestamp} [${e.level}] [${mod}]${runPart}${stepPart}${durPart}${dryPart} ${e.message}${e.details ? " | " + e.details : ""}`;
+    }).join("\n");
+  }
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `nexus-${new Date().toISOString().slice(0, 10)}.${ext}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+
+function populateGracePeriodSelectOptions() {
+  const sel = document.getElementById("watchedGraceSelect");
+  if (!sel) return;
+  const prev = sel.value;
+  const opts = [
+    ["0", t("automateGraceInstant")],
+    ["5", t("automateGraceMinutes", { count: 5 })],
+    ["10", t("automateGraceMinutes", { count: 10 })],
+    ["15", t("automateGraceMinutes", { count: 15 })],
+    ["20", t("automateGraceMinutes", { count: 20 })],
+    ["30", t("automateGraceMinutes", { count: 30 })],
+    ["45", t("automateGraceMinutes", { count: 45 })],
+    ["60", t("automateGraceHour1")],
+    ["120", t("automateGraceHours", { count: 2 })],
+    ["180", t("automateGraceHours", { count: 3 })],
+    ["360", t("automateGraceHours", { count: 6 })],
+    ["720", t("automateGraceHours", { count: 12 })],
+    ["1440", t("automateGraceHours", { count: 24 })],
+    ["2880", t("automateGraceHours", { count: 48 })],
+    ["4320", t("automateGraceHours", { count: 72 })]
+  ];
+  sel.innerHTML = opts.map(([val, lbl]) => `<option value="${val}">${escapeHtml(lbl)}</option>`).join("");
+  if (prev !== "" && opts.some(([v]) => v === prev)) {
+    sel.value = prev;
+  }
+}
+
+function getAllIANATimezones() {
+  const fallback = [
+    "UTC", "Africa/Cairo", "Africa/Johannesburg", "America/Anchorage", "America/Argentina/Buenos_Aires",
+    "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Mexico_City", "America/New_York",
+    "America/Phoenix", "America/Sao_Paulo", "America/Toronto", "Asia/Bangkok", "Asia/Dubai", "Asia/Hong_Kong",
+    "Asia/Kolkata", "Asia/Seoul", "Asia/Shanghai", "Asia/Singapore", "Asia/Tokyo", "Australia/Melbourne",
+    "Australia/Sydney", "Europe/Amsterdam", "Europe/Athens", "Europe/Berlin", "Europe/Brussels",
+    "Europe/Copenhagen", "Europe/Dublin", "Europe/Helsinki", "Europe/Istanbul", "Europe/Lisbon",
+    "Europe/London", "Europe/Madrid", "Europe/Oslo", "Europe/Paris", "Europe/Prague", "Europe/Rome",
+    "Europe/Stockholm", "Europe/Vienna", "Europe/Warsaw", "Europe/Zurich", "Pacific/Auckland", "Pacific/Honolulu"
+  ];
+  try {
+    if (typeof Intl.supportedValuesOf === "function") {
+      const list = Intl.supportedValuesOf("timeZone");
+      if (Array.isArray(list) && list.length > 0) return list;
+    }
+  } catch (_) {}
+  return fallback;
+}
+
+function populateTimezoneDropdown(selectedTz) {
+  const sel = document.getElementById("dtTimezoneSelect");
+  if (!sel) return;
+  let browserTz = "";
+  try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) {}
+  const autoLabel = browserTz ? `${t("dtTimezoneAuto")} (${browserTz})` : t("dtTimezoneAuto");
+  const zones = getAllIANATimezones();
+  const cur = String(selectedTz || "auto").trim() || "auto";
+  const opts = [`<option value="auto" ${cur === "auto" ? "selected" : ""}>${escapeHtml(autoLabel)}</option>`];
+  const seen = new Set(["auto"]);
+  if (cur !== "auto" && !zones.includes(cur)) {
+    zones.unshift(cur);
+  }
+  for (const z of zones) {
+    if (seen.has(z)) continue;
+    seen.add(z);
+    opts.push(`<option value="${escapeHtml(z)}" ${cur === z ? "selected" : ""}>${escapeHtml(z.replace(/_/g, " "))}</option>`);
+  }
+  sel.innerHTML = opts.join("");
+}
+
+function readDateTimeSettingsFromUI() {
+  return normalizeDateTimeSettingsClient({
+    timezone: document.getElementById("dtTimezoneSelect")?.value || "auto",
+    first_day_of_week: document.getElementById("dtFirstDaySelect")?.value || "monday",
+    time_format: document.getElementById("dtTimeFormatSelect")?.value || "24h",
+    short_date_format: document.getElementById("dtShortDateSelect")?.value || "DD/MM/YYYY",
+    long_date_format: document.getElementById("dtLongDateSelect")?.value || "dddd, D MMMM, YYYY",
+    show_relative_dates: Boolean(document.getElementById("dtShowRelativeChk")?.checked)
+  });
+}
+
+function renderDateTimePreview() {
+  const dt = dateTimeDraft ? normalizeDateTimeSettingsClient(dateTimeDraft) : getEffectiveDateTimeSettings();
+  const nowIso = new Date().toISOString();
+  const tzBadge = document.getElementById("dtPreviewTzBadge");
+  if (tzBadge) {
+    let browserTz = "";
+    try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) {}
+    tzBadge.textContent = dt.timezone === "auto"
+      ? (browserTz ? `${t("dtTimezoneAuto")} (${browserTz})` : t("dtTimezoneAuto"))
+      : dt.timezone;
+  }
+  setTextById("dtPreviewShortVal", formatNexusDateTime(nowIso, { mode: "datetime", settings: dt }));
+  setTextById("dtPreviewLongVal", formatNexusDateTime(nowIso, { mode: "longdate", settings: dt }));
+  const qStart = state?.automate_config?.pause_start_local || "15:00";
+  const qEnd = state?.automate_config?.pause_end_local || "00:00";
+  setTextById("dtPreviewQuietVal", `${formatNexusTimeHHMM(qStart, dt)} – ${formatNexusTimeHHMM(qEnd, dt)}`);
+}
+
+function populateDateTimeSettingsUI() {
+  const dt = getEffectiveDateTimeSettings();
+  populateTimezoneDropdown(dt.timezone);
+  const fDay = document.getElementById("dtFirstDaySelect");
+  if (fDay) fDay.value = dt.first_day_of_week;
+  const tFmt = document.getElementById("dtTimeFormatSelect");
+  if (tFmt) tFmt.value = dt.time_format;
+  const sFmt = document.getElementById("dtShortDateSelect");
+  if (sFmt) sFmt.value = dt.short_date_format;
+  const lFmt = document.getElementById("dtLongDateSelect");
+  if (lFmt) lFmt.value = dt.long_date_format;
+  const relChk = document.getElementById("dtShowRelativeChk");
+  if (relChk) relChk.checked = dt.show_relative_dates !== false;
+  renderDateTimePreview();
+}
+
+function onDateTimeInputChange() {
+  dateTimeDraft = readDateTimeSettingsFromUI();
+  dateTimeDirty = true;
+  renderDateTimePreview();
+}
+
+function refreshAllVisibleTimestamps() {
+  renderKPIs();
+  renderPersonalOverview();
+  renderSchedulerPanel();
+  renderStatusPanel();
+  renderAutomateToolbarStatusBadges();
+  renderAutomateLastRunSummary();
+  if (activeAutomateSubTab === "history") renderAutomateHistoryTab();
+  if (activeAutomateSubTab === "lab") renderAutomateLabTab();
+}
+
+function applyMasterSettingsTranslations() {
+  setTextById("masterTabGeneral", t("masterTabGeneral"));
+  setTextById("masterTabDateTime", t("masterTabDateTime"));
+  setTextById("masterTabUiLanguage", t("masterTabUiLanguage"));
+  setTextById("masterTabPoster", t("masterTabPoster"));
+  setTextById("masterTabProviders", t("masterTabProviders"));
+  setTextById("masterTabAutomate", t("masterTabAutomate"));
+  setTextById("masterTabScheduler", t("masterTabScheduler"));
+  setTextById("masterTabStatus", t("masterTabStatus"));
+  setTextById("masterTabLogs", t("masterTabLogs"));
+  setTextById("masterTabWhatsNew", t("masterTabWhatsNew"));
+  setTextById("masterTabGithub", t("masterTabGithub"));
+  setTextById("masterTabAbout", t("masterTabAbout"));
+
+  setTextById("generalPanelTitle", t("generalPanelTitle"));
+  setTextById("generalPanelSub", t("generalPanelSub"));
+  setTextById("generalDebugSimulateTitle", t("generalDebugSimulateTitle"));
+  setTextById("generalDebugSimulateDesc", t("generalDebugSimulateDesc"));
+  setTextById("generalSyncActiveTitle", t("generalSyncActiveTitle"));
+  setTextById("generalSyncActiveDesc", t("generalSyncActiveDesc"));
+  setTextById("btnSyncAll", t("generalSyncNowBtn"));
+  setTextById("generalRefreshMdblistTitle", t("generalRefreshMdblistTitle"));
+  setTextById("generalRefreshMdblistDesc", t("generalRefreshMdblistDesc"));
+  setTextById("btnRefresh", t("refresh"));
+  setTextById("lblAutoEvent", t("generalAutoSyncTitle"));
+  setTextById("generalAutoEventDesc", t("generalAutoSyncDesc"));
+  setTextById("generalDebugTitle", t("generalDebugTitle"));
+  setTextById("generalDebugDesc", t("generalDebugDesc"));
+  setTextById("generalDryRunTitle", t("generalDryRunTitle"));
+  setTextById("generalDryRunDesc", t("generalDryRunDesc"));
+
+  setTextById("dateTimePanelTitle", t("dateTimePanelTitle"));
+  setTextById("dateTimePanelSub", t("dateTimePanelSub"));
+  setTextById("dtPreviewTitle", t("dtPreviewTitle"));
+  setTextById("dtPreviewShortLbl", t("dtPreviewShortLbl"));
+  setTextById("dtPreviewLongLbl", t("dtPreviewLongLbl"));
+  setTextById("dtPreviewQuietLbl", t("dtPreviewQuietLbl"));
+  setTextById("lblDtTimezone", t("dtTimezoneLbl"));
+  setTextById("lblDtFirstDay", t("dtFirstDayLbl"));
+  setTextById("optDtMonday", t("dtMonday"));
+  setTextById("optDtSunday", t("dtSunday"));
+  setTextById("lblDtTimeFormat", t("dtTimeFormatLbl"));
+  setTextById("optDtTime24h", t("dtTime24hOpt"));
+  setTextById("optDtTime12h", t("dtTime12hOpt"));
+  setTextById("lblDtShortDate", t("dtShortDateLbl"));
+  setTextById("lblDtLongDate", t("dtLongDateLbl"));
+  setTextById("lblDtRelativeDates", t("dtRelativeLbl"));
+  setTextById("dtShowRelativeDesc", t("dtRelativeDesc"));
+  setTextById("dtTimezoneNote", t("dtTimezoneNote"));
+
+  setTextById("uiLangPanelTitle", t("uiLangPanelTitle"));
+  setTextById("uiLangPanelSub", t("uiLangPanelSub"));
+  setTextById("lblUiLanguageSelect", t("uiLangSelectLbl"));
+  setTextById("uiLangInstantHint", t("uiLangInstantHint"));
+  setTextById("uiBackdropTitle", t("uiBackdropTitle"));
+  setTextById("uiBackdropDesc", t("uiBackdropDesc"));
+  setTextById("lblUiBackdropGradient", t("uiBackdropModeGradient"));
+  setTextById("descUiBackdropGradient", t("uiBackdropModeGradientDesc"));
+  setTextById("lblUiBackdropClean", t("uiBackdropModeClean"));
+  setTextById("descUiBackdropClean", t("uiBackdropModeCleanDesc"));
+  setTextById("lblUiBackdropOff", t("uiBackdropModeOff"));
+  setTextById("descUiBackdropOff", t("uiBackdropModeOffDesc"));
+  setTextById("btnUiRefreshBackdrop", t("uiBackdropRefreshBtn"));
+
+  setTextById("providersPanelTitle", t("providersPanelTitle"));
+  setTextById("providersPanelSub", t("providersPanelSub"));
+  setTextById("providerSubTabTmdb", t("providerTabTmdb"));
+
+  setTextById("whatsNewTitle", t("whatsNewTitle"));
+  setTextById("whatsNewSub", t("whatsNewSub"));
+
+  setTextById("githubPanelTitle", t("githubPanelTitle"));
+  setTextById("githubPanelSub", t("githubPanelSub"));
+  setTextById("githubLinksTitle", t("githubLinksTitle"));
+  setTextById("githubLinksSub", t("githubLinksSub"));
+  setTextById("githubRepoLink", `${t("githubRepoBtn")} ↗`);
+  setTextById("githubBugLink", `${t("optIssueBug")} ↗`);
+  setTextById("githubFeatureLink", `${t("optIssueFeature")} ↗`);
+  setTextById("githubDiagTitle", t("githubDiagTitle"));
+  setTextById("githubDiagBadge", t("githubDiagBadge"));
+  setTextById("githubDiagDesc", t("githubDiagDesc"));
+  setTextById("btnCopyDiagnostics", t("githubCopyDiagBtn"));
+  setTextById("btnToggleLogPreview", t(isIssueLogPreviewOpen() ? "btnHideLogPreview" : "btnShowLogPreview"));
+
+  setTextById("automatePanelTitle", t("automatePanelTitle"));
+  setTextById("automatePanelSub", t("automatePanelSub"));
+  setTextById("automateSubTabLists", t("automateSubTabLists"));
+  setTextById("automateSubTabConfig", t("automateSubTabConfig"));
+  setTextById("automateSubTabHistory", t("automateSubTabHistory"));
+  setTextById("automateSubTabLab", t("automateSubTabLab"));
+  setTextById("automateDryRunTitle", t("automateDryRunTitle"));
+  setTextById("automateDryRunDesc", t("automateDryRunDesc"));
+  setTextById("automateSonarrPausedNote", t("automateSonarrPausedNote"));
+  setTextById("automateListsEmptyText", t("automateListsEmptyText"));
+  const tagBanner = document.getElementById("automateTagNotice");
+  if (tagBanner) tagBanner.innerHTML = t("automateTagNotice");
+  setTextById("radarrCardTitle", t("arrRadarrTitle"));
+  setTextById("radarrCardSub", t("arrRadarrSub"));
+  setTextById("lblRadarrEnabled", t("arrEnabledLbl"));
+  setTextById("lblRadarrUrl", t("arrUrlLbl"));
+  setTextById("lblRadarrInsecureSsl", t("arrInsecureSslLbl"));
+  setTextById("lblRadarrApiKey", t("arrApiKeyLbl"));
+  setTextById("btnRadarrClearKey", t("arrClearKeyBtn"));
+  setTextById("lblRadarrProfile", t("arrDefaultProfileLbl"));
+  setTextById("lblRadarrRoot", t("arrDefaultRootLbl"));
+  setTextById("lblRadarrGlobalLimit", t("arrGlobalMovieLimitLbl"));
+  setTextById("lblRadarrMinDisk", t("automateMinDiskLbl"));
+  setTextById("btnRadarrTest", t("arrTestConnBtn"));
+  setTextById("btnRadarrSave", t("arrSaveBtn"));
+
+  setTextById("sonarrCardTitle", t("arrSonarrTitle"));
+  setTextById("sonarrCardSub", t("arrSonarrSub"));
+  setTextById("lblSonarrEnabled", t("arrEnabledLbl"));
+  setTextById("lblSonarrUrl", t("arrUrlLbl"));
+  setTextById("lblSonarrInsecureSsl", t("arrInsecureSslLbl"));
+  setTextById("lblSonarrApiKey", t("arrApiKeyLbl"));
+  setTextById("btnSonarrClearKey", t("arrClearKeyBtn"));
+  setTextById("lblSonarrProfile", t("arrDefaultProfileLbl"));
+  setTextById("lblSonarrRoot", t("arrDefaultRootLbl"));
+  setTextById("lblSonarrGlobalLimit", t("arrGlobalShowLimitLbl"));
+  setTextById("btnSonarrTest", t("arrTestConnBtn"));
+  setTextById("btnSonarrSave", t("arrSaveBtn"));
+
+  setTextById("pacerCardTitle", t("automatePacerTitle"));
+  setTextById("pacerCardSub", t("automatePacerSub"));
+  setTextById("lblPacerSettleMinutes", t("automatePacerSettleLbl"));
+  setTextById("lblQuietHoursEnabled", t("automateQuietEnabledLbl"));
+  setTextById("lblQuietHoursStart", t("automateQuietStartLbl"));
+  setTextById("lblQuietHoursEnd", t("automateQuietEndLbl"));
+  setTextById("btnSavePacerConfig", t("automateSavePacerBtn"));
+
+  setTextById("watchedCardTitle", t("automateWatchedTitle"));
+  setTextById("watchedCardSub", t("automateWatchedSub"));
+  setTextById("lblWatchedMode", t("automateWatchedModeLbl"));
+  setTextById("lblWatchedProfile", t("automateWatchedProfileLbl"));
+  setTextById("btnRefreshSiloProfiles", t("automateRefreshProfilesBtn"));
+  setTextById("lblWatchedGrace", t("automateWatchedGraceLbl"));
+  setTextById("btnSaveWatchedConfig", t("automateSaveWatchedBtn"));
+
+  setTextById("histFilterAll", t("automateHistFilterAll"));
+  setTextById("histFilterOrdered", t("automateHistFilterOrdered"));
+  setTextById("histFilterReplaced", t("automateHistFilterReplaced"));
+  setTextById("histFilterWatched", t("automateHistFilterWatched"));
+  setTextById("histFilterWatchdog", t("automateHistFilterWatchdog"));
+  setTextById("histFilterErrors", t("automateHistFilterErrors"));
+  setTextById("histFilterLab", t("automateHistFilterLab"));
+  setTextById("btnRefreshHistory", t("automateRefreshBtn"));
+
+  setTextById("labClockTitle", t("automateLabClockTitle"));
+  setTextById("labClockDesc", t("automateLabClockDesc"));
+  setTextById("btnLabClockReset", t("automateLabClockResetBtn"));
+  setTextById("labSimTitle", t("automateLabSimTitle"));
+  setTextById("lblLabSimList", t("automateLabSimListLbl"));
+  setTextById("btnLabRunWatchdog", t("automateLabRunWatchdogBtn"));
+  setTextById("btnLabClearSimulated", t("automateLabClearSimulatedBtn"));
+  setTextById("labCleanupTitle", t("automateLabCleanupTitle"));
+  setTextById("labCleanupDesc", t("automateLabCleanupDesc"));
+  setTextById("btnLabDeleteList", t("automateLabDeleteListBtn"));
+  setTextById("btnLabDeleteAll", t("automateLabDeleteAllBtn"));
+  setTextById("labLogsTitle", t("automateLabLogsTitle"));
+  setTextById("btnLabRefreshLogs", t("automateRefreshBtn"));
+  setTextById("candidatePreviewTitle", t("automatePreviewTitle"));
+  setTextById("btnCandidatePreviewClose", t("logClose"));
+
+  setTextById("lblDisableGlobalQuota", t("automateDisableGlobalQuotaLbl"));
+  setTextById("descDisableGlobalQuota", t("automateDisableGlobalQuotaDesc"));
+  setTextById("betaDeleteTitle", t("automateDeleteTaggedBtn"));
+  setTextById("btnBetaDeleteCancel", t("cancelBtn"));
+  setTextById("betaDeleteAreYouSure", t("automateBetaAreYouSure"));
+  setTextById("betaDeleteStep2Desc", t("automateBetaDeleteStep2Desc"));
+  setTextById("btnBetaDeleteConfirm", t("automateBetaConfirmBtn"));
+
+  setTextById("schedulerPanelTitle", t("schedulerPanelTitle"));
+  setTextById("schedulerPanelSub", t("schedulerPanelSub"));
+  setTextById("schedulerTakeoverText", t("schedulerTakeoverBanner"));
+  setTextById("schedulerCardTitle", t("schedulerCardTitle"));
+  setTextById("schedulerCardDesc", t("schedulerCardDesc"));
+  setTextById("lblSchedulerInterval", t("schedulerIntervalLbl"));
+  setTextById("lblSchedulerNextRun", t("schedulerNextRunLbl"));
+  setTextById("lblSchedulerLastRun", t("schedulerLastRunLbl"));
+  setTextById("btnSchedulerSyncNow", t("schedulerSyncNowBtn"));
+
+  setTextById("statusPanelTitle", t("statusPanelTitle"));
+  setTextById("statusPanelSub", t("statusPanelSub"));
+  setTextById("statusRequiredHeading", t("statusRequiredHeading"));
+  setTextById("statusOptionalHeading", t("statusOptionalHeading"));
+
+  setTextById("tmdbPanelTitle", t("tmdbPanelTitle"));
+  setTextById("tmdbPanelSub", t("tmdbPanelSub"));
+  setTextById("tmdbKeyStatusTitle", t("tmdbKeyStatusTitle"));
+  setTextById("tmdbKeyStatusNote", t("tmdbKeyStatusNote"));
+  setTextById("btnTmdbFetchBackdrops", t("tmdbFetchBackdropsBtn"));
+  setTextById("lblTmdbSlideInterval", t("tmdbSlideIntervalLbl"));
+  setTextById("lblTmdbFadeDuration", t("tmdbFadeDurationLbl"));
+  setTextById("lblTmdbKenBurns", t("tmdbKenBurnsLbl"));
+  setTextById("tmdbKbZoomOut", t("tmdbKbZoomOut"));
+  setTextById("tmdbKbZoomIn", t("tmdbKbZoomIn"));
+  setTextById("tmdbKbOff", t("tmdbKbOff"));
+  setTextById("btnTmdbResetDefaults", t("tmdbResetDefaultsBtn"));
+
+  setTextById("aboutBrandTitle", t("aboutBrandTitle"));
+  setTextById("aboutArchNote", t("aboutArchNote"));
+  setTextById("aboutGithubLink", `${t("aboutGithubBtn")} ↗`);
+  setTextById("aboutReleaseNotesBtn", t("masterTabWhatsNew"));
+  setTextById("aboutIssuesLink", t("masterTabGithub"));
+  setTextById("aboutLicenseLbl", t("aboutLicenseLbl"));
+  setTextById("aboutLicenseText", t("aboutLicenseText"));
+  setTextById("aboutNoticeLbl", t("aboutNoticeLbl"));
+  setTextById("aboutDisclaimerText", t("aboutDisclaimerText"));
+  setTextById("aboutAckTitle", t("aboutAckTitle"));
+  setTextById("aboutAckSilo", t("aboutAckSilo"));
+  setTextById("aboutAckMdblist", t("aboutAckMdblist"));
+  setTextById("aboutAckTmdb", t("aboutAckTmdb"));
+  setTextById("aboutAckFonts", t("aboutAckFonts"));
+  setTextById("aboutAckTwemoji", t("aboutAckTwemoji"));
+  setTextById("aboutAckImaging", t("aboutAckImaging"));
+
+  populateGracePeriodSelectOptions();
+  populateAboutPanel();
+  renderGeneralPanel();
+  populateDateTimeSettingsUI();
+  renderUiBackdropControls();
+  populateTMDBSettingsUI();
+  renderStatusPanel();
+  updateMasterFooterButtons();
+}
+
+
+function updateMasterFooterButtons() {
+  const saveBtn = document.getElementById("btnMasterSettingsSave");
+  const cancelBtn = document.getElementById("btnMasterSettingsCancel");
+  const showSave = activeMasterTab === "poster" || activeMasterTab === "providers" || activeMasterTab === "datetime";
+  if (saveBtn) saveBtn.classList.toggle("hidden", !showSave);
+  if (cancelBtn) cancelBtn.textContent = showSave ? t("cancelBtn") : t("logClose");
+}
+
+function switchProviderSubTab(tab) {
+  const buttons = Array.from(document.querySelectorAll("#providersSubNav [data-provider-tab]"));
+  const validTabs = buttons.map(b => b.getAttribute("data-provider-tab")).filter(Boolean);
+  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "tmdb");
+  activeProviderSubTab = next;
+  for (const btn of buttons) {
+    const isAct = btn.getAttribute("data-provider-tab") === next;
+    btn.classList.toggle("active", isAct);
+    btn.setAttribute("aria-selected", String(isAct));
+  }
+  const panes = Array.from(document.querySelectorAll("#masterPanelProviders [data-provider-pane]"));
+  for (const pane of panes) {
+    const isAct = pane.getAttribute("data-provider-pane") === next;
+    pane.classList.toggle("hidden", !isAct);
+  }
+  if (next === "tmdb") {
+    populateTMDBSettingsUI();
+  }
+}
+
+function switchMasterTab(tab) {
+  const normalizedTab = tab === "tmdb" ? "providers" : tab;
+  const validTabs = ["general", "datetime", "uilanguage", "poster", "providers", "automate", "scheduler", "status", "logs", "whatsnew", "github", "about"];
+  const valid = validTabs.includes(normalizedTab) ? normalizedTab : "poster";
+  activeMasterTab = valid;
+  closeEmojiPickerPopover();
+
+  const tabMap = {
+    general: ["masterTabGeneral", "masterPanelGeneral"],
+    datetime: ["masterTabDateTime", "masterPanelDateTime"],
+    uilanguage: ["masterTabUiLanguage", "masterPanelUiLanguage"],
+    poster: ["masterTabPoster", "masterPanelPoster"],
+    providers: ["masterTabProviders", "masterPanelProviders"],
+    automate: ["masterTabAutomate", "masterPanelAutomate"],
+    scheduler: ["masterTabScheduler", "masterPanelScheduler"],
+    status: ["masterTabStatus", "masterPanelStatus"],
+    logs: ["masterTabLogs", "masterPanelLogs"],
+    whatsnew: ["masterTabWhatsNew", "masterPanelWhatsNew"],
+    github: ["masterTabGithub", "masterPanelGithub"],
+    about: ["masterTabAbout", "masterPanelAbout"]
+  };
+  for (const [key, [btnId, panelId]] of Object.entries(tabMap)) {
+    const isAct = key === valid;
+    document.getElementById(btnId)?.classList.toggle("active", isAct);
+    document.getElementById(panelId)?.classList.toggle("hidden", !isAct);
+  }
+  if (valid === "general") renderGeneralPanel();
+  if (valid === "datetime") populateDateTimeSettingsUI();
+  if (valid === "uilanguage") renderUiBackdropControls();
+  if (valid === "providers") switchProviderSubTab(activeProviderSubTab);
+  if (valid === "automate") {
+    renderAutomatePanel();
+    startAutomateLiveTimers();
+  } else {
+    stopAutomateLiveTimers();
+  }
+  if (valid === "scheduler") renderSchedulerPanel();
+  if (valid === "status") renderStatusPanel();
+  if (valid === "logs") {
+    renderLogsHeaderDebugSwitch();
+    updateLogRunFilterChip();
+    loadLogs();
+  }
+  if (valid === "whatsnew") loadWhatsNewSection();
+  if (valid === "github") ensureIssueLogPreviewOpen();
+  if (valid === "about") populateAboutPanel();
+  updateMasterFooterButtons();
+}
+
+function getScheduleIntervalLabel(mins) {
+  const map = {
+    0: "kpiSchedManual",
+    30: "schedEvery30m",
+    60: "schedEvery1h",
+    120: "schedEvery2h",
+    180: "schedEvery3h",
+    240: "schedEvery4h",
+    300: "schedEvery5h",
+    360: "schedEvery6h",
+    720: "schedEvery12h",
+    1440: "schedEvery24h"
+  };
+  return t(map[mins] || "schedEvery1h");
+}
+
+function renderSchedulerPanel() {
+  const sc = state.scheduler || {};
+  const currentMins = typeof sc.interval_minutes === "number" ? sc.interval_minutes : 60;
+
+  const banner = document.getElementById("schedulerTakeoverBanner");
+  if (banner) banner.classList.add("hidden");
+  const card = document.getElementById("schedulerControlsCard");
+  if (card) card.classList.remove("disabled-card");
+
+  const badge = document.getElementById("schedulerStatusBadge");
+  if (badge) {
+    badge.textContent = getScheduleIntervalLabel(currentMins);
+  }
+
+  const sel = document.getElementById("schedulerIntervalSelect");
+  if (sel) {
+    const options = [0, 30, 60, 120, 180, 240, 300, 360, 720, 1440];
+    sel.innerHTML = options.map(mins =>
+      `<option value="${mins}" ${currentMins === mins ? "selected" : ""}>${escapeHtml(getScheduleIntervalLabel(mins))}</option>`
+    ).join("");
+    sel.disabled = false;
+  }
+
+  const nextEl = document.getElementById("schedulerNextRunText");
+  if (nextEl) {
+    if (currentMins === 0) {
+      nextEl.textContent = t("kpiSchedManual");
+    } else {
+      nextEl.textContent = sc.next_run_at ? formatDateTime(sc.next_run_at) : "—";
+    }
+  }
+
+  const lastEl = document.getElementById("schedulerLastRunText");
+  if (lastEl) {
+    if (state.last_full_sync) {
+      let trigLabel = t("kpiLastSyncManual");
+      if (state.last_sync_trigger === "scheduled") trigLabel = t("kpiLastSyncScheduled");
+      else if (state.last_sync_trigger === "event") trigLabel = t("kpiLastSyncEvent");
+      lastEl.textContent = `${formatDateTime(state.last_full_sync)} (${trigLabel})`;
+    } else {
+      lastEl.textContent = t("kpiLastSyncNever");
+    }
+  }
+
+  const syncBtn = document.getElementById("btnSchedulerSyncNow");
+  if (syncBtn) {
+    syncBtn.disabled = Boolean(state.job && state.job.running);
+  }
+}
+
+
+function formatStatusTimestampParts(isoStr) {
+  if (!isoStr) return { time: "—", date: "—" };
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return { time: "—", date: "—" };
+  return {
+    time: formatNexusDateTime(isoStr, { mode: "time" }),
+    date: formatNexusDateTime(isoStr, { mode: "date", showRelative: false })
+  };
+}
+
+function renderStatusCredentialRow(cred) {
+  const st = cred && cred.status ? cred.status : "not_configured";
+  const isOptional = cred && cred.tier === "optional";
+  const isValid = st === "valid";
+  const isInvalid = st === "invalid";
+
+  let rowCls = "";
+  let icoCls = "missing";
+  let badgeCls = "missing";
+  let badgeText = isOptional ? t("statusNotConfigured") : t("statusMissingShort");
+
+  if (isValid) {
+    icoCls = "valid";
+    badgeCls = "valid";
+    badgeText = t("statusValidated");
+  } else if (isInvalid) {
+    rowCls = isOptional ? "invalid-warn" : "invalid-required";
+    icoCls = "invalid";
+    badgeCls = "invalid";
+    badgeText = t("statusValidationFailed");
+  }
+
+  let infoMarkup = "";
+  if (isInvalid) {
+    const tipText = t("statusCredentialInvalidTooltip", { provider: getCredentialShortName(cred) });
+    infoMarkup = `
+      <span class="status-info-wrap">
+        <button type="button" class="status-info-btn" aria-label="${escapeHtml(tipText)}">i</button>
+        <span class="status-info-tooltip" role="tooltip">${escapeHtml(tipText)}</span>
+      </span>
+    `;
+  }
+
+  return `
+    <div class="status-cred-row ${rowCls}">
+      <div class="status-cred-left">
+        <span class="status-cred-ico ${icoCls}">${statusIconSVG(isValid ? "valid" : (isInvalid ? "invalid" : "missing"))}</span>
+        <div class="status-cred-meta">
+          <span class="status-cred-name">${escapeHtml(getCredentialDisplayName(cred))}</span>
+        </div>
+      </div>
+      <div class="status-cred-right">
+        <span class="status-cred-badge ${badgeCls}">${escapeHtml(badgeText)}</span>
+        ${infoMarkup}
+      </div>
+    </div>
+  `;
+}
+
+function renderStatusPanel() {
+  const bannerEl = document.getElementById("statusSummaryBanner");
+  const iconEl = document.getElementById("statusSummaryIcon");
+  const textEl = document.getElementById("statusSummaryText");
+  const btnEl = document.getElementById("btnValidateAllCredentials");
+  const reqListEl = document.getElementById("statusRequiredList");
+  const optListEl = document.getElementById("statusOptionalList");
+  if (!bannerEl || !reqListEl || !optListEl) return;
+
+  const creds = Array.isArray(state && state.credentials) && state.credentials.length > 0
+    ? state.credentials
+    : [
+        { id: "mdblist", name: "MDBList API Key", tier: "required", configured: Boolean(state.has_mdblist_key), valid: isMDBListValid(), status: getCredentialStatus("mdblist") },
+        { id: "silo", name: "Silo Server API Key", tier: "required", configured: Boolean(state.has_silo_key), valid: getCredentialStatus("silo") === "valid", status: getCredentialStatus("silo") },
+        { id: "tmdb", name: "The Movie Database (TMDb)", tier: "optional", configured: Boolean(state.has_tmdb_key), valid: isTMDBValid(), status: getCredentialStatus("tmdb") }
+      ];
+
+  const requiredCreds = creds.filter(c => c && c.tier === "required");
+  const optionalCreds = creds.filter(c => c && c.tier === "optional");
+  const invalidRequired = requiredCreds.filter(c => c.status !== "valid");
+  const invalidOptional = optionalCreds.filter(c => c.status === "invalid");
+
+  const { time, date } = formatStatusTimestampParts(state.credentials_checked_at);
+  bannerEl.classList.remove("ok", "degraded", "error");
+  if (invalidRequired.length > 0) {
+    bannerEl.classList.add("error");
+    if (iconEl) iconEl.innerHTML = statusIconSVG("invalid");
+    if (textEl) textEl.textContent = t("statusSummaryRequiredIssue", { time, date });
+  } else if (invalidOptional.length > 0) {
+    bannerEl.classList.add("degraded");
+    if (iconEl) iconEl.innerHTML = statusIconSVG("invalid");
+    if (textEl) textEl.textContent = t("statusSummaryOptionalWarning", { time, date });
+  } else {
+    bannerEl.classList.add("ok");
+    if (iconEl) iconEl.innerHTML = statusIconSVG("valid");
+    if (textEl) textEl.textContent = t("statusSummaryAllValid", { time, date });
+  }
+
+  if (btnEl) {
+    btnEl.disabled = credentialsValidating;
+    btnEl.innerHTML = credentialsValidating
+      ? `${spinnerHTML()} ${escapeHtml(t("statusValidating"))}`
+      : escapeHtml(t("statusValidateAllBtn"));
+  }
+
+  reqListEl.innerHTML = requiredCreds.map(renderStatusCredentialRow).join("");
+  optListEl.innerHTML = optionalCreds.map(renderStatusCredentialRow).join("");
+}
+
+function populateAboutPanel() {
+  const rawVer = String(state.plugin_version || "1.5.0-beta.4").trim();
+  const badge = document.getElementById("aboutVersionBadge");
+  if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
+}
+
+function populateTMDBSettingsUI() {
+  const cfg = getEffectiveTMDBSettings();
+  const intEl = document.getElementById("tmdbSlideIntervalInput");
+  const fadeEl = document.getElementById("tmdbFadeDurationInput");
+  if (intEl) intEl.value = String(cfg.slide_interval_sec);
+  if (fadeEl) fadeEl.value = String(cfg.fade_duration_sec);
+  setTextById("tmdbSlideIntervalVal", `${cfg.slide_interval_sec}s`);
+  setTextById("tmdbFadeDurationVal", `${cfg.fade_duration_sec}s`);
+
+  document.getElementById("tmdbKbZoomOut")?.classList.toggle("active", cfg.ken_burns_mode === "zoom_out");
+  document.getElementById("tmdbKbZoomIn")?.classList.toggle("active", cfg.ken_burns_mode === "zoom_in");
+  document.getElementById("tmdbKbOff")?.classList.toggle("active", cfg.ken_burns_mode === "off");
+
+  const keyBadge = document.getElementById("tmdbKeyStatusBadge");
+  const fetchBtn = document.getElementById("btnTmdbFetchBackdrops");
+  const poolEl = document.getElementById("tmdbBackdropPoolStatus");
+  const resetBtn = document.getElementById("btnTmdbResetDefaults");
+  const kbOutBtn = document.getElementById("tmdbKbZoomOut");
+  const kbInBtn = document.getElementById("tmdbKbZoomIn");
+  const kbOffBtn = document.getElementById("tmdbKbOff");
+  const tmdbStatus = getCredentialStatus("tmdb");
+  const hasKey = tmdbStatus === "valid";
+  const hint = hasKey ? "" : t("tmdbKeyRequiredHint");
+  if (keyBadge) {
+    keyBadge.classList.remove("ok", "warn");
+    if (tmdbStatus === "valid") {
+      keyBadge.textContent = t("tmdbKeyConfigured");
+      keyBadge.classList.add("ok");
+    } else if (tmdbStatus === "invalid") {
+      keyBadge.textContent = t("statusValidationFailed");
+      keyBadge.classList.add("warn");
+    } else {
+      keyBadge.textContent = t("tmdbKeyNotConfigured");
+    }
+    keyBadge.title = hint;
+  }
+  if (fetchBtn) {
+    fetchBtn.disabled = !hasKey;
+    fetchBtn.title = hint;
+  }
+  for (const ctl of [intEl, fadeEl, kbOutBtn, kbInBtn, kbOffBtn, resetBtn]) {
+    if (ctl) {
+      ctl.disabled = !hasKey;
+      ctl.title = hint;
+    }
+  }
+  const count = hasKey && Array.isArray(state.hero_backdrops) ? state.hero_backdrops.length : 0;
+  if (poolEl) {
+    poolEl.textContent = count > 0
+      ? t("tmdbPoolCount", { count })
+      : t("tmdbPoolEmpty");
+  }
+}
+
+function onTMDBSettingsInput() {
+  const cur = getEffectiveTMDBSettings();
+  const intVal = Number(document.getElementById("tmdbSlideIntervalInput")?.value ?? cur.slide_interval_sec);
+  const fadeVal = Number(document.getElementById("tmdbFadeDurationInput")?.value ?? cur.fade_duration_sec);
+  tmdbDraft = {
+    slide_interval_sec: Math.max(5, Math.min(30, Math.round(intVal))),
+    fade_duration_sec: Math.max(1, Math.min(10, Math.round(fadeVal))),
+    ken_burns_mode: cur.ken_burns_mode
+  };
+  tmdbDirty = true;
+  setTextById("tmdbSlideIntervalVal", `${tmdbDraft.slide_interval_sec}s`);
+  setTextById("tmdbFadeDurationVal", `${tmdbDraft.fade_duration_sec}s`);
+  applyLiveHeroMotionConfig();
+}
+
+function setTMDBKenBurnsMode(mode) {
+  const cur = getEffectiveTMDBSettings();
+  const nextKb = ["zoom_out", "zoom_in", "off"].includes(mode) ? mode : "zoom_out";
+  tmdbDraft = {
+    slide_interval_sec: cur.slide_interval_sec,
+    fade_duration_sec: cur.fade_duration_sec,
+    ken_burns_mode: nextKb
+  };
+  tmdbDirty = true;
+  populateTMDBSettingsUI();
+  applyLiveHeroMotionConfig();
+}
+
+function resetTMDBDefaults() {
+  tmdbDraft = { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" };
+  tmdbDirty = true;
+  populateTMDBSettingsUI();
+  applyLiveHeroMotionConfig();
+}
+
+async function fetchNewTMDBBackdrops() {
+  const btn = document.getElementById("btnTmdbFetchBackdrops");
+  const poolEl = document.getElementById("tmdbBackdropPoolStatus");
+  if (btn) btn.disabled = true;
+  if (poolEl) poolEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("tmdbFetchingBackdrops"))}`;
+  try {
+    const res = await apiFetch("api/tmdb/backdrops/refresh", { method: "POST" });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const data = await res.json();
+    if (Array.isArray(data && data.hero_backdrops)) {
+      state.hero_backdrops = data.hero_backdrops;
+    }
+    populateTMDBSettingsUI();
+    renderHeroBackdrop(true);
+    setActionStatus(`✓ ${t("tmdbBackdropsRefreshed", { count: (state.hero_backdrops || []).length })}`, "ok", false);
+  } catch (e) {
+    if (poolEl) poolEl.textContent = e.message || t("requestFailed");
+  } finally {
+    if (btn) btn.disabled = !isTMDBValid();
+  }
+}
+
+function syncModalOpenBodyClass() {
+  const m1 = document.getElementById("masterSettingsModal")?.classList.contains("open");
+  const m2 = document.getElementById("posterModal")?.classList.contains("open");
+  document.body.classList.toggle("modal-open", Boolean(m1 || m2));
+}
+
+function openMasterSettingsModal(initialTab = "poster") {
+  const ms = getMasterPosterSettings();
+  studioCtx.master.listId = 0;
+  studioCtx.master.artworkMode = "bg";
+  studioCtx.master.artworkSource = "collection";
+  studioCtx.master.selectedTitle = null;
+  studioCtx.master.searchResults = [];
+  studioCtx.master.selectedEmojiId = null;
+  const masterSearchIn = document.getElementById("masterTmdbSearchInput");
+  if (masterSearchIn) masterSearchIn.value = "";
+  closeArtworkSearchPopover("master");
+  tmdbDraft = { ...getEffectiveTMDBSettings() };
+  tmdbDirty = false;
+  dateTimeDraft = { ...normalizeDateTimeSettingsClient(state?.date_time_settings) };
+  dateTimeDirty = false;
+  closeEmojiPickerPopover();
+  applyPosterStudioTranslations();
+  applyMasterSettingsTranslations();
+
+  const elEn = document.getElementById("masterPosterEnabledDefault");
+  if (elEn) elEn.checked = ms.enabled_by_default !== false;
+
+  const storedDraft = loadUnsavedDraft("master");
+  const baseTpl = getAllPosterTemplates().find(x => x.id === ms.default_template_id);
+  const differsFromTpl = !baseTpl || !posterConfigsEqual(ms.default_config, baseTpl.config);
+
+  let initialSelId = ms.default_template_id || "nexus-standard";
+  if (differsFromTpl) {
+    saveUnsavedDraft("master", ms.default_config);
+    initialSelId = UNSAVED_TEMPLATE_ID;
+  } else if (storedDraft) {
+    studioCtx.master.unsavedDraft = storedDraft;
+  }
+  studioCtx.master.currentTemplateId = initialSelId;
+
+  applyConfigToControls("master", ms.default_config);
+  populatePosterTemplateSelect(document.getElementById("masterTemplateSelect"), initialSelId, "master");
+  const tplIn = document.getElementById("masterTemplateNameInput");
+  if (tplIn) tplIn.value = "";
+  updateTemplateToolbarUI("master");
+
+  switchMasterTab(initialTab);
+  document.getElementById("masterSettingsModal").classList.add("open");
+  syncModalOpenBodyClass();
+  refreshStudioPreview("master", true);
+  loadArtworkStrip("master", 0, false);
+  if (!posterCatalog.loaded) {
+    ensurePosterCatalogLoaded().then(() => {
+      const m = document.getElementById("masterSettingsModal");
+      if (!m || !m.classList.contains("open")) return;
+      const curCfg = readStudioConfigFromControls("master");
+      populatePosterFontSelect(document.getElementById("masterFontSelect"), curCfg.font_family);
+      populatePosterTemplateSelect(document.getElementById("masterTemplateSelect"), studioCtx.master.currentTemplateId, "master");
+      refreshStudioPreview("master", true);
+    });
+  }
+}
+
+function closeMasterSettingsModal() {
+  stopAutomateLiveTimers();
+  closeEmojiPickerPopover();
+  closeArtworkSearchPopover("master");
+  const modal = document.getElementById("masterSettingsModal");
+  if (modal) modal.classList.remove("open");
+  syncModalOpenBodyClass();
+  if (studioCtx.master.timer) {
+    clearTimeout(studioCtx.master.timer);
+    studioCtx.master.timer = null;
+  }
+  if (tmdbDirty) {
+    tmdbDraft = null;
+    tmdbDirty = false;
+    applyLiveHeroMotionConfig();
+  } else {
+    tmdbDraft = null;
+  }
+  dateTimeDraft = null;
+  dateTimeDirty = false;
+}
+
+async function saveMasterSettings() {
+  const btn = document.getElementById("btnMasterSettingsSave");
+  if (btn) btn.disabled = true;
+  try {
+    let savedPoster = false;
+    let savedDateTime = false;
+    if (dateTimeDirty || activeMasterTab === "datetime") {
+      const dtPayload = readDateTimeSettingsFromUI();
+      const dtRes = await apiFetch("api/settings/datetime", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dtPayload)
+      });
+      if (!dtRes.ok) {
+        setActionStatus(await dtRes.text(), "err", false);
+        return;
+      }
+      const dtData = await dtRes.json();
+      if (dtData && dtData.date_time_settings) {
+        state.date_time_settings = dtData.date_time_settings;
+      } else {
+        state.date_time_settings = dtPayload;
+      }
+      dateTimeDraft = null;
+      dateTimeDirty = false;
+      savedDateTime = true;
+    }
+
+    if (tmdbDirty || (activeMasterTab === "providers" && activeProviderSubTab === "tmdb")) {
+      const tmdbPayload = getEffectiveTMDBSettings();
+      const tRes = await apiFetch("api/tmdb/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(tmdbPayload)
+      });
+      if (!tRes.ok) {
+        setActionStatus(await tRes.text(), "err", false);
+        return;
+      }
+      const tData = await tRes.json();
+      if (tData && tData.tmdb_settings) state.tmdb_settings = tData.tmdb_settings;
+      tmdbDraft = null;
+      tmdbDirty = false;
+      applyLiveHeroMotionConfig();
+    }
+
+    const ms = getMasterPosterSettings();
+    const cfg = readStudioConfigFromControls("master");
+    const enabledChk = Boolean(document.getElementById("masterPosterEnabledDefault")?.checked);
+    const posterChanged = activeMasterTab === "poster" ||
+      enabledChk !== (ms.enabled_by_default !== false) ||
+      !posterConfigsEqual(ms.default_config, cfg);
+
+    if (posterChanged) {
+      const selTplId = document.getElementById("masterTemplateSelect")?.value || ms.default_template_id || "nexus-standard";
+      const matchedTpl = selTplId !== UNSAVED_TEMPLATE_ID ? getAllPosterTemplates().find(x => x.id === selTplId) : null;
+      const nextDefaultId = matchedTpl && posterConfigsEqual(matchedTpl.config, cfg)
+        ? matchedTpl.id
+        : (ms.default_template_id || "nexus-standard");
+      const payload = {
+        schema_version: 2,
+        enabled_by_default: enabledChk,
+        default_template_id: nextDefaultId,
+        default_config: cfg,
+        templates: (ms.templates || []).filter(x => !x.built_in)
+      };
+      const res = await apiFetch("api/poster/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        setActionStatus(await res.text(), "err", false);
+        return;
+      }
+      const data = await res.json();
+      if (data && data.poster_settings) state.poster_settings = data.poster_settings;
+      globalPosterEpoch++;
+      savedPoster = true;
+    }
+
+    closeMasterSettingsModal();
+    if (savedDateTime) {
+      refreshAllVisibleTimestamps();
+    }
+    if (savedPoster) {
+      patchAllActiveCardPosters();
+      startJobPolling();
+    }
+    setActionStatus(`✓ ${t("masterSettingsSaved")}`, "ok", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+
+async function init() {
+  initSafariSessionKeepAlive();
+  if (isPluginProxyContext()) {
+    try { await getPluginSessionManager().preflight(); } catch (_) {}
+  }
+  try {
+    const [idxRes, enRes] = await Promise.all([apiFetch("locales/index.json"), apiFetch("locales/en.json")]);
+    if (idxRes.ok) availableLocales = await idxRes.json();
+    if (enRes.ok) baseStrings = await enRes.json();
+  } catch (_) {}
+
+  const langSel = document.getElementById("langSelect");
+  langSel.innerHTML = availableLocales.map(l => `<option value="${escapeHtml(l.tag)}">${escapeHtml(l.name)}</option>`).join("");
+
+  const saved = localStorage.getItem(STORAGE_KEY);
+  const browserLang = navigator.language || document.documentElement.getAttribute("data-host-lang") || "en";
+  await loadLocaleBundle(saved || browserLang);
+  applyStaticTranslations();
+  renderKPIs();
+  renderTabs();
+  renderStatusFilter();
+  render();
+
+  const discoverResEl = document.getElementById("discoverResults");
+  if (discoverResEl) {
+    discoverResEl.addEventListener("scroll", () => scheduleLazyDiscoverPosters(120), { passive: true });
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && hasActiveAutomatePollingWork()) {
+      pollAutomateStateNow();
+    }
+  });
+
+  await loadState(true);
+  ensurePosterCatalogLoaded().catch(() => {});
+  if (!saved && state.host_language && state.host_language !== "en" && state.host_language !== currentLang) {
+    await loadLocaleBundle(state.host_language);
+    applyStaticTranslations();
+  }
+  renderKPIs();
+  renderTabs();
+  renderStatusFilter();
+  render();
+}
+
+init();

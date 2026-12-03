@@ -886,6 +886,13 @@ type CredentialStatus struct {
 	ErrorDetail string `json:"error_detail,omitempty"`
 }
 
+// PosterCatalogResponse models the static Poster Studio catalog returned by GET /api/poster/catalog.
+type PosterCatalogResponse struct {
+	BuiltinPosterTemplates []PosterTemplate `json:"builtin_poster_templates"`
+	PosterFonts            []PosterFontInfo `json:"poster_fonts"`
+	PosterEmojis           []PosterEmojiInfo `json:"poster_emojis"`
+}
+
 // StateResponse models the full JSON payload returned by GET /api/state.
 type StateResponse struct {
 	PluginVersion          string                      `json:"plugin_version"`
@@ -908,9 +915,6 @@ type StateResponse struct {
 	RecentAutomateRuns           []AutomateRunSummary            `json:"recent_automate_runs,omitempty"`
 	PosterSettings               PosterMasterSettings            `json:"poster_settings"`
 	TMDBSettings                 TMDBBackdropSettings            `json:"tmdb_settings"`
-	BuiltinPosterTemplates       []PosterTemplate                `json:"builtin_poster_templates"`
-	PosterFonts                  []PosterFontInfo                `json:"poster_fonts"`
-	PosterEmojis                 []PosterEmojiInfo               `json:"poster_emojis"`
 	RateLimit                    RateLimitInfo                   `json:"rate_limit"`
 	Profile                      *MDBListProfile                 `json:"profile"`
 	Stats                        *MDBListStats                   `json:"stats"`

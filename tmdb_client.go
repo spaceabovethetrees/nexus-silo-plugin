@@ -22,9 +22,10 @@ const (
 	defaultTMDBBaseURL       = "https://api.themoviedb.org/3"
 	defaultTMDBImgBaseURL    = "https://image.tmdb.org/t/p"
 	tmdbTextlessTTL          = 24 * time.Hour
-	tmdbTextlessMaxCache     = 2000
+	tmdbTextlessMaxCache     = 500
 	tmdbGenreCacheTTL        = 24 * time.Hour
-	tmdbTitlePostersTTL      = 6 * time.Hour
+	tmdbTitlePostersTTL      = 24 * time.Hour
+	tmdbTitlePostersMaxCache = 500
 	tmdbTVAirTTL             = 6 * time.Hour
 	tmdbTVAirMaxCache        = 2000
 	tmdbBackdropMinCount     = 30
@@ -483,11 +484,19 @@ func (a *App) resolveTMDBTextlessPosterURL(ctx context.Context, mediaType string
 		if a.tmdbTextlessCache == nil {
 			a.tmdbTextlessCache = make(map[string]tmdbTextlessEntry)
 		}
-		if len(a.tmdbTextlessCache) >= tmdbTextlessMaxCache {
-			for k := range a.tmdbTextlessCache {
-				delete(a.tmdbTextlessCache, k)
-				break
+		if _, exists := a.tmdbTextlessCache[cacheKey]; !exists {
+			for len(a.tmdbTextlessCache) >= tmdbTextlessMaxCache && len(a.tmdbTextlessOrder) > 0 {
+				oldest := a.tmdbTextlessOrder[0]
+				a.tmdbTextlessOrder = a.tmdbTextlessOrder[1:]
+				delete(a.tmdbTextlessCache, oldest)
 			}
+			for len(a.tmdbTextlessCache) >= tmdbTextlessMaxCache {
+				for k := range a.tmdbTextlessCache {
+					delete(a.tmdbTextlessCache, k)
+					break
+				}
+			}
+			a.tmdbTextlessOrder = append(a.tmdbTextlessOrder, cacheKey)
 		}
 		a.tmdbTextlessCache[cacheKey] = tmdbTextlessEntry{
 			URL:      resolved,
@@ -1010,11 +1019,19 @@ func (a *App) GetTMDBTitlePosters(ctx context.Context, mediaType string, tmdbID 
 	if a.tmdbTitlePostersCache == nil {
 		a.tmdbTitlePostersCache = make(map[string]tmdbTitlePostersEntry)
 	}
-	if len(a.tmdbTitlePostersCache) >= 256 {
-		for k := range a.tmdbTitlePostersCache {
-			delete(a.tmdbTitlePostersCache, k)
-			break
+	if _, exists := a.tmdbTitlePostersCache[cacheKey]; !exists {
+		for len(a.tmdbTitlePostersCache) >= tmdbTitlePostersMaxCache && len(a.tmdbTitlePostersOrder) > 0 {
+			oldest := a.tmdbTitlePostersOrder[0]
+			a.tmdbTitlePostersOrder = a.tmdbTitlePostersOrder[1:]
+			delete(a.tmdbTitlePostersCache, oldest)
 		}
+		for len(a.tmdbTitlePostersCache) >= tmdbTitlePostersMaxCache {
+			for k := range a.tmdbTitlePostersCache {
+				delete(a.tmdbTitlePostersCache, k)
+				break
+			}
+		}
+		a.tmdbTitlePostersOrder = append(a.tmdbTitlePostersOrder, cacheKey)
 	}
 	a.tmdbTitlePostersCache[cacheKey] = tmdbTitlePostersEntry{
 		URLs:     append([]string(nil), urls...),

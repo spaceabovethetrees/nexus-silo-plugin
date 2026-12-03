@@ -1,8 +1,7 @@
 {
   "back": "← กลับไปที่ Silo",
-  "refresh": "↻ รีเฟรช MDBList",
+  "refresh": "รีเฟรชทันที",
   "syncAll": "ซิงค์รายการที่เปิดใช้งาน",
-  "setupNotice": "กรอก <strong>MDBList API Key (จำเป็น)</strong> และ <strong>Silo Admin API Key (จำเป็น)</strong> ที่ <em>การจัดการ → การเชื่อมต่อ → ปลั๊กอิน → Nexus</em> แล้วคลิก <strong>รีเฟรชรายการจาก MDBList</strong>",
   "plan": "แพ็กเกจ MDBList",
   "reset": "รีเซ็ต",
   "remaining": "คงเหลือ",
