@@ -1089,7 +1089,8 @@ type NexusTalkConfig struct {
 	Notifications        TelegramNotificationPrefs   `json:"notifications,omitempty"`
 	Items                []NexusTalkItem             `json:"items,omitempty"`
 	PendingRequests      []NexusTalkPendingRequest   `json:"pending_requests,omitempty"`
-	MessageTMDBMap       map[string]int              `json:"message_tmdb_map,omitempty"` // "<chat_id>:<message_id>" -> tmdb_id
+	MessageTMDBMap       map[string]int              `json:"message_tmdb_map,omitempty"`    // "<chat_id>:<message_id>" -> tmdb_id
+	ChatPromptModes      map[string]string           `json:"chat_prompt_modes,omitempty"` // "<chat_id>" -> "search" | "justdownload"
 	LastDailySummaryDate string                      `json:"last_daily_summary_date,omitempty"`
 }
 

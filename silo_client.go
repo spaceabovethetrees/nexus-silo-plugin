@@ -228,6 +228,7 @@ func (a *App) siloRequestWithTrace(ctx context.Context, trace *RunTrace, method,
 		}
 
 		a.clearServiceCooldown("silo")
+		a.markSiloCredentialValidFromTraffic()
 		if trace != nil {
 			trace.APICall("SILO", method, path, resp.StatusCode, durMs, nil)
 		}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 )
@@ -76,6 +78,13 @@ func (a *App) normalizeNexusTalkStateLocked() bool {
 	normalizeNexusTalkNotificationsLocked(&a.state.NexusTalk.Notifications)
 	if a.state.NexusTalk.MessageTMDBMap == nil {
 		a.state.NexusTalk.MessageTMDBMap = make(map[string]int)
+	}
+	if a.state.NexusTalk.ChatPromptModes == nil {
+		a.state.NexusTalk.ChatPromptModes = make(map[string]string)
+	}
+	if isNormalTelegramPollTimeoutMsg(a.state.Telegram.LastError) {
+		a.state.Telegram.LastError = ""
+		changed = true
 	}
 	if len(a.state.NexusTalk.Presets) > MaxNexusTalkPresets {
 		a.state.NexusTalk.Presets = append([]NexusTalkPreset(nil), a.state.NexusTalk.Presets[:MaxNexusTalkPresets]...)
@@ -447,6 +456,31 @@ func (a *App) runTelegramPollerLoop(stopCh <-chan struct{}) {
 	}
 }
 
+func isNormalTelegramPollTimeoutMsg(msg string) bool {
+	low := strings.ToLower(strings.TrimSpace(msg))
+	if low == "" {
+		return false
+	}
+	return strings.Contains(low, "context deadline exceeded") ||
+		strings.Contains(low, "context canceled") ||
+		strings.Contains(low, "timeout awaiting response headers") ||
+		strings.Contains(low, "client.timeout exceeded")
+}
+
+func isNormalTelegramPollTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return isNormalTelegramPollTimeoutMsg(err.Error())
+}
+
 // pollTelegramUpdatesOnce runs a single getUpdates batch and dispatches updates deterministically.
 func (a *App) pollTelegramUpdatesOnce(ctx context.Context, timeoutSec int) error {
 	a.mu.RLock()
@@ -462,12 +496,20 @@ func (a *App) pollTelegramUpdatesOnce(ctx context.Context, timeoutSec int) error
 
 	updates, code, err := a.telegramGetUpdates(ctx, token, offset, 50, timeoutSec)
 	if err != nil {
+		if code == 0 && isNormalTelegramPollTimeout(err) {
+			a.mu.Lock()
+			if a.state.Telegram.LastError != "" && isNormalTelegramPollTimeoutMsg(a.state.Telegram.LastError) {
+				a.state.Telegram.LastError = ""
+			}
+			a.mu.Unlock()
+			return nil
+		}
 		a.mu.Lock()
 		a.state.Telegram.LastError = sanitizeCredentialError(err.Error(), token)
 		a.mu.Unlock()
 		if code == 409 {
 			a.writeLog("WARN", "TELEGRAM", "Telegram getUpdates conflict (409); backing off", "")
-		} else if !strings.Contains(err.Error(), "context deadline exceeded") && !strings.Contains(err.Error(), "context canceled") {
+		} else {
 			a.writeLog("WARN", "TELEGRAM", "Telegram getUpdates error", sanitizeCredentialError(err.Error(), token))
 		}
 		return err
@@ -480,15 +522,15 @@ func (a *App) pollTelegramUpdatesOnce(ctx context.Context, timeoutSec int) error
 		}
 		a.processTelegramUpdate(ctx, upd)
 	}
-	if maxUpdateID > 0 {
-		a.mu.Lock()
-		if maxUpdateID > a.state.Telegram.LastUpdateID {
-			a.state.Telegram.LastUpdateID = maxUpdateID
-			a.markStateDirtyLocked()
-		}
-		a.state.Telegram.LastError = ""
-		a.mu.Unlock()
+	a.mu.Lock()
+	if maxUpdateID > a.state.Telegram.LastUpdateID {
+		a.state.Telegram.LastUpdateID = maxUpdateID
+		a.markStateDirtyLocked()
 	}
+	if a.state.Telegram.LastError != "" {
+		a.state.Telegram.LastError = ""
+	}
+	a.mu.Unlock()
 	return nil
 }
 

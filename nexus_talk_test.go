@@ -242,18 +242,46 @@ func TestTelegramConnectGuardrailsAndSetup(t *testing.T) {
 		t.Fatalf("expected setMyName(%v), setMyDescription(%v), setMyShortDescription(%v), setMyCommands(%v)", sawName, sawDesc, sawShort, sawCmds)
 	}
 
-	// Verify 512x512 PNG logo & QR SVG generation
+	// Verify 512x512 PNG logo (non-uniform pixel variance: #1c1d21 bg + white emblem), QR SVG & local QR PNG generation
 	pngBytes, err := RenderNexusLogoPNG()
 	if err != nil {
 		t.Fatalf("RenderNexusLogoPNG failed: %v", err)
 	}
-	cfg, err := png.DecodeConfig(bytes.NewReader(pngBytes))
-	if err != nil || cfg.Width != 512 || cfg.Height != 512 {
-		t.Fatalf("expected 512x512 PNG, got %dx%d err=%v", cfg.Width, cfg.Height, err)
+	logoImg, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		t.Fatalf("png.Decode(RenderNexusLogoPNG) failed: %v", err)
 	}
+	lb := logoImg.Bounds()
+	if lb.Dx() != 512 || lb.Dy() != 512 {
+		t.Fatalf("expected 512x512 PNG, got %dx%d", lb.Dx(), lb.Dy())
+	}
+	darkBgPixels, brightWhitePixels := 0, 0
+	for y := lb.Min.Y; y < lb.Max.Y; y++ {
+		for x := lb.Min.X; x < lb.Max.X; x++ {
+			r16, g16, b16, _ := logoImg.At(x, y).RGBA()
+			r8, g8, b8 := uint8(r16>>8), uint8(g16>>8), uint8(b16>>8)
+			if r8 == 0x1c && g8 == 0x1d && b8 == 0x21 {
+				darkBgPixels++
+			} else if r8 >= 230 && g8 >= 230 && b8 >= 230 {
+				brightWhitePixels++
+			}
+		}
+	}
+	if darkBgPixels < 150000 || brightWhitePixels < 4000 {
+		t.Fatalf("expected non-blank logo with #1c1d21 background and white emblem pixels, got bg=%d white=%d", darkBgPixels, brightWhitePixels)
+	}
+
 	svg, err := GenerateQRCodeSVG(pub.DeepLink)
 	if err != nil || !strings.Contains(svg, "<svg") || !strings.Contains(svg, "<path") {
 		t.Fatalf("GenerateQRCodeSVG failed: err=%v svg=%s", err, svg)
+	}
+	qrPNG, err := GenerateQRCodePNG(pub.DeepLink)
+	if err != nil {
+		t.Fatalf("GenerateQRCodePNG failed: %v", err)
+	}
+	qrImg, err := png.Decode(bytes.NewReader(qrPNG))
+	if err != nil || qrImg.Bounds().Dx() < 150 || qrImg.Bounds().Dx() != qrImg.Bounds().Dy() {
+		t.Fatalf("expected square local QR PNG, got bounds=%v err=%v", qrImg, err)
 	}
 
 	// Disconnect clears state cleanly
@@ -864,5 +892,267 @@ func TestEmbeddedUIHtmlAssetsAndModules(t *testing.T) {
 	bundled, err := app.getCachedUIBaseHTML()
 	if err != nil || !strings.Contains(bundled, "renderNexusTalkCard") {
 		t.Fatalf("getCachedUIBaseHTML failed or missing nexus-talk-ui.js bundle: err=%v", err)
+	}
+}
+
+func TestNexusTalkPolishesPollTimeoutInteractiveCommandsAndSiloSync(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.telegramAPIBase = "https://mock.telegram.local"
+	app.mu.Lock()
+	app.state.SiloAPIKey = "silo-ok"
+	app.state.MDBListAPIKey = "mdb-ok"
+	app.state.Telegram.BotToken = "777888999:TEST_TOKEN_SECRET_XYZ_1234567890"
+	app.state.Telegram.BotUsername = "home_nexus_bot"
+	app.state.Telegram.AuthorizedChats = []TelegramAuthorizedChat{{ChatID: 2002, Type: "private", Title: "LivingRoom"}}
+	nowLocal := time.Now()
+	app.state.AutomateConfig = normalizeAutomateGlobalConfig(AutomateGlobalConfig{
+		PauseEnabled:  true,
+		StartHour:     nowLocal.Hour(),
+		DurationHours: 4,
+	})
+	app.state.Rules[501] = &ListSyncRule{
+		ListID:          501,
+		Enabled:         true,
+		CustomTitle:     "Tim Burton Movies",
+		AutomateEnabled: true,
+		AutomateID:      2,
+	}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{
+			ID:               "ord-q-1",
+			ListID:           NexusTalkListID,
+			Title:            "Vertigo",
+			Year:             1958,
+			TMDBID:           426,
+			IMDBID:           "tt0052357",
+			RadarrMovieID:    99,
+			QualityName:      "Bluray-2160p",
+			Status:           AutomateOrderStatusDownloading,
+			ProgressPct:      45,
+			NexusTalkRequest: true,
+			NexusTalkChatID:  2002,
+			OrderedAt:        time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339),
+		},
+	}
+	app.state.NexusTalk.Items = []NexusTalkItem{
+		{
+			TMDBID:      426,
+			IMDBID:      "tt0052357",
+			Title:       "Vertigo",
+			Year:        1958,
+			RequestedAt: time.Now().UTC().Format(time.RFC3339),
+			Status:      AutomateOrderStatusDownloading,
+		},
+	}
+	app.state.Radarr = ArrServerConfig{
+		Enabled: true,
+		URL:     "https://mock.radarr.local",
+		APIKey:  "radarr-ok",
+	}
+	// Seed stale false "silo invalid" status from a hypothetical startup hiccup
+	app.credCheckedAt = time.Now().UTC().Format(time.RFC3339)
+	app.credStatuses = []CredentialStatus{
+		{ID: "mdblist", Name: "MDBList API Key", Tier: CredentialTierRequired, Configured: true, Valid: true, Status: CredentialStatusValid},
+		{ID: "silo", Name: "Silo Server API Key", Tier: CredentialTierRequired, Configured: true, Valid: false, Status: CredentialStatusInvalid, ErrorDetail: "HTTP 503"},
+	}
+	app.mu.Unlock()
+
+	var mu sync.Mutex
+	var sentMsgs []map[string]any
+	var markupEdits []map[string]any
+	var siloCollectionItems []string
+	var pollErrMode string
+
+	app.httpCli = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "mock.telegram.local" {
+				parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+				method := parts[len(parts)-1]
+				switch method {
+				case "getUpdates":
+					if pollErrMode == "timeout" {
+						return nil, context.DeadlineExceeded
+					}
+					if pollErrMode == "headers_timeout" {
+						return nil, fmt.Errorf("Get %q: net/http: timeout awaiting response headers", r.URL.String())
+					}
+					if pollErrMode == "409" {
+						return jsonResponse(409, map[string]any{"ok": false, "error_code": 409, "description": "Conflict"}), nil
+					}
+					return jsonResponse(200, map[string]any{"ok": true, "result": []any{}}), nil
+				case "sendMessage", "sendPhoto":
+					raw, _ := io.ReadAll(r.Body)
+					var p map[string]any
+					_ = json.Unmarshal(raw, &p)
+					p["_method"] = method
+					mu.Lock()
+					sentMsgs = append(sentMsgs, p)
+					msgID := 800 + len(sentMsgs)
+					mu.Unlock()
+					return jsonResponse(200, map[string]any{"ok": true, "result": map[string]any{"message_id": msgID}}), nil
+				case "editMessageReplyMarkup":
+					raw, _ := io.ReadAll(r.Body)
+					var p map[string]any
+					_ = json.Unmarshal(raw, &p)
+					mu.Lock()
+					markupEdits = append(markupEdits, p)
+					mu.Unlock()
+					return jsonResponse(200, map[string]any{"ok": true, "result": true}), nil
+				case "answerCallbackQuery":
+					return jsonResponse(200, map[string]any{"ok": true, "result": true}), nil
+				}
+			}
+			if r.URL.Host == "mock.radarr.local" {
+				switch r.URL.Path {
+				case "/api/v3/queue":
+					var qw radarrQualityWrapper
+					qw.Quality.Name = "Bluray-2160p"
+					return jsonResponse(200, []radarrQueueRecord{{
+						ID:       701,
+						MovieID:  99,
+						Title:    "Vertigo.1958.2160p.UHD.BluRay.REMUX-RAWRELEASE",
+						Size:     1000,
+						SizeLeft: 400,
+						TimeLeft: "00:05:00",
+						Quality:  &qw,
+					}}), nil
+				case "/api/v3/movie":
+					return jsonResponse(200, []radarrMovieRecord{}), nil
+				case "/api/v3/movie/lookup":
+					return jsonResponse(200, []radarrLookupMovie{{
+						Title:  "Psycho",
+						Year:   1960,
+						TMDBID: 539,
+						IMDBID: "tt0054215",
+						Status: "released",
+					}}), nil
+				}
+			}
+			return jsonResponse(404, map[string]any{"error": "not found"}), nil
+		}),
+	}
+	app.siloCli = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch {
+			case r.URL.Path == "/api/v2/admin/collections" && r.Method == http.MethodGet:
+				return jsonResponse(200, map[string]any{"items": []any{}}), nil
+			case r.URL.Path == "/api/v2/admin/collections" && r.Method == http.MethodPost:
+				return jsonResponse(201, map[string]any{"id": "col-nt", "title": "Nexus Talk", "management_key": "nexus-talk"}), nil
+			case r.URL.Path == "/api/v2/admin/collections/col-nt" && r.Method == http.MethodPatch:
+				return jsonResponse(200, map[string]any{"id": "col-nt"}), nil
+			case strings.HasPrefix(r.URL.Path, "/api/v2/admin/collections/col-nt/items/") && r.Method == http.MethodPut:
+				cid := strings.TrimPrefix(r.URL.Path, "/api/v2/admin/collections/col-nt/items/")
+				mu.Lock()
+				siloCollectionItems = append(siloCollectionItems, cid)
+				mu.Unlock()
+				return jsonResponse(204, nil), nil
+			case r.URL.Path == "/api/v2/admin/collections/col-nt/items":
+				return jsonResponse(200, map[string]any{"items": []any{}}), nil
+			case r.URL.Path == "/api/v2/admin/catalog/items":
+				return jsonResponse(200, map[string]any{
+					"items": []any{
+						map[string]any{"content_id": "cid-426", "type": "movie", "title": "Vertigo", "year": 1958, "tmdb_id": "426", "imdb_id": "tt0052357"},
+					},
+					"page": map[string]any{"has_more": false},
+				}), nil
+			}
+			return jsonResponse(404, map[string]any{"error": "not found"}), nil
+		}),
+	}
+
+	ctx := context.Background()
+
+	// 1. Suppress normal long-poll timeout errors; record HTTP 409 conflicts.
+	pollErrMode = "timeout"
+	if err := app.pollTelegramUpdatesOnce(ctx, 25); err != nil {
+		t.Fatalf("expected nil on context.DeadlineExceeded long-poll timeout, got %v", err)
+	}
+	pollErrMode = "headers_timeout"
+	if err := app.pollTelegramUpdatesOnce(ctx, 25); err != nil {
+		t.Fatalf("expected nil on awaiting headers timeout, got %v", err)
+	}
+	if app.state.Telegram.LastError != "" {
+		t.Fatalf("expected suppressed poll timeout not to populate LastError, got %q", app.state.Telegram.LastError)
+	}
+	pollErrMode = "409"
+	if err := app.pollTelegramUpdatesOnce(ctx, 25); err == nil || !strings.Contains(app.state.Telegram.LastError, "409") {
+		t.Fatalf("expected 409 error recorded, err=%v lastError=%q", err, app.state.Telegram.LastError)
+	}
+	pollErrMode = ""
+	if err := app.pollTelegramUpdatesOnce(ctx, 25); err != nil || app.state.Telegram.LastError != "" {
+		t.Fatalf("expected clean poll to clear LastError, err=%v lastError=%q", err, app.state.Telegram.LastError)
+	}
+
+	// 2. Successful Silo collection sync self-heals stale "silo invalid" status & syncs Nexus Talk immediately.
+	if err := app.SyncAllEnabled(ctx, NexusTalkListID, "nexus_talk_delivered"); err != nil {
+		t.Fatalf("SyncAllEnabled(NexusTalkListID) failed after Silo traffic self-heal: %v", err)
+	}
+	if !app.isSiloValid() {
+		t.Fatalf("expected Silo credential marked valid immediately after working Silo traffic")
+	}
+	if len(siloCollectionItems) != 1 || siloCollectionItems[0] != "cid-426" {
+		t.Fatalf("expected Nexus Talk item cid-426 synced immediately to Silo collection, got %v", siloCollectionItems)
+	}
+
+	// 3. /status formats Quiet Hours in local HH:MM (never T...Z ISO) and /queue shows clean title/quality.
+	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{MessageID: 1, Chat: TelegramChat{ID: 2002, Type: "private"}, Text: "/status"})
+	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{MessageID: 2, Chat: TelegramChat{ID: 2002, Type: "private"}, Text: "/queue"})
+	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{MessageID: 3, Chat: TelegramChat{ID: 2002, Type: "private"}, Text: "/run"})
+
+	// 4. Bare /search prompts user -> next reply resolves title card cleanly.
+	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{MessageID: 4, Chat: TelegramChat{ID: 2002, Type: "private"}, Text: "/search"})
+	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{MessageID: 5, Chat: TelegramChat{ID: 2002, Type: "private"}, Text: "Psycho (1960)"})
+
+	// 5. Post-delivery poster card sends even during Quiet Hours with single IMDb link + [Keep]/[Delete].
+	app.notifyNexusTalkOrderProgress(ctx, &app.state.AutomateOrders[0], time.Now().UTC(), "delivered", "")
+
+	mu.Lock()
+	var statusTxt, queueTxt, runTxt, promptTxt, searchCardTxt, deliveredCardTxt string
+	for _, m := range sentMsgs {
+		txt, _ := m["text"].(string)
+		if txt == "" {
+			txt, _ = m["caption"].(string)
+		}
+		switch {
+		case strings.Contains(txt, "Nexus Status"):
+			statusTxt = txt
+		case strings.Contains(txt, "Nexus Radarr Queue"):
+			queueTxt = txt
+		case strings.Contains(txt, "Run Automate List") || strings.Contains(txt, "Quiet Hours are active until"):
+			runTxt = txt
+		case strings.Contains(txt, "What movie would you like to search"):
+			promptTxt = txt
+		case strings.Contains(txt, "Psycho (1960)"):
+			searchCardTxt = txt
+		case strings.Contains(txt, "imdb.com/title/tt0052357"):
+			deliveredCardTxt = txt
+		}
+	}
+	mu.Unlock()
+
+	if statusTxt == "" || strings.Contains(statusTxt, "T") && strings.Contains(statusTxt, "Z") {
+		t.Fatalf("expected /status local HH:MM Quiet Hours without UTC ISO, got %q", statusTxt)
+	}
+	if !strings.Contains(queueTxt, "Vertigo (1958)") || strings.Contains(queueTxt, "REMUX-RAWRELEASE") {
+		t.Fatalf("expected /queue clean movie title without raw filename, got %q", queueTxt)
+	}
+	if !strings.Contains(runTxt, "Quiet Hours are active until") {
+		t.Fatalf("expected /run to surface Quiet Hours status & list menu, got %q", runTxt)
+	}
+	if promptTxt == "" || searchCardTxt == "" {
+		t.Fatalf("expected bare /search interactive follow-up flow, prompt=%q card=%q", promptTxt, searchCardTxt)
+	}
+	if !strings.Contains(deliveredCardTxt, "Vertigo (1958)") {
+		t.Fatalf("expected delivered poster card with canonical IMDb link even during Quiet Hours, got %q", deliveredCardTxt)
+	}
+
+	// Verify inline button tap clears reply markup immediately.
+	app.handleTelegramCallbackQuery(ctx, &TelegramCallbackQuery{
+		ID:      "cb-keep-now",
+		Data:    "nt:keep:426",
+		Message: &TelegramMessage{MessageID: 806, Chat: TelegramChat{ID: 2002, Type: "private"}},
+	})
+	if len(markupEdits) == 0 {
+		t.Fatalf("expected inline keyboard cleared immediately upon callback tap")
 	}
 }

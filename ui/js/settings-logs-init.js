@@ -568,6 +568,9 @@ function applyMasterSettingsTranslations() {
   setTextById("tgPairTitle", t("tgPairTitle"));
   const tgPairDesc = document.getElementById("tgPairDesc");
   if (tgPairDesc) tgPairDesc.innerHTML = t("tgPairDesc");
+  setTextById("tgGroupPairSummary", t("tgGroupPairSummary"));
+  const tgGroupPairDesc = document.getElementById("tgGroupPairDesc");
+  if (tgGroupPairDesc) tgGroupPairDesc.innerHTML = t("tgGroupPairDesc");
   setTextById("tgPairCodeLbl", t("tgPairCodeLbl"));
   setTextById("btnTgNewPairCode", t("tgNewCodeBtn"));
   setTextById("tgDeepLinkBtn", `${t("tgOpenInTelegramBtn")} ↗`);
@@ -578,6 +581,9 @@ function applyMasterSettingsTranslations() {
 
   setTextById("nexusTalkPanelTitle", t("ntPanelTitle"));
   setTextById("nexusTalkPanelSub", t("ntPanelSub"));
+  setTextById("ntSubTabPresets", t("ntTabPresets"));
+  setTextById("ntSubTabNotifications", t("ntTabNotifications"));
+  setTextById("ntSubTabProviders", t("ntTabProviders"));
   setTextById("ntPresetsTitle", t("ntPresetsTitle"));
   const ntPresetsSub = document.getElementById("ntPresetsSub");
   if (ntPresetsSub) ntPresetsSub.innerHTML = t("ntPresetsSub");
@@ -1069,7 +1075,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.6.0-beta.2").trim();
+  const rawVer = String(state.plugin_version || "1.6.0-beta.3").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const mdbLink = document.getElementById("aboutMdblistAckLink");

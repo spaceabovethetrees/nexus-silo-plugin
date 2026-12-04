@@ -34,6 +34,9 @@ import (
 //go:embed assets/fonts/*.ttf
 var embeddedFonts embed.FS
 
+//go:embed assets/graph-star.svg assets/graph-star.png
+var embeddedBrandAssets embed.FS
+
 const (
 	posterWidth               = 1000
 	posterHeight              = 1500
@@ -1142,7 +1145,11 @@ func lerpU8(a, b uint8, t float64) uint8 {
 }
 
 func blendPixel(dst *image.RGBA, x, y int, c color.NRGBA, alpha float64) {
-	if alpha <= 0 || x < 0 || y < 0 || x >= posterWidth || y >= posterHeight {
+	if dst == nil || alpha <= 0 {
+		return
+	}
+	b := dst.Bounds()
+	if x < b.Min.X || y < b.Min.Y || x >= b.Max.X || y >= b.Max.Y {
 		return
 	}
 	if alpha > 1 {

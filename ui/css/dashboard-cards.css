@@ -1277,14 +1277,22 @@ html.light .badge.likes {
   color: var(--muted-foreground);
 }
 
-.pinned-nexustalk {
-  border-color: rgba(56, 189, 248, 0.42);
+.list-card.pinned-nexustalk,
+#listCard--2 {
+  border: 1px solid rgba(234, 179, 8, 0.55);
+  background: linear-gradient(135deg, rgba(234, 179, 8, 0.06), transparent 45%), var(--card);
+}
+
+.nt-locked-title-input {
+  opacity: 0.78;
+  cursor: not-allowed;
+  background: var(--secondary);
 }
 
 .badge.nexustalk-badge {
-  background: rgba(56, 189, 248, 0.16);
-  border-color: rgba(56, 189, 248, 0.4);
-  color: #7dd3fc;
+  background: rgba(234, 179, 8, 0.16);
+  border-color: rgba(234, 179, 8, 0.55);
+  color: #facc15;
   font-weight: 700;
 }
 

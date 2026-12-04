@@ -61,18 +61,42 @@ function populateTelegramSettingsUI() {
     }
   }
 
+  const logoLink = document.getElementById("btnTgDownloadLogo");
+  if (logoLink) {
+    logoLink.href = resolvePluginPath("api/telegram/logo");
+  }
+
   const twoWayBadge = document.getElementById("tgTwoWayBadge");
   if (twoWayBadge) {
     twoWayBadge.classList.toggle("hidden", !connected);
-    twoWayBadge.classList.remove("ok", "warn", "conn-ok");
+    twoWayBadge.classList.remove("ok", "warn", "conn-ok", "verified-green");
     if (tg.two_way_verified) {
       twoWayBadge.textContent = `✓ ${t("tgTwoWayVerified")}`;
-      twoWayBadge.classList.add("ok");
+      twoWayBadge.classList.add("ok", "verified-green");
     } else if (tg.last_test_sent_at) {
       twoWayBadge.textContent = t("tgTwoWayPending");
       twoWayBadge.classList.add("warn");
     } else {
       twoWayBadge.textContent = t("tgTwoWayUnverified");
+    }
+  }
+
+  const step3Status = document.getElementById("tgStep3VerifyStatus");
+  const step3Dot = document.getElementById("tgStep3VerifyDot");
+  const step3Text = document.getElementById("tgStep3VerifyText");
+  if (step3Status && step3Dot && step3Text) {
+    step3Status.classList.remove("verified", "pending");
+    step3Dot.classList.remove("verified", "pending");
+    if (tg.two_way_verified) {
+      step3Status.classList.add("verified");
+      step3Dot.classList.add("verified");
+      step3Text.textContent = t("tgTwoWayVerified");
+    } else if (tg.last_test_sent_at) {
+      step3Status.classList.add("pending");
+      step3Dot.classList.add("pending");
+      step3Text.textContent = t("tgTwoWayPending");
+    } else {
+      step3Text.textContent = t("tgTwoWayUnverified");
     }
   }
 
@@ -100,7 +124,7 @@ function populateTelegramSettingsUI() {
     const qrImg = document.getElementById("tgPairingQrImg");
     if (qrImg) {
       if (tg.deep_link) {
-        const nextSrc = resolvePluginPath(`api/telegram/pairing/qr.svg?c=${encodeURIComponent(codeText)}`);
+        const nextSrc = resolvePluginPath(`api/telegram/qr?c=${encodeURIComponent(codeText)}`);
         if (qrImg.getAttribute("data-code") !== codeText) {
           qrImg.setAttribute("data-code", codeText);
           qrImg.src = nextSrc;
@@ -137,8 +161,13 @@ function populateTelegramSettingsUI() {
 
   const errEl = document.getElementById("tgConnectError");
   if (errEl) {
-    if (tg.last_error) {
-      errEl.textContent = tg.last_error;
+    const rawErr = String(tg.last_error || "").trim();
+    const lowErr = rawErr.toLowerCase();
+    const isIdlePollTimeout = lowErr.includes("context deadline exceeded") ||
+      lowErr.includes("timeout awaiting response headers") ||
+      lowErr.includes("client.timeout exceeded");
+    if (rawErr && !isIdlePollTimeout) {
+      errEl.textContent = rawErr;
       errEl.classList.remove("hidden");
     } else {
       errEl.textContent = "";
@@ -495,7 +524,25 @@ function renderNexusTalkSwitches() {
   }
 }
 
+function switchNexusTalkSubTab(tab) {
+  const allowed = ["presets", "notifications", "providers"];
+  const valid = allowed.includes(tab) ? tab : "presets";
+  activeNexusTalkSubTab = valid;
+  for (const k of allowed) {
+    const cap = k.charAt(0).toUpperCase() + k.slice(1);
+    const btn = document.getElementById(`ntSubTab${cap}`);
+    const pane = document.getElementById(`ntPane${cap}`);
+    const isAct = k === valid;
+    if (btn) {
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-selected", String(isAct));
+    }
+    if (pane) pane.classList.toggle("hidden", !isAct);
+  }
+}
+
 function renderNexusTalkPanel() {
+  switchNexusTalkSubTab(activeNexusTalkSubTab);
   const tg = (state && state.telegram) || {};
   const nt = (state && state.nexus_talk) || { presets: [], max_presets: 10, default_preset_id: "", notifications: {} };
   const presets = Array.isArray(nt.presets) ? nt.presets : [];
@@ -654,8 +701,8 @@ function renderNexusTalkCard() {
       <div class="rule-panel">
         <div class="field-stack">
           <div class="field">
-            <label>${escapeHtml(t("customNameLabel"))}</label>
-            <input type="text" class="full-width" value="${escapeHtml(rule.custom_title || "Nexus Talk")}" placeholder="Nexus Talk" oninput="scheduleCardFieldSave(${NEXUS_TALK_LIST_ID}, 'custom_title', this.value)" onblur="flushCardFieldSave(${NEXUS_TALK_LIST_ID}, 'custom_title', this.value)" />
+            <label id="lblNtCardCollectionName-${NEXUS_TALK_LIST_ID}">${escapeHtml(t("ntCollectionNameLabel"))}</label>
+            <input type="text" class="full-width nt-locked-title-input" value="Nexus Talk" readonly disabled aria-readonly="true" />
           </div>
           <div class="field">
             <label for="descInput-${NEXUS_TALK_LIST_ID}">${escapeHtml(t("customDescLabel"))}</label>

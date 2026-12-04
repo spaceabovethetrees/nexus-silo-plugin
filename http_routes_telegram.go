@@ -11,7 +11,7 @@ import (
 )
 
 func (a *App) registerTelegramRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/telegram/logo.png", func(w http.ResponseWriter, r *http.Request) {
+	serveLogo := func(w http.ResponseWriter, r *http.Request) {
 		pngBytes, err := RenderNexusLogoPNG()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -23,7 +23,9 @@ func (a *App) registerTelegramRoutes(mux *http.ServeMux) {
 		}
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		_, _ = w.Write(pngBytes)
-	})
+	}
+	mux.HandleFunc("GET /api/telegram/logo", serveLogo)
+	mux.HandleFunc("GET /api/telegram/logo.png", serveLogo)
 
 	mux.HandleFunc("POST /api/telegram/connect", func(w http.ResponseWriter, r *http.Request) {
 		if a.isConfirmedFreeTier() {
@@ -83,6 +85,36 @@ func (a *App) registerTelegramRoutes(mux *http.ServeMux) {
 			"ok":       true,
 			"telegram": pub,
 		})
+	})
+
+	mux.HandleFunc("GET /api/telegram/qr", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.RLock()
+		pub := a.buildTelegramPublicStateLocked()
+		a.mu.RUnlock()
+		target := pub.DeepLink
+		if target == "" {
+			http.Error(w, "No active pairing deep link", http.StatusNotFound)
+			return
+		}
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "svg") {
+			svg, err := GenerateQRCodeSVG(target)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write([]byte(svg))
+			return
+		}
+		pngBytes, err := GenerateQRCodePNG(target)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(pngBytes)
 	})
 
 	mux.HandleFunc("GET /api/telegram/pairing/qr.svg", func(w http.ResponseWriter, r *http.Request) {

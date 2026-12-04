@@ -313,8 +313,11 @@ func (a *App) runJobWorker() {
 		for {
 			select {
 			case next := <-a.jobQueue:
-				if next.Kind == "sync" && next.SingleListID == 0 {
-					req = next
+				if next.Kind == "sync" && req.Kind == "sync" {
+					if next.SingleListID == 0 || (next.SingleListID != req.SingleListID && req.SingleListID != 0) {
+						req.SingleListID = 0
+						req.Trigger = next.Trigger
+					}
 				} else if next.Kind == "posters" && req.Kind == "posters" {
 					if next.SingleListID != 0 {
 						req.SingleListID = next.SingleListID
@@ -685,6 +688,18 @@ func (a *App) saveCollectionWithFallback(
 // SyncAllEnabled reconciles collections, matches Silo catalog items, and writes collection diffs sequentially.
 func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger string) error {
 	if !a.areRequiredCredentialsValid() {
+		// Auto-recover transient startup Silo credential errors before aborting a sync.
+		a.mu.RLock()
+		hasMDB := strings.TrimSpace(a.state.MDBListAPIKey) != ""
+		hasSilo := strings.TrimSpace(a.state.SiloAPIKey) != ""
+		a.mu.RUnlock()
+		if hasMDB && hasSilo {
+			if _, _, err := a.siloRequest(ctx, http.MethodGet, "/api/v2/admin/collections?limit=1", nil, nil); err == nil {
+				a.markSiloCredentialValidFromTraffic()
+			}
+		}
+	}
+	if !a.areRequiredCredentialsValid() {
 		if trigger == "scheduled" || trigger == "event" {
 			a.writeLog("WARN", "SYNC", fmt.Sprintf("Paused %s sync: required credentials are not valid", trigger), "")
 			return nil
@@ -692,8 +707,28 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		return fmt.Errorf("required credentials (MDBList and Silo) are not valid")
 	}
 	if !a.syncRunMu.TryLock() {
-		a.writeLog("INFO", "SYNC", fmt.Sprintf("Skipped %s sync because another sync is already running", trigger), "")
-		return nil
+		waitForSync := trigger == "automate_complete" || trigger == "nexus_talk_delivered" || trigger == "nexus_talk_delete" || trigger == "manual"
+		if !waitForSync {
+			a.writeLog("INFO", "SYNC", fmt.Sprintf("Skipped %s sync because another sync is already running", trigger), "")
+			return nil
+		}
+		acquired := false
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(250 * time.Millisecond):
+			}
+			if a.syncRunMu.TryLock() {
+				acquired = true
+				break
+			}
+		}
+		if !acquired {
+			a.writeLog("INFO", "SYNC", fmt.Sprintf("Skipped %s sync after 30s wait for active sync", trigger), "")
+			return nil
+		}
 	}
 	defer a.syncRunMu.Unlock()
 

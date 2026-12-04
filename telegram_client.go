@@ -4,14 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
-	"math"
+	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -129,7 +131,24 @@ func (a *App) telegramHTTPClient(timeout time.Duration) *http.Client {
 		}
 	}
 	a.telegramCliOnce.Do(func() {
-		a.telegramCli = buildPooledHTTPClient(40 * time.Second)
+		tr := &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   10 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          16,
+			MaxIdleConnsPerHost:   8,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 45 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		}
+		a.telegramCli = &http.Client{
+			Timeout:   55 * time.Second,
+			Transport: tr,
+		}
 	})
 	if a.telegramCli != nil {
 		return a.telegramCli
@@ -165,6 +184,10 @@ func (a *App) telegramCall(ctx context.Context, token, method, httpMethod string
 	cli := a.telegramHTTPClient(40 * time.Second)
 	resp, err := cli.Do(req)
 	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) && ue != nil && ue.Err != nil {
+			return 0, fmt.Errorf("Telegram %s: %w", method, ue.Err)
+		}
 		return 0, fmt.Errorf("%s", sanitizeCredentialError(err.Error(), tok))
 	}
 	defer resp.Body.Close()
@@ -257,7 +280,7 @@ func (a *App) telegramSetupBotIdentity(ctx context.Context, token string, mdblis
 		{Command: "recent", Description: "Recent Nexus Talk & Automate deliveries"},
 		{Command: "queue", Description: "Live Radarr queue for Nexus requests"},
 		{Command: "search", Description: "Search for a movie to download or watchlist"},
-		{Command: "run", Description: "Trigger an Automate list pass (e.g. /run 4)"},
+		{Command: "run", Description: "Run an active Automate list pass"},
 		{Command: "justdownload", Description: "Quick download using default preset"},
 		{Command: "presets", Description: "Show configured download presets"},
 		{Command: "help", Description: "Show commands & supported share sites"},
@@ -344,23 +367,97 @@ func (a *App) telegramAnswerCallbackQuery(ctx context.Context, token, callbackID
 	return err
 }
 
-// RenderNexusLogoPNG generates a crisp 512x512 dark Nexus emblem PNG suitable for @BotFather /setuserpic.
+var (
+	svgPathDRe  = regexp.MustCompile(`<path[^>]*\bd="([^"]+)"`)
+	svgCircleRe = regexp.MustCompile(`<circle[^>]*\bcx="([^"]+)"[^>]*\bcy="([^"]+)"[^>]*\br="([^"]+)"`)
+	svgNumberRe = regexp.MustCompile(`[-+]?(?:\d*\.\d+|\d+)`)
+)
+
+func parseBrandSVGPrimitives(svgText string) ([][4]float64, [][3]float64) {
+	var segments [][4]float64
+	for _, m := range svgPathDRe.FindAllStringSubmatch(svgText, -1) {
+		d := strings.TrimSpace(m[1])
+		if d == "" {
+			continue
+		}
+		isRel := d[0] == 'm'
+		nums := svgNumberRe.FindAllString(d, -1)
+		if len(nums) >= 4 {
+			x1, _ := strconv.ParseFloat(nums[0], 64)
+			y1, _ := strconv.ParseFloat(nums[1], 64)
+			x2, _ := strconv.ParseFloat(nums[2], 64)
+			y2, _ := strconv.ParseFloat(nums[3], 64)
+			if isRel {
+				x2 += x1
+				y2 += y1
+			}
+			segments = append(segments, [4]float64{x1, y1, x2, y2})
+		}
+	}
+	var circles [][3]float64
+	for _, cm := range svgCircleRe.FindAllStringSubmatch(svgText, -1) {
+		cx, _ := strconv.ParseFloat(cm[1], 64)
+		cy, _ := strconv.ParseFloat(cm[2], 64)
+		r, _ := strconv.ParseFloat(cm[3], 64)
+		if r > 0 {
+			circles = append(circles, [3]float64{cx, cy, r})
+		}
+	}
+	return segments, circles
+}
+
+// RenderNexusLogoPNG loads the white Nexus emblem from /assets and renders a crisp 512x512
+// centered PNG on a solid dark-gray (#1c1d21) background suitable for @BotFather /setuserpic.
 func RenderNexusLogoPNG() ([]byte, error) {
 	const size = 512
 	canvas := image.NewRGBA(image.Rect(0, 0, size, size))
-	cx, cy := float64(size)/2.0, float64(size)/2.0
-	maxR := math.Hypot(cx, cy)
+	bg := color.RGBA{R: 0x1c, G: 0x1d, B: 0x21, A: 255}
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
-			d := math.Hypot(float64(x)-cx, float64(y)-cy) / maxR
-			glow := math.Max(0, 1.0-d*1.35)
-			r := uint8(math.Round(15.0 + glow*18.0))
-			g := uint8(math.Round(17.0 + glow*24.0))
-			b := uint8(math.Round(22.0 + glow*38.0))
-			canvas.SetRGBA(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
+			canvas.SetRGBA(x, y, bg)
 		}
 	}
-	drawNexusEmblem(canvas, cx, cy, 330, 1.0)
+
+	var segments [][4]float64
+	var circles [][3]float64
+	if rawSVG, err := embeddedBrandAssets.ReadFile("assets/graph-star.svg"); err == nil && len(rawSVG) > 0 {
+		segments, circles = parseBrandSVGPrimitives(string(rawSVG))
+	}
+
+	emblemColor := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	if len(segments) > 0 && len(circles) > 0 {
+		const emblemBox = 310.0
+		scale := emblemBox / 24.0
+		ox := (float64(size) - emblemBox) / 2.0
+		oy := (float64(size) - emblemBox) / 2.0
+		stroke := 2.0 * scale
+		for _, seg := range segments {
+			drawAASegment(canvas, ox+seg[0]*scale, oy+seg[1]*scale, ox+seg[2]*scale, oy+seg[3]*scale, stroke, emblemColor)
+		}
+		for _, n := range circles {
+			drawAARing(canvas, ox+n[0]*scale, oy+n[1]*scale, n[2]*scale, stroke, emblemColor)
+		}
+	} else if rawPNG, err := embeddedBrandAssets.ReadFile("assets/graph-star.png"); err == nil {
+		if srcImg, _, decErr := image.Decode(bytes.NewReader(rawPNG)); decErr == nil {
+			sb := srcImg.Bounds()
+			sw, sh := sb.Dx(), sb.Dy()
+			const emblemBox = 310
+			ox, oy := (size-emblemBox)/2, (size-emblemBox)/2
+			if sw > 0 && sh > 0 {
+				for dy := 0; dy < emblemBox; dy++ {
+					sy := sb.Min.Y + (dy*sh)/emblemBox
+					for dx := 0; dx < emblemBox; dx++ {
+						sx := sb.Min.X + (dx*sw)/emblemBox
+						_, _, _, a := srcImg.At(sx, sy).RGBA()
+						if a > 0 {
+							blendPixel(canvas, ox+dx, oy+dy, emblemColor, float64(a)/65535.0)
+						}
+					}
+				}
+			}
+		}
+	}
+
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, canvas); err != nil {
 		return nil, err
@@ -787,4 +884,37 @@ func GenerateQRCodeSVG(text string) (string, error) {
 	}
 	b.WriteString(`"/></svg>`)
 	return b.String(), nil
+}
+
+// GenerateQRCodePNG renders a crisp local PNG QR code for pairing links (zero external dependencies/CSP issues).
+func GenerateQRCodePNG(text string) ([]byte, error) {
+	matrix, err := buildQRMatrix(text)
+	if err != nil {
+		return nil, err
+	}
+	n := len(matrix)
+	quiet := 4
+	totalModules := n + quiet*2
+	modulePx := 8
+	imgSize := totalModules * modulePx
+	img := image.NewRGBA(image.Rect(0, 0, imgSize, imgSize))
+	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	dark := color.RGBA{R: 15, G: 17, B: 22, A: 255}
+
+	for y := 0; y < imgSize; y++ {
+		mr := y/modulePx - quiet
+		for x := 0; x < imgSize; x++ {
+			mc := x/modulePx - quiet
+			if mr >= 0 && mr < n && mc >= 0 && mc < n && matrix[mr][mc] {
+				img.SetRGBA(x, y, dark)
+			} else {
+				img.SetRGBA(x, y, white)
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

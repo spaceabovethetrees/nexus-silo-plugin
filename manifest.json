@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.nexus",
-  "version": "1.6.0-beta.2",
+  "version": "1.6.0-beta.3",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -422,12 +422,20 @@
             "static_asset": false
           },
           {
-            "id": "telegram-logo-get",
+            "id": "telegram-logo-png-get",
             "method": "GET",
             "path": "/api/telegram/logo.png",
             "access": "admin",
             "navigable": false,
-            "static_asset": true
+            "static_asset": false
+          },
+          {
+            "id": "telegram-logo-get",
+            "method": "GET",
+            "path": "/api/telegram/logo",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
           },
           {
             "id": "telegram-connect-post",
@@ -459,7 +467,15 @@
             "path": "/api/telegram/pairing/qr.svg",
             "access": "admin",
             "navigable": false,
-            "static_asset": true
+            "static_asset": false
+          },
+          {
+            "id": "telegram-qr-get",
+            "method": "GET",
+            "path": "/api/telegram/qr",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
           },
           {
             "id": "telegram-chats-delete",
@@ -1008,12 +1024,20 @@
       "static_asset": false
     },
     {
-      "id": "telegram-logo-get",
+      "id": "telegram-logo-png-get",
       "method": "GET",
       "path": "/api/telegram/logo.png",
       "access": "admin",
       "navigable": false,
-      "static_asset": true
+      "static_asset": false
+    },
+    {
+      "id": "telegram-logo-get",
+      "method": "GET",
+      "path": "/api/telegram/logo",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
     },
     {
       "id": "telegram-connect-post",
@@ -1045,7 +1069,15 @@
       "path": "/api/telegram/pairing/qr.svg",
       "access": "admin",
       "navigable": false,
-      "static_asset": true
+      "static_asset": false
+    },
+    {
+      "id": "telegram-qr-get",
+      "method": "GET",
+      "path": "/api/telegram/qr",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
     },
     {
       "id": "telegram-chats-delete",

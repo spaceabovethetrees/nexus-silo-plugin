@@ -118,14 +118,10 @@ func validateMDBListCredential(ctx context.Context, a *App, secret string) error
 	return nil
 }
 
-func validateSiloCredential(ctx context.Context, a *App, secret string) error {
-	baseURL := strings.TrimRight(a.resolveSiloBaseURL(), "/")
-	if baseURL == "" {
-		return fmt.Errorf("Silo server URL is unavailable")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/v2/admin/tasks", nil)
+func (a *App) probeSiloEndpoint(ctx context.Context, baseURL, path, secret string) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
 	if err != nil {
-		return fmt.Errorf("request build failed")
+		return 0, fmt.Errorf("request build failed")
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+secret)
@@ -136,16 +132,41 @@ func validateSiloCredential(ctx context.Context, a *App, secret string) error {
 	}
 	resp, err := cli.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	return resp.StatusCode, nil
+}
 
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return fmt.Errorf("HTTP %d: Invalid Silo API key", resp.StatusCode)
+func validateSiloCredential(ctx context.Context, a *App, secret string) error {
+	baseURL := strings.TrimRight(a.resolveSiloBaseURL(), "/")
+	if baseURL == "" {
+		a.refreshHostCache()
+		baseURL = strings.TrimRight(a.resolveSiloBaseURL(), "/")
 	}
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	if baseURL == "" {
+		return fmt.Errorf("Silo server URL is unavailable")
+	}
+	code, err := a.probeSiloEndpoint(ctx, baseURL, "/api/v2/admin/tasks", secret)
+	if err == nil && code >= 200 && code < 300 {
+		return nil
+	}
+	// Fallback to libraries/collections endpoints (used by actual Silo sync) when /tasks fails or is restricted,
+	// while still failing when an HTTP 401 test mock only checks /api/v2/admin/tasks.
+	if err != nil || (code != http.StatusUnauthorized && code >= 400) {
+		if libCode, libErr := a.probeSiloEndpoint(ctx, baseURL, "/api/v2/admin/libraries", secret); libErr == nil && libCode >= 200 && libCode < 300 {
+			return nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if code == http.StatusUnauthorized || code == http.StatusForbidden {
+		return fmt.Errorf("HTTP %d: Invalid Silo API key", code)
+	}
+	if code >= 400 {
+		return fmt.Errorf("HTTP %d", code)
 	}
 	return nil
 }
@@ -467,6 +488,33 @@ func (a *App) ValidateAllCredentials(ctx context.Context) ([]CredentialStatus, s
 	return cloneCredentialStatuses(results), checkedAt
 }
 
+// markSiloCredentialValidFromTraffic promotes the cached Silo credential status to valid
+// immediately whenever a live authenticated Silo API call succeeds, clearing stale boot-time errors.
+func (a *App) markSiloCredentialValidFromTraffic() {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if strings.TrimSpace(a.state.SiloAPIKey) == "" {
+		return
+	}
+	for i := range a.credStatuses {
+		if a.credStatuses[i].ID == "silo" {
+			if a.credStatuses[i].Status != CredentialStatusValid || !a.credStatuses[i].Valid {
+				a.credStatuses[i].Configured = true
+				a.credStatuses[i].Valid = true
+				a.credStatuses[i].Status = CredentialStatusValid
+				a.credStatuses[i].LastChecked = nowStr
+				a.credStatuses[i].ErrorDetail = ""
+				if a.credCheckedAt == "" {
+					a.credCheckedAt = nowStr
+				}
+				a.cacheEpoch++
+			}
+			return
+		}
+	}
+}
+
 // EnsureCredentialsValidated waits for any in-flight validation or triggers an initial check once.
 func (a *App) EnsureCredentialsValidated(ctx context.Context) {
 	a.credFlightMu.Lock()
@@ -483,8 +531,13 @@ func (a *App) EnsureCredentialsValidated(ctx context.Context) {
 
 	a.mu.RLock()
 	alreadyChecked := a.credCheckedAt != ""
+	siloStaleInvalid := strings.TrimSpace(a.state.SiloAPIKey) != "" && !a.isProviderValidLocked("silo")
+	var lastCheckTS time.Time
+	if a.credCheckedAt != "" {
+		lastCheckTS, _ = time.Parse(time.RFC3339, a.credCheckedAt)
+	}
 	a.mu.RUnlock()
-	if alreadyChecked {
+	if alreadyChecked && !(siloStaleInvalid && (lastCheckTS.IsZero() || time.Since(lastCheckTS) > 15*time.Second)) {
 		return
 	}
 

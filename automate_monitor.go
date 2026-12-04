@@ -357,7 +357,8 @@ func (a *App) syncSingleList(ctx context.Context, listID int, trigger string) {
 	}
 	a.mu.RLock()
 	rule := a.state.Rules[listID]
-	shouldSync := rule != nil && (rule.Enabled || rule.SiloCollectionID != "")
+	shouldSync := (rule != nil && (rule.Enabled || rule.SiloCollectionID != "")) ||
+		(listID == NexusTalkListID && (a.isTelegramConfiguredLocked() || len(a.state.NexusTalk.Items) > 0))
 	a.mu.RUnlock()
 	if !shouldSync {
 		return
@@ -1218,8 +1219,17 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		}
 	}
 
-	for listID := range completedListsMap {
-		go a.syncSingleList(context.Background(), listID, "automate_complete")
+	if len(completedListsMap) > 0 {
+		a.invalidateSiloMovieLookupCache()
+		completedIDs := make([]int, 0, len(completedListsMap))
+		for listID := range completedListsMap {
+			completedIDs = append(completedIDs, listID)
+		}
+		go func(ids []int) {
+			for _, lid := range ids {
+				a.syncSingleList(context.Background(), lid, "automate_complete")
+			}
+		}(completedIDs)
 	}
 	for _, req := range fillUpRequests {
 		go a.triggerAutomateFillUp(context.Background(), req.ListID, req.CycleID, req.FailedTMDBID)

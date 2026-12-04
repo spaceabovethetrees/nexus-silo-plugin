@@ -76,7 +76,13 @@ var nexusTalkMessagesEN = map[string]string{
 	"err_radarr_disabled":   "⚠️ Radarr is not enabled or configured in <b>Nexus → Settings → Automate → Servers</b>.",
 	"err_lookup_failed":     "⚠️ Could not resolve that link in Radarr/TMDb (%s).",
 	"err_no_pending":        "Send an IMDb, TMDb, Rotten Tomatoes, or Letterboxd link first (or try <code>/search title</code>).",
-	"help_text":             "🤖 <b>Nexus Talk Commands</b>\n• Paste any <b>IMDb</b>, <b>TMDb</b>, <b>Rotten Tomatoes</b>, or <b>Letterboxd</b> link to preview, download, or watchlist\n• <code>/search &lt;title&gt;</code> — Search movies by title\n• <code>/justdownload &lt;link or title&gt;</code> — Instant download with default preset\n• <code>/status</code> — Nexus, Radarr &amp; active order overview\n• <code>/lists</code> — Synced MDBList collections\n• <code>/jobs</code> — Active jobs &amp; next schedule\n• <code>/recent</code> — Recent deliveries\n• <code>/queue</code> — Active Nexus Radarr queue\n• <code>/run &lt;id&gt;</code> — Trigger an Automate list pass\n• <code>/presets</code> — Configured download presets\n• Swipe-reply <code>keep</code> or <code>delete</code> on any delivered poster card",
+	"prompt_search_title":   "🔍 What movie would you like to search for?",
+	"prompt_justdownload":   "⚡ Paste a link or type a title to quick-download:",
+	"prompt_cancelled":      "✖️ Cancelled.",
+	"run_choose_list":       "⚡ <b>Run Automate List</b>\nTap a list below to start an immediate pass:",
+	"run_choose_list_quiet": "🌙 <b>Quiet Hours are active until %s</b> — scheduled runs are paused, or tap a list below to run manually now:",
+	"run_no_lists":          "⚠️ No active Automate lists are currently enabled.",
+	"help_text":             "🤖 <b>Nexus Talk Commands</b>\n• Paste any <b>IMDb</b>, <b>TMDb</b>, <b>Rotten Tomatoes</b>, or <b>Letterboxd</b> link to preview, download, or watchlist\n• <code>/search &lt;title&gt;</code> — Search movies by title\n• <code>/justdownload &lt;link or title&gt;</code> — Instant download with default preset\n• <code>/status</code> — Nexus, Radarr &amp; active order overview\n• <code>/lists</code> — Synced MDBList collections\n• <code>/jobs</code> — Active jobs &amp; next schedule\n• <code>/recent</code> — Recent deliveries\n• <code>/queue</code> — Active Nexus Radarr queue\n• <code>/run</code> — Trigger an Automate list pass interactively\n• <code>/presets</code> — Configured download presets\n• Swipe-reply <code>keep</code> or <code>delete</code> on any delivered poster card",
 }
 
 func escapeTelegramHTML(s string) string {

@@ -455,39 +455,59 @@ func (a *App) handleTelegramCallbackQuery(ctx context.Context, cq *TelegramCallb
 	target := parts[2]
 
 	switch action {
-	case "wl":
-		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Adding to Watchlist…", false)
+	case "prompt_cancel":
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Cancelled", false)
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		a.mu.Lock()
+		if a.state.NexusTalk.ChatPromptModes != nil {
+			delete(a.state.NexusTalk.ChatPromptModes, strconv.FormatInt(chatID, 10))
+			_ = a.saveStateLocked()
+		}
+		a.mu.Unlock()
+		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "prompt_cancelled"), false, false, nil)
+	case "run":
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Starting Automate pass…", false)
+		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		if target == "all" {
+			a.handleTelegramRunAllCommand(ctx, chatID)
+		} else {
+			lid, _ := strconv.Atoi(target)
+			a.handleTelegramRunListCommand(ctx, chatID, lid)
+		}
+	case "wl":
+		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Adding to Watchlist…", false)
 		a.executePendingAction(ctx, chatID, target, "watchlist", "")
 	case "jdl":
-		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Starting quick download…", false)
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Starting quick download…", false)
 		a.executePendingAction(ctx, chatID, target, "justdownload", "")
 	case "dl":
-		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "", false)
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "", false)
 		a.executePendingAction(ctx, chatID, target, "download", "")
 	case "preset":
 		if len(parts) < 4 {
+			_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
 			return
 		}
 		presetID := parts[3]
-		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Starting download…", false)
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Starting download…", false)
 		a.executePendingAction(ctx, chatID, target, "preset", presetID)
 	case "cancel":
-		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Cancelled", false)
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Cancelled", false)
 		a.cancelPendingRequest(ctx, chatID, target)
 	case "keep":
 		tmdbID, _ := strconv.Atoi(target)
-		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Protected (Keep)", false)
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Protected (Keep)", false)
 		a.handleNexusTalkKeepAction(ctx, chatID, tmdbID)
 	case "del":
 		tmdbID, _ := strconv.Atoi(target)
-		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Deleting…", false)
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Deleting…", false)
 		a.handleNexusTalkDeleteAction(ctx, chatID, tmdbID)
 	}
 }
@@ -613,6 +633,17 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 		return
 	}
 
+	// Clear any pending interactive chat prompt when issuing a slash command.
+	chatKey := strconv.FormatInt(chatID, 10)
+	if strings.HasPrefix(cmdHead, "/") {
+		a.mu.Lock()
+		if a.state.NexusTalk.ChatPromptModes != nil && a.state.NexusTalk.ChatPromptModes[chatKey] != "" {
+			delete(a.state.NexusTalk.ChatPromptModes, chatKey)
+			_ = a.saveStateLocked()
+		}
+		a.mu.Unlock()
+	}
+
 	switch cmdHead {
 	case "/start", "/help":
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "help_text"), false, false, nil)
@@ -635,9 +666,35 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 	case "/presets":
 		a.handleTelegramPresetsCommand(ctx, chatID)
 		return
+	case "/run":
+		if strings.EqualFold(strings.TrimSpace(cmdArg), "all") {
+			a.handleTelegramRunAllCommand(ctx, chatID)
+			return
+		}
+		if cmdArg != "" {
+			idArg, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(cmdArg), "#"))
+			if err == nil && idArg != 0 {
+				a.handleTelegramRunListCommand(ctx, chatID, idArg)
+				return
+			}
+		}
+		a.handleTelegramInteractiveRunMenu(ctx, chatID)
+		return
 	case "/search":
 		if cmdArg == "" {
-			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "Usage: <code>/search Vertigo (1958)</code>", false, false, nil)
+			a.mu.Lock()
+			if a.state.NexusTalk.ChatPromptModes == nil {
+				a.state.NexusTalk.ChatPromptModes = make(map[string]string)
+			}
+			a.state.NexusTalk.ChatPromptModes[chatKey] = "search"
+			_ = a.saveStateLocked()
+			a.mu.Unlock()
+			markup := &TelegramInlineKeyboardMarkup{
+				InlineKeyboard: [][]TelegramInlineButton{
+					{{Text: nexusTalkText("en", "btn_cancel"), CallbackData: "nt:prompt_cancel:search"}},
+				},
+			}
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "prompt_search_title"), false, false, markup)
 			return
 		}
 		a.handleSearchTitleRequest(ctx, chatID, msg.MessageID, cmdArg, "")
@@ -657,6 +714,22 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 			a.executePendingAction(ctx, chatID, pending.ID, act, "")
 			return
 		}
+		if act == "justdownload" {
+			a.mu.Lock()
+			if a.state.NexusTalk.ChatPromptModes == nil {
+				a.state.NexusTalk.ChatPromptModes = make(map[string]string)
+			}
+			a.state.NexusTalk.ChatPromptModes[chatKey] = "justdownload"
+			_ = a.saveStateLocked()
+			a.mu.Unlock()
+			markup := &TelegramInlineKeyboardMarkup{
+				InlineKeyboard: [][]TelegramInlineButton{
+					{{Text: nexusTalkText("en", "btn_cancel"), CallbackData: "nt:prompt_cancel:justdownload"}},
+				},
+			}
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "prompt_justdownload"), false, false, markup)
+			return
+		}
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "err_no_pending"), false, false, nil)
 		return
 	case "/cancel":
@@ -664,6 +737,34 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 			a.cancelPendingRequest(ctx, chatID, pending.ID)
 			return
 		}
+	}
+
+	// Check interactive follow-up mode from bare /search or /justdownload.
+	a.mu.Lock()
+	promptMode := ""
+	if a.state.NexusTalk.ChatPromptModes != nil {
+		promptMode = a.state.NexusTalk.ChatPromptModes[chatKey]
+		if promptMode != "" {
+			delete(a.state.NexusTalk.ChatPromptModes, chatKey)
+			_ = a.saveStateLocked()
+		}
+	}
+	a.mu.Unlock()
+	if promptMode == "search" {
+		if urls := extractURLsFromMessage(msg); len(urls) > 0 {
+			a.handleIncomingShareURL(ctx, chatID, msg.MessageID, urls[0], text, "")
+			return
+		}
+		a.handleSearchTitleRequest(ctx, chatID, msg.MessageID, strings.TrimSpace(text), "")
+		return
+	}
+	if promptMode == "justdownload" {
+		if urls := extractURLsFromMessage(msg); len(urls) > 0 {
+			a.handleIncomingShareURL(ctx, chatID, msg.MessageID, urls[0], text, "justdownload")
+			return
+		}
+		a.handleSearchTitleRequest(ctx, chatID, msg.MessageID, strings.TrimSpace(text), "justdownload")
+		return
 	}
 
 	// 7. Check for shared URLs anywhere in the message / entities.
@@ -1380,15 +1481,23 @@ func (a *App) notifyNexusTalkOrderProgress(ctx context.Context, ord *AutomateOrd
 			return
 		}
 		ord.NexusTalkLastStage = AutomateOrderStatusComplete
+		a.mu.Lock()
+		for i := range a.state.AutomateOrders {
+			if a.state.AutomateOrders[i].ID == ord.ID {
+				a.state.AutomateOrders[i].NexusTalkLastStage = AutomateOrderStatusComplete
+				break
+			}
+		}
+		_ = a.saveStateLocked()
+		a.mu.Unlock()
 		durStr := "1m"
 		if ordAt, ok := parseFlexTime(ord.OrderedAt); ok {
 			durStr = formatMinutesOrDuration(now.UTC().Sub(ordAt.UTC()))
 		}
 		_, _ = a.sendTelegramToChatOrAll(ctx, targetChat, nexusTalkText("en", "status_ready", escapeTelegramHTML(label), escapeTelegramHTML(durStr)), true, false, nil)
 
-		if notifyNew {
-			a.sendNexusTalkDeliveredPosterCard(ctx, ord)
-		}
+		a.sendNexusTalkDeliveredPosterCard(ctx, ord)
+		a.invalidateSiloMovieLookupCache()
 		a.enqueueJob(JobRequest{Kind: "sync", SingleListID: NexusTalkListID, Trigger: "nexus_talk_delivered"})
 
 	case "unavailable":
@@ -1419,28 +1528,34 @@ func (a *App) sendNexusTalkDeliveredPosterCard(ctx context.Context, ord *Automat
 	if sizeStr := formatBytesCompactGB(ord.SizeBytes); sizeStr != "" {
 		metaLine = append(metaLine, sizeStr)
 	}
-	var lines []string
-	lines = append(lines, fmt.Sprintf("🍿 <b>%s</b>", escapeTelegramHTML(label)))
-	if len(metaLine) > 0 {
-		lines = append(lines, strings.Join(metaLine, " · "))
-	}
-	if cleanIMDB := strings.TrimSpace(ord.IMDBID); cleanIMDB != "" {
-		lines = append(lines, fmt.Sprintf("https://www.imdb.com/title/%s/", url.PathEscape(cleanIMDB)))
-	}
-	caption := strings.Join(lines, "\n")
 
 	var posterURL string
+	imdbID := strings.TrimSpace(ord.IMDBID)
 	a.mu.RLock()
 	for _, it := range a.state.NexusTalk.Items {
-		if it.TMDBID == ord.TMDBID && it.PosterURL != "" {
-			posterURL = it.PosterURL
-			break
+		if it.TMDBID == ord.TMDBID {
+			if it.PosterURL != "" && posterURL == "" {
+				posterURL = it.PosterURL
+			}
+			if imdbID == "" && strings.TrimSpace(it.IMDBID) != "" {
+				imdbID = strings.TrimSpace(it.IMDBID)
+			}
 		}
 	}
 	a.mu.RUnlock()
 	if posterURL == "" && ord.TMDBID > 0 && a.tmdbAPIKey() != "" {
 		posterURL = a.resolveTMDBTextlessPosterURL(ctx, "movie", ord.TMDBID)
 	}
+
+	var lines []string
+	lines = append(lines, fmt.Sprintf("🍿 <b>%s</b>", escapeTelegramHTML(label)))
+	if len(metaLine) > 0 {
+		lines = append(lines, strings.Join(metaLine, " · "))
+	}
+	if imdbID != "" {
+		lines = append(lines, fmt.Sprintf("https://www.imdb.com/title/%s/", url.PathEscape(imdbID)))
+	}
+	caption := strings.Join(lines, "\n")
 
 	markup := &TelegramInlineKeyboardMarkup{
 		InlineKeyboard: [][]TelegramInlineButton{
@@ -1451,7 +1566,7 @@ func (a *App) sendNexusTalkDeliveredPosterCard(ctx context.Context, ord *Automat
 		},
 	}
 
-	destChat, msgID, err := a.sendTelegramPhotoToChat(ctx, ord.NexusTalkChatID, posterURL, caption, false, true, 0, markup)
+	destChat, msgID, err := a.sendTelegramPhotoToChat(ctx, ord.NexusTalkChatID, posterURL, caption, false, false, 0, markup)
 	if err != nil {
 		return
 	}
@@ -1462,6 +1577,12 @@ func (a *App) sendNexusTalkDeliveredPosterCard(ctx context.Context, ord *Automat
 			a.state.NexusTalk.MessageTMDBMap = make(map[string]int)
 		}
 		a.state.NexusTalk.MessageTMDBMap[fmt.Sprintf("%d:%d", destChat, msgID)] = ord.TMDBID
+		for i := range a.state.AutomateOrders {
+			if a.state.AutomateOrders[i].ID == ord.ID || (ord.TMDBID > 0 && a.state.AutomateOrders[i].TMDBID == ord.TMDBID && a.state.AutomateOrders[i].ListID == ord.ListID) {
+				a.state.AutomateOrders[i].NexusTalkMessageID = msgID
+				a.state.AutomateOrders[i].NexusTalkLastStage = AutomateOrderStatusComplete
+			}
+		}
 		for i := range a.state.NexusTalk.Items {
 			if a.state.NexusTalk.Items[i].TMDBID == ord.TMDBID {
 				a.state.NexusTalk.Items[i].Status = AutomateOrderStatusComplete
@@ -1633,6 +1754,7 @@ func (a *App) handleTelegramStatusCommand(ctx context.Context, chatID int64) {
 	qUsed := a.countGlobalRecentAutomateOrdersLocked("movie", now)
 	qCap := normalizeGlobalDailyLimit(a.state.Radarr.GlobalDailyMovieLimit)
 	quietOn, quietUntil := a.getQuietHoursStatusLocked(now)
+	tzLoc := resolveDateTimeLocation(a.effectiveTimezoneLocked())
 	ntItems := len(a.state.NexusTalk.Items)
 	presets := len(a.state.NexusTalk.Presets)
 	a.mu.RUnlock()
@@ -1643,7 +1765,11 @@ func (a *App) handleTelegramStatusCommand(ctx context.Context, chatID int64) {
 	}
 	quietStr := "Off"
 	if quietOn {
-		quietStr = "Active until " + quietUntil
+		quietLabel := quietUntil
+		if parsedQ, ok := parseFlexTime(quietUntil); ok {
+			quietLabel = parsedQ.In(tzLoc).Format("15:04")
+		}
+		quietStr = "Active until " + quietLabel
 	}
 	msg := fmt.Sprintf(
 		"⚡ <b>Nexus Status (v%s)</b>\n• Synced lists: <b>%d</b>\n• Radarr: <b>%s</b>\n• Active downloads: <b>%d</b>\n• 24h Automate quota: <b>%d / %d</b>\n• Quiet Hours: <b>%s</b>\n• Nexus Talk titles: <b>%d</b> (%d presets)",
@@ -1748,10 +1874,12 @@ func (a *App) handleTelegramRecentCommand(ctx context.Context, chatID int64) {
 func (a *App) handleTelegramQueueCommand(ctx context.Context, chatID int64) {
 	a.mu.RLock()
 	radarrCfg := a.state.Radarr
-	nexusRadarrIDs := make(map[int]bool)
+	now := a.nowUTCLocked()
+	tzLoc := resolveDateTimeLocation(a.effectiveTimezoneLocked())
+	nexusOrdersByMovieID := make(map[int]AutomateOrderRecord)
 	for _, o := range a.state.AutomateOrders {
 		if o.RadarrMovieID > 0 && isAutomateOrderActiveStatus(o.Status) {
-			nexusRadarrIDs[o.RadarrMovieID] = true
+			nexusOrdersByMovieID[o.RadarrMovieID] = o
 		}
 	}
 	a.mu.RUnlock()
@@ -1770,18 +1898,33 @@ func (a *App) handleTelegramQueueCommand(ctx context.Context, chatID int64) {
 	// 100% Nexus-exclusive: only show queue items belonging to Nexus-managed orders.
 	var lines []string
 	for _, qi := range qItems {
-		if !nexusRadarrIDs[qi.MovieID] {
+		ord, ok := nexusOrdersByMovieID[qi.MovieID]
+		if !ok {
 			continue
+		}
+		displayTitle := formatMovieTitleYear(ord.Title, ord.Year)
+		if displayTitle == "" {
+			displayTitle = strings.TrimSpace(qi.Title)
+		}
+		qBadge := ""
+		if qi.Quality != nil && strings.TrimSpace(qi.Quality.Quality.Name) != "" {
+			qBadge = " [" + escapeTelegramHTML(strings.TrimSpace(qi.Quality.Quality.Name)) + "]"
+		} else if strings.TrimSpace(ord.QualityName) != "" {
+			qBadge = " [" + escapeTelegramHTML(strings.TrimSpace(ord.QualityName)) + "]"
 		}
 		pct := 0.0
 		if qi.Size > 0 {
 			pct = 100.0 * (qi.Size - qi.SizeLeft) / qi.Size
 		}
-		tl := strings.TrimSpace(qi.TimeLeft)
-		if tl != "" {
-			tl = " · ETA " + escapeTelegramHTML(tl)
+		tl := ""
+		if dlStart, okDL := parseFlexTime(ord.NexusTalkDownloadStartedAt); okDL {
+			if etaClock, okETA := ComputeOrderDeliveryETALocal(now, dlStart, pct, qi.TimeLeft, tzLoc); okETA {
+				tl = " · ETA " + escapeTelegramHTML(etaClock)
+			}
+		} else if rem := strings.TrimSpace(qi.TimeLeft); rem != "" {
+			tl = " · ETA " + escapeTelegramHTML(rem)
 		}
-		lines = append(lines, fmt.Sprintf("• ⬇️ <b>%s</b> — %.0f%%%s", escapeTelegramHTML(qi.Title), pct, tl))
+		lines = append(lines, fmt.Sprintf("• ⬇️ <b>%s</b>%s — %.0f%%%s", escapeTelegramHTML(displayTitle), qBadge, pct, tl))
 	}
 	if len(lines) == 0 {
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "📥 No active Nexus downloads in Radarr queue.", false, false, nil)
@@ -1808,6 +1951,121 @@ func (a *App) handleTelegramPresetsCommand(ctx context.Context, chatID int64) {
 		lines = append(lines, fmt.Sprintf("%d. <b>%s</b> — %s%s", i+1, escapeTelegramHTML(p.Name), escapeTelegramHTML(p.RadarrProfileName), defBadge))
 	}
 	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "🎛 <b>Download Presets</b>\n"+strings.Join(lines, "\n"), false, false, nil)
+}
+
+func (a *App) handleTelegramInteractiveRunMenu(ctx context.Context, chatID int64) {
+	a.mu.RLock()
+	now := a.nowUTCLocked()
+	tzLoc := resolveDateTimeLocation(a.effectiveTimezoneLocked())
+	quietOn, quietUntil := a.getQuietHoursStatusLocked(now)
+	metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
+	for _, cl := range a.state.CachedLists {
+		metaMap[cl.ID] = cl
+	}
+	type runChoice struct {
+		listID     int
+		automateID int
+		priority   int
+		title      string
+	}
+	var choices []runChoice
+	for lid, r := range a.state.Rules {
+		if r == nil || !r.AutomateEnabled || lid == NexusTalkListID {
+			continue
+		}
+		title, _, _ := resolveAutomateRuleTitle(r, metaMap)
+		choices = append(choices, runChoice{
+			listID:     lid,
+			automateID: r.AutomateID,
+			priority:   normalizeAutomatePriority(r.AutomatePriority),
+			title:      title,
+		})
+	}
+	a.mu.RUnlock()
+
+	if len(choices) == 0 {
+		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "run_no_lists"), false, false, nil)
+		return
+	}
+	sort.Slice(choices, func(i, j int) bool {
+		if choices[i].priority != choices[j].priority {
+			return choices[i].priority > choices[j].priority
+		}
+		return choices[i].automateID < choices[j].automateID
+	})
+
+	rows := make([][]TelegramInlineButton, 0, len(choices)+1)
+	for _, ch := range choices {
+		idTag := ch.automateID
+		if idTag <= 0 {
+			idTag = ch.listID
+		}
+		label := fmt.Sprintf("#%d %s", idTag, ch.title)
+		rows = append(rows, []TelegramInlineButton{
+			{Text: label, CallbackData: fmt.Sprintf("nt:run:%d", ch.listID)},
+		})
+	}
+	rows = append(rows, []TelegramInlineButton{
+		{Text: "⚡ Run All Active Lists", CallbackData: "nt:run:all"},
+	})
+
+	header := nexusTalkText("en", "run_choose_list")
+	if quietOn {
+		untilStr := quietUntil
+		if parsedQ, ok := parseFlexTime(quietUntil); ok {
+			untilStr = parsedQ.In(tzLoc).Format("15:04")
+		}
+		header = nexusTalkText("en", "run_choose_list_quiet", escapeTelegramHTML(untilStr))
+	}
+	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, header, false, false, &TelegramInlineKeyboardMarkup{InlineKeyboard: rows})
+}
+
+func (a *App) handleTelegramRunAllCommand(ctx context.Context, chatID int64) {
+	a.mu.RLock()
+	type listEntry struct {
+		id       int
+		priority int
+	}
+	var active []listEntry
+	for lid, r := range a.state.Rules {
+		if r != nil && r.AutomateEnabled && lid != NexusTalkListID {
+			active = append(active, listEntry{id: lid, priority: normalizeAutomatePriority(r.AutomatePriority)})
+		}
+	}
+	a.mu.RUnlock()
+	if len(active) == 0 {
+		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "run_no_lists"), false, false, nil)
+		return
+	}
+	sort.Slice(active, func(i, j int) bool {
+		if active[i].priority != active[j].priority {
+			return active[i].priority > active[j].priority
+		}
+		return active[i].id < active[j].id
+	})
+	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, fmt.Sprintf("⚡ Triggering Automate pass across <b>%d</b> active list(s)…", len(active)), true, false, nil)
+	go func() {
+		runCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		totalOrdered := 0
+		ranCount := 0
+		var lastErr error
+		cycleID := "tg-" + newNexusTalkShortID("all")
+		for _, entry := range active {
+			res, err := a.runAutomateSingleList(runCtx, entry.id, "telegram", cycleID, 0, 1, 0)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			ranCount++
+			totalOrdered += res.OrderedCount
+		}
+		if ranCount == 0 && lastErr != nil {
+			_, _ = a.sendTelegramToChatOrAll(context.Background(), chatID, fmt.Sprintf("⚠️ Automate pass failed: %s", escapeTelegramHTML(lastErr.Error())), false, false, nil)
+			return
+		}
+		_, _ = a.sendTelegramToChatOrAll(context.Background(), chatID, fmt.Sprintf("✅ Finished Run All: ordered <b>%d</b> title(s) across <b>%d</b> list(s).", totalOrdered, ranCount), true, false, nil)
+	}()
 }
 
 func (a *App) handleTelegramRunListCommand(ctx context.Context, chatID int64, targetID int) {
