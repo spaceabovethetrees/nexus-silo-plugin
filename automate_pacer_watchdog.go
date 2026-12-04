@@ -115,6 +115,7 @@ func (a *App) wakeWatchedMonitor() {
 // It processes one Automate list at a time, waits for SettleMinutes (15–40m) for downloads/indexing
 // to progress, and spaces passes evenly across remaining active hours while respecting Quiet Hours.
 func (a *App) StartAutomatePacer() {
+	a.ensureLifecycleInit()
 	a.pacerStartOnce.Do(func() {
 		if a.pacerWakeCh == nil {
 			a.pacerWakeCh = make(chan struct{}, 1)
@@ -122,28 +123,35 @@ func (a *App) StartAutomatePacer() {
 		if a.pacerStopCh == nil {
 			a.pacerStopCh = make(chan struct{})
 		}
+		a.bgWG.Add(1)
 		go a.runPacerLoop(a.pacerStopCh)
 	})
 }
 
 func (a *App) runPacerLoop(stopCh <-chan struct{}) {
+	defer a.bgWG.Done()
+	rootCtx := a.rootContext()
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
 
 	select {
 	case <-stopCh:
 		return
+	case <-rootCtx.Done():
+		return
 	case <-a.pacerWakeCh:
 	case <-time.After(25 * time.Second):
 	}
 
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(rootCtx, 5*time.Minute)
 		a.runPacerTick(ctx, a.nowUTC())
 		cancel()
 
 		select {
 		case <-stopCh:
+			return
+		case <-rootCtx.Done():
 			return
 		case <-a.pacerWakeCh:
 		case <-ticker.C:
@@ -707,6 +715,7 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 // StartAutomateWatchdog runs self-healing reconciliation 15s after startup and every 15 minutes 24/7
 // (including during Quiet Hours so in-flight downloads, locks, and Radarr orphans never stall).
 func (a *App) StartAutomateWatchdog() {
+	a.ensureLifecycleInit()
 	a.watchdogStartOnce.Do(func() {
 		if a.watchdogWakeCh == nil {
 			a.watchdogWakeCh = make(chan struct{}, 1)
@@ -714,19 +723,24 @@ func (a *App) StartAutomateWatchdog() {
 		if a.watchdogStopCh == nil {
 			a.watchdogStopCh = make(chan struct{})
 		}
+		a.bgWG.Add(1)
 		go a.runWatchdogLoop(a.watchdogStopCh)
 	})
 }
 
 func (a *App) runWatchdogLoop(stopCh <-chan struct{}) {
+	defer a.bgWG.Done()
+	rootCtx := a.rootContext()
 	select {
 	case <-stopCh:
+		return
+	case <-rootCtx.Done():
 		return
 	case <-a.watchdogWakeCh:
 	case <-time.After(15 * time.Second):
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(rootCtx, 2*time.Minute)
 	_, _ = a.RunAutomateWatchdog(ctx, "startup")
 	cancel()
 
@@ -737,12 +751,14 @@ func (a *App) runWatchdogLoop(stopCh <-chan struct{}) {
 		select {
 		case <-stopCh:
 			return
+		case <-rootCtx.Done():
+			return
 		case <-a.watchdogWakeCh:
-			tickCtx, tickCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			tickCtx, tickCancel := context.WithTimeout(rootCtx, 2*time.Minute)
 			_, _ = a.RunAutomateWatchdog(tickCtx, "manual")
 			tickCancel()
 		case <-ticker.C:
-			tickCtx, tickCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			tickCtx, tickCancel := context.WithTimeout(rootCtx, 2*time.Minute)
 			_, _ = a.RunAutomateWatchdog(tickCtx, "interval")
 			tickCancel()
 		}

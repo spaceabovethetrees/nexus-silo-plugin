@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.nexus",
-  "version": "1.6.0-beta.3",
+  "version": "1.6.0-beta.4",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -32,20 +32,6 @@
             "navigable": true,
             "navigation_label": "Nexus",
             "navigation_kind": "admin"
-          },
-          {
-            "id": "styles-css",
-            "method": "GET",
-            "path": "/styles.css",
-            "access": "admin",
-            "static_asset": true
-          },
-          {
-            "id": "app-js",
-            "method": "GET",
-            "path": "/app.js",
-            "access": "admin",
-            "static_asset": true
           },
           {
             "id": "state",
@@ -634,20 +620,6 @@
       "navigable": true,
       "navigation_label": "Nexus",
       "navigation_kind": "admin"
-    },
-    {
-      "id": "styles-css",
-      "method": "GET",
-      "path": "/styles.css",
-      "access": "admin",
-      "static_asset": true
-    },
-    {
-      "id": "app-js",
-      "method": "GET",
-      "path": "/app.js",
-      "access": "admin",
-      "static_asset": true
     },
     {
       "id": "state",

@@ -45,6 +45,14 @@ type App struct {
 	stateWriteMu          sync.Mutex
 	dirtyMu               sync.Mutex
 	stateDirty            bool
+	rootMu                sync.Mutex
+	rootCtx               context.Context
+	rootCancel            context.CancelFunc
+	bgWG                  sync.WaitGroup
+	jobStopCh             chan struct{}
+	configuredOnce        sync.Once
+	configuredCh          chan struct{}
+	startupProbeOnce      sync.Once
 	dirtyFlushTimer       *time.Timer
 	shutdownOnce          sync.Once
 	logMu                 sync.Mutex
@@ -166,13 +174,77 @@ type App struct {
 	telegramPollMu        sync.Mutex
 	telegramPollStop      chan struct{}
 	telegramPollRunning   bool
+	shareRegistryMu       sync.RWMutex
 	shareRegistry         *ShareProviderRegistry
+}
+
+func (a *App) ensureLifecycleInit() {
+	a.rootMu.Lock()
+	if a.rootCtx == nil {
+		a.rootCtx, a.rootCancel = context.WithCancel(context.Background())
+	}
+	if a.jobStopCh == nil {
+		a.jobStopCh = make(chan struct{})
+	}
+	if a.configuredCh == nil {
+		a.configuredCh = make(chan struct{})
+	}
+	a.rootMu.Unlock()
+}
+
+func (a *App) rootContext() context.Context {
+	a.rootMu.Lock()
+	ctx := a.rootCtx
+	a.rootMu.Unlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
+func (a *App) markHostConfigured() {
+	a.ensureLifecycleInit()
+	a.configuredOnce.Do(func() {
+		close(a.configuredCh)
+	})
+}
+
+func (a *App) runStartupProbesOnce() {
+	a.startupProbeOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(a.rootContext(), 6*time.Second)
+		a.refreshHostCache()
+		a.ValidateAllCredentials(ctx)
+		a.autoProbeConfiguredArrServers(ctx)
+		cancel()
+		if a.rootContext().Err() != nil {
+			return
+		}
+		if !a.areRequiredCredentialsValid() {
+			a.writeLog("WARN", "CREDENTIALS", "Background sync paused until required MDBList and Silo credentials are valid", "")
+			return
+		}
+		a.mu.RLock()
+		shouldBackfill := a.state.MDBListAPIKey != "" && a.hasMissingPostersLocked()
+		hasSilo := a.state.SiloAPIKey != ""
+		a.mu.RUnlock()
+		if shouldBackfill {
+			a.StartBackgroundPosterBackfill()
+		}
+		if hasSilo {
+			a.scheduleStartupPosterReconcile()
+		}
+	})
 }
 
 // NewApp initializes plugin state, background job worker, and startup log entry.
 func NewApp(logger hclog.Logger) *App {
 	dir := resolveStateDir()
+	rootCtx, rootCancel := context.WithCancel(context.Background())
 	app := &App{
+		rootCtx:               rootCtx,
+		rootCancel:            rootCancel,
+		jobStopCh:             make(chan struct{}),
+		configuredCh:          make(chan struct{}),
 		statePath:             filepath.Join(dir, "state.json"),
 		logPath:               filepath.Join(dir, "sync.log"),
 		logDir:                filepath.Join(dir, "logs"),
@@ -213,6 +285,7 @@ func NewApp(logger hclog.Logger) *App {
 		},
 	}
 	app.loadState()
+	app.bgWG.Add(1)
 	go app.runJobWorker()
 	app.StartInternalScheduler()
 	app.StartAutomateOrderMonitor()
@@ -226,35 +299,38 @@ func NewApp(logger hclog.Logger) *App {
 		app.StartTelegramPoller()
 	}
 
+	// Defer host/credential probes until Configure() completes (with a 2s fallback for standalone mode).
+	app.bgWG.Add(1)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		app.ValidateAllCredentials(ctx)
-		app.autoProbeConfiguredArrServers(ctx)
-		cancel()
-		if !app.areRequiredCredentialsValid() {
-			app.writeLog("WARN", "CREDENTIALS", "Background sync paused until required MDBList and Silo credentials are valid", "")
+		defer app.bgWG.Done()
+		select {
+		case <-app.rootContext().Done():
+			return
+		case <-app.configuredCh:
+			return
+		case <-time.After(2 * time.Second):
+		}
+		if app.rootContext().Err() != nil {
 			return
 		}
-		app.mu.RLock()
-		shouldBackfill := app.state.MDBListAPIKey != "" && app.hasMissingPostersLocked()
-		hasSilo := app.state.SiloAPIKey != ""
-		app.mu.RUnlock()
-		if shouldBackfill {
-			go app.StartBackgroundPosterBackfill()
-		}
-		if hasSilo {
-			app.scheduleStartupPosterReconcile()
-		}
+		app.runStartupProbesOnce()
 	}()
 
 	app.writeLog("INFO", "SYSTEM", "Nexus plugin initialized", "version="+pluginVersion)
 	return app
 }
 
-// Shutdown stops background loops gracefully, flushes dirty state.json, and closes open log handles.
+// Shutdown stops background loops gracefully within Silo's exit budget, flushes dirty state.json, and closes open log handles.
 func (a *App) Shutdown() {
 	a.shutdownOnce.Do(func() {
-		for _, ch := range []chan struct{}{a.schedStopCh, a.orderMonStopCh, a.pacerStopCh, a.watchdogStopCh, a.watchedStopCh} {
+		a.ensureLifecycleInit()
+		a.rootMu.Lock()
+		cancelFn := a.rootCancel
+		a.rootMu.Unlock()
+		if cancelFn != nil {
+			cancelFn()
+		}
+		for _, ch := range []chan struct{}{a.jobStopCh, a.schedStopCh, a.orderMonStopCh, a.pacerStopCh, a.watchdogStopCh, a.watchedStopCh} {
 			if ch != nil {
 				select {
 				case <-ch:
@@ -275,7 +351,28 @@ func (a *App) Shutdown() {
 		a.eventMu.Unlock()
 
 		a.StopTelegramPoller()
-		_ = a.flushStateNow()
+
+		waitDone := make(chan struct{})
+		go func() {
+			a.bgWG.Wait()
+			a.deleteCleanupWG.Wait()
+			close(waitDone)
+		}()
+		select {
+		case <-waitDone:
+		case <-time.After(1500 * time.Millisecond):
+		}
+
+		flushDone := make(chan struct{})
+		go func() {
+			_ = a.flushStateIfDirty()
+			close(flushDone)
+		}()
+		select {
+		case <-flushDone:
+		case <-time.After(1 * time.Second):
+		}
+
 		a.closeLogFile()
 	})
 }
@@ -300,15 +397,39 @@ func (a *App) getJobStatus() JobStatus {
 }
 
 func (a *App) enqueueJob(req JobRequest) {
+	a.ensureLifecycleInit()
+	select {
+	case <-a.jobStopCh:
+		return
+	case <-a.rootContext().Done():
+		return
+	default:
+	}
 	a.setJobStatus(true, req.Kind, "", "")
 	select {
 	case a.jobQueue <- req:
+	case <-a.jobStopCh:
+	case <-a.rootContext().Done():
 	default:
 	}
 }
 
 func (a *App) runJobWorker() {
-	for req := range a.jobQueue {
+	defer a.bgWG.Done()
+	a.ensureLifecycleInit()
+	for {
+		var req JobRequest
+		select {
+		case <-a.jobStopCh:
+			return
+		case <-a.rootContext().Done():
+			return
+		case item, ok := <-a.jobQueue:
+			if !ok {
+				return
+			}
+			req = item
+		}
 	drainLoop:
 		for {
 			select {
@@ -328,7 +449,7 @@ func (a *App) runJobWorker() {
 			}
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		ctx, cancel := context.WithTimeout(a.rootContext(), 3*time.Minute)
 		var err error
 		switch req.Kind {
 		case "refresh":
@@ -405,6 +526,9 @@ func (a *App) ScheduleDebouncedEventSync(eventID, eventName string) {
 		if _, dup := a.seenEvents[eventID]; dup {
 			return
 		}
+		if len(a.seenEvents) >= 2048 {
+			a.seenEvents = make(map[string]time.Time, 256)
+		}
 		a.seenEvents[eventID] = now
 	}
 
@@ -413,10 +537,15 @@ func (a *App) ScheduleDebouncedEventSync(eventID, eventName string) {
 	}
 	stopCh := make(chan struct{})
 	a.debounceStop = stopCh
+	rootCtx := a.rootContext()
 
+	a.bgWG.Add(1)
 	go func() {
+		defer a.bgWG.Done()
 		select {
 		case <-stopCh:
+			return
+		case <-rootCtx.Done():
 			return
 		case <-time.After(eventDebounce):
 		}
@@ -1296,12 +1425,23 @@ func (a *App) recordRuleStatus(listID int, category, colID string, matched int, 
 
 func (a *App) scheduleStartupPosterReconcile() {
 	a.startupPosterOnce.Do(func() {
+		a.ensureLifecycleInit()
+		a.bgWG.Add(1)
 		go func() {
-			time.Sleep(1800 * time.Millisecond)
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer a.bgWG.Done()
+			rootCtx := a.rootContext()
+			select {
+			case <-rootCtx.Done():
+				return
+			case <-time.After(1800 * time.Millisecond):
+			}
+			ctx, cancel := context.WithTimeout(rootCtx, 20*time.Second)
 			a.refreshHostCache()
 			a.ReconcileSiloCollections(ctx)
 			cancel()
+			if rootCtx.Err() != nil {
+				return
+			}
 
 			a.mu.RLock()
 			hasActivePoster := false

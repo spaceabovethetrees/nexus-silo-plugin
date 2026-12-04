@@ -58,6 +58,7 @@ func (a *App) HandleSiloSessionStopped(hist *events.PlaybackHistoryEntry) {
 }
 
 func (a *App) StartAutomateWatchedMonitor() {
+	a.ensureLifecycleInit()
 	a.watchedStartOnce.Do(func() {
 		if a.watchedWakeCh == nil {
 			a.watchedWakeCh = make(chan struct{}, 1)
@@ -65,11 +66,14 @@ func (a *App) StartAutomateWatchedMonitor() {
 		if a.watchedStopCh == nil {
 			a.watchedStopCh = make(chan struct{})
 		}
+		a.bgWG.Add(1)
 		go a.runWatchedMonitorLoop(a.watchedStopCh)
 	})
 }
 
 func (a *App) runWatchedMonitorLoop(stopCh <-chan struct{}) {
+	defer a.bgWG.Done()
+	rootCtx := a.rootContext()
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 
@@ -77,12 +81,14 @@ func (a *App) runWatchedMonitorLoop(stopCh <-chan struct{}) {
 		select {
 		case <-stopCh:
 			return
+		case <-rootCtx.Done():
+			return
 		case <-a.watchedWakeCh:
-			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			ctx, cancel := context.WithTimeout(rootCtx, 90*time.Second)
 			_ = a.RunAutomateWatchedSweep(ctx, "event")
 			cancel()
 		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			ctx, cancel := context.WithTimeout(rootCtx, 90*time.Second)
 			_ = a.RunAutomateWatchedSweep(ctx, "sweep")
 			cancel()
 		}

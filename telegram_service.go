@@ -30,10 +30,17 @@ func (a *App) isTelegramPollerRunning() bool {
 }
 
 func (a *App) ensureShareRegistry() *ShareProviderRegistry {
-	if a.shareRegistry != nil {
-		return a.shareRegistry
+	a.shareRegistryMu.RLock()
+	reg := a.shareRegistry
+	a.shareRegistryMu.RUnlock()
+	if reg != nil {
+		return reg
 	}
-	a.shareRegistry = NewDefaultShareProviderRegistry(nil)
+	a.shareRegistryMu.Lock()
+	defer a.shareRegistryMu.Unlock()
+	if a.shareRegistry == nil {
+		a.shareRegistry = NewDefaultShareProviderRegistry(nil)
+	}
 	return a.shareRegistry
 }
 
@@ -385,8 +392,9 @@ func (a *App) SendTelegramTestMessage(ctx context.Context) (TelegramPublicState,
 
 // StartTelegramPoller launches the long-polling loop if not already running.
 func (a *App) StartTelegramPoller() {
+	a.ensureLifecycleInit()
 	a.telegramPollMu.Lock()
-	if a.telegramPollRunning || !a.hasTelegramBotToken() {
+	if a.telegramPollRunning || !a.hasTelegramBotToken() || a.rootContext().Err() != nil {
 		a.telegramPollMu.Unlock()
 		return
 	}
@@ -395,6 +403,7 @@ func (a *App) StartTelegramPoller() {
 	a.telegramPollRunning = true
 	a.telegramPollMu.Unlock()
 
+	a.bgWG.Add(1)
 	go a.runTelegramPollerLoop(stopCh)
 }
 
@@ -416,6 +425,7 @@ func (a *App) StopTelegramPoller() {
 }
 
 func (a *App) runTelegramPollerLoop(stopCh <-chan struct{}) {
+	defer a.bgWG.Done()
 	defer func() {
 		a.telegramPollMu.Lock()
 		if a.telegramPollStop == stopCh {
@@ -425,30 +435,40 @@ func (a *App) runTelegramPollerLoop(stopCh <-chan struct{}) {
 		a.telegramPollMu.Unlock()
 	}()
 
+	rootCtx := a.rootContext()
 	for {
 		select {
 		case <-stopCh:
+			return
+		case <-rootCtx.Done():
 			return
 		default:
 		}
 		if !a.hasTelegramBotToken() {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		ctx, cancel := context.WithTimeout(rootCtx, 35*time.Second)
 		err := a.pollTelegramUpdatesOnce(ctx, 25)
 		cancel()
+		if rootCtx.Err() != nil {
+			return
+		}
 
-		a.maybeSendTelegramDailySummary(context.Background())
+		a.maybeSendTelegramDailySummary(rootCtx)
 
 		if err != nil {
 			select {
 			case <-stopCh:
+				return
+			case <-rootCtx.Done():
 				return
 			case <-time.After(4 * time.Second):
 			}
 		} else {
 			select {
 			case <-stopCh:
+				return
+			case <-rootCtx.Done():
 				return
 			case <-time.After(250 * time.Millisecond):
 			}

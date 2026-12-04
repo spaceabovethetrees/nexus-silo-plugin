@@ -876,15 +876,16 @@ func TestEmbeddedUIHtmlAssetsAndModules(t *testing.T) {
 		t.Fatalf("expected non-empty embedded CSS and JS assets in ui/index.html, got css=%d js=%d", len(parsedCSS), len(parsedJS))
 	}
 
-	// Ensure http_handlers.go uiCSSModules/uiJSModules match embedded ui/index.html and open cleanly.
-	if strings.Join(parsedCSS, ",") != strings.Join(uiCSSModules, ",") {
-		t.Fatalf("uiCSSModules mismatch:\nindex.html=%v\nuiCSSModules=%v", parsedCSS, uiCSSModules)
+	// Ensure dynamic extractUIAssetsFromHTML matches parsed CSS/JS in ui/index.html.
+	extCSS, extJS := extractUIAssetsFromHTML(htmlStr)
+	if strings.Join(parsedCSS, ",") != strings.Join(extCSS, ",") {
+		t.Fatalf("extractUIAssetsFromHTML CSS mismatch:\nindex.html=%v\nextracted=%v", parsedCSS, extCSS)
 	}
-	if strings.Join(parsedJS, ",") != strings.Join(uiJSModules, ",") {
-		t.Fatalf("uiJSModules mismatch:\nindex.html=%v\nuiJSModules=%v", parsedJS, uiJSModules)
+	if strings.Join(parsedJS, ",") != strings.Join(extJS, ",") {
+		t.Fatalf("extractUIAssetsFromHTML JS mismatch:\nindex.html=%v\nextracted=%v", parsedJS, extJS)
 	}
 
-	// Ensure nexus-talk-ui.js specifically is present and embedded HTML cache builds cleanly.
+	// Ensure nexus-talk-ui.js specifically is present and embedded HTML cache builds cleanly with __NEXUS_EN_BASE.
 	if rawNT, err := embeddedUI.ReadFile("ui/js/nexus-talk-ui.js"); err != nil || len(rawNT) == 0 {
 		t.Fatalf("expected ui/js/nexus-talk-ui.js in embeddedUI: err=%v len=%d", err, len(rawNT))
 	}
@@ -892,6 +893,21 @@ func TestEmbeddedUIHtmlAssetsAndModules(t *testing.T) {
 	bundled, err := app.getCachedUIBaseHTML()
 	if err != nil || !strings.Contains(bundled, "renderNexusTalkCard") {
 		t.Fatalf("getCachedUIBaseHTML failed or missing nexus-talk-ui.js bundle: err=%v", err)
+	}
+	enRe := regexp.MustCompile(`window\.__NEXUS_EN_BASE\s*=\s*(\{.*?\});\s*</script>`)
+	enM := enRe.FindStringSubmatch(bundled)
+	if len(enM) < 2 {
+		t.Fatalf("expected window.__NEXUS_EN_BASE JSON injected into bundled index.html")
+	}
+	var enParsed map[string]string
+	if err := json.Unmarshal([]byte(enM[1]), &enParsed); err != nil {
+		t.Fatalf("expected valid JSON in window.__NEXUS_EN_BASE: %v", err)
+	}
+	if enParsed["settingsBtn"] == "" || enParsed["notFetched"] == "" || enParsed["masterSettingsTitle"] == "" {
+		t.Fatalf("expected critical fallback keys in window.__NEXUS_EN_BASE, got %v", len(enParsed))
+	}
+	if strings.Contains(bundled, "./styles.css") || strings.Contains(bundled, "./app.js") {
+		t.Fatalf("unexpected legacy styles.css/app.js reference in bundled HTML")
 	}
 }
 
@@ -1154,5 +1170,128 @@ func TestNexusTalkPolishesPollTimeoutInteractiveCommandsAndSiloSync(t *testing.T
 	})
 	if len(markupEdits) == 0 {
 		t.Fatalf("expected inline keyboard cleared immediately upon callback tap")
+	}
+}
+
+func TestManifestRoutesMatchServeMux(t *testing.T) {
+	type manifestRoute struct {
+		ID           string `json:"id"`
+		Method       string `json:"method"`
+		Path         string `json:"path"`
+		StaticAsset  bool   `json:"static_asset"`
+		Navigable    bool   `json:"navigable"`
+	}
+	var doc struct {
+		Capabilities []struct {
+			ID         string `json:"id"`
+			HTTPRoutes *struct {
+				Routes []manifestRoute `json:"routes"`
+			} `json:"http_routes"`
+		} `json:"capabilities"`
+		HTTPRoutes []manifestRoute `json:"http_routes"`
+	}
+	if err := json.Unmarshal(manifestJSON, &doc); err != nil {
+		t.Fatalf("unmarshal embedded manifest.json: %v", err)
+	}
+	var capRoutes []manifestRoute
+	for _, cap := range doc.Capabilities {
+		if cap.HTTPRoutes != nil {
+			capRoutes = cap.HTTPRoutes.Routes
+			break
+		}
+	}
+	if len(capRoutes) == 0 || len(doc.HTTPRoutes) == 0 {
+		t.Fatalf("expected non-empty capability and top-level http_routes in manifest.json")
+	}
+	if len(capRoutes) != len(doc.HTTPRoutes) {
+		t.Fatalf("manifest route arrays length mismatch: cap=%d top=%d", len(capRoutes), len(doc.HTTPRoutes))
+	}
+	app := newTestAppForAutomate(t)
+	mux := app.buildHTTPMux()
+
+	for i := range capRoutes {
+		cr := capRoutes[i]
+		tr := doc.HTTPRoutes[i]
+		if cr != tr {
+			t.Fatalf("manifest route mismatch at %d: cap=%+v top=%+v", i, cr, tr)
+		}
+		if cr.Path == "/styles.css" || cr.Path == "/app.js" {
+			t.Fatalf("legacy dead asset route still declared in manifest.json: %+v", cr)
+		}
+		var samplePaths []string
+		switch cr.Method + " " + cr.Path {
+		case "GET /locales/*":
+			samplePaths = []string{"/locales/en.json"}
+		case "GET /api/automate/lists/*":
+			samplePaths = []string{"/api/automate/lists/1/preview", "/api/automate/lists/1/tagged-movies"}
+		case "POST /api/automate/lists/*":
+			samplePaths = []string{"/api/automate/lists/1/delete-tagged"}
+		case "POST /api/automate/lab/*":
+			samplePaths = []string{"/api/automate/lab/clock", "/api/automate/lab/simulate"}
+		default:
+			sp := cr.Path
+			sp = strings.ReplaceAll(sp, "{list_id}", "1")
+			sp = strings.ReplaceAll(sp, "{id}", "1")
+			samplePaths = []string{sp}
+		}
+		for _, samplePath := range samplePaths {
+			req := httptest.NewRequest(cr.Method, "http://plugin.local"+samplePath, nil)
+			_, pattern := mux.Handler(req)
+			if pattern == "" {
+				t.Fatalf("manifest route %s %s (sample %s) has no matching handler in buildHTTPMux()", cr.Method, cr.Path, samplePath)
+			}
+			if cr.Path == "/" && cr.Method == http.MethodGet {
+				rr := httptest.NewRecorder()
+				mux.ServeHTTP(rr, req)
+				if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "window.__NEXUS_EN_BASE") {
+					t.Fatalf("GET / failed: code=%d hasBase=%v", rr.Code, strings.Contains(rr.Body.String(), "window.__NEXUS_EN_BASE"))
+				}
+			}
+		}
+	}
+}
+
+func TestAppGracefulShutdownUnderActivePoll(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.ensureLifecycleInit()
+	app.telegramAPIBase = "https://mock.telegram.local"
+	pollStarted := make(chan struct{}, 1)
+	pollCanceled := make(chan struct{}, 1)
+	app.telegramCliOnce.Do(func() {})
+	app.telegramCli = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			select {
+			case pollStarted <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+			select {
+			case pollCanceled <- struct{}{}:
+			default:
+			}
+			return nil, r.Context().Err()
+		}),
+	}
+	app.mu.Lock()
+	app.state.Telegram.BotToken = "777888999:TEST_TOKEN_SECRET_XYZ_1234567890"
+	app.mu.Unlock()
+
+	app.StartTelegramPoller()
+	select {
+	case <-pollStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for active Telegram poll to start")
+	}
+
+	start := time.Now()
+	app.Shutdown()
+	elapsed := time.Since(start)
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("expected Shutdown() to cancel active long-poll in <500ms, took %v", elapsed)
+	}
+	select {
+	case <-pollCanceled:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatalf("expected in-flight Telegram HTTP request context to be canceled on Shutdown()")
 	}
 }

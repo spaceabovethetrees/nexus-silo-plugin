@@ -6,10 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"os/signal"
 	goruntime "runtime"
 	"strings"
-	"syscall"
 	"time"
 	_ "time/tzdata"
 
@@ -31,7 +29,7 @@ var embeddedChangelog string
 
 const (
 	pluginID         = "community.nexus"
-	pluginVersion    = "1.6.0-beta.3"
+	pluginVersion    = "1.6.0-beta.4"
 	mdblistBase      = "https://api.mdblist.com"
 	logRetention     = 14 * 24 * time.Hour
 	logRetentionDays = 14
@@ -82,14 +80,6 @@ func main() {
 	app := NewApp(logger)
 	defer app.Shutdown()
 	mux := app.buildHTTPMux()
-
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	go func() {
-		<-sigCh
-		app.Shutdown()
-		os.Exit(0)
-	}()
 
 	sdkruntime.Serve(sdkruntime.ServeConfig{
 		Logger: logger,

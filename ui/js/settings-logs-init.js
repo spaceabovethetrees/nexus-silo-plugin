@@ -1075,7 +1075,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.6.0-beta.3").trim();
+  const rawVer = String(state.plugin_version || "1.6.0-beta.4").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const mdbLink = document.getElementById("aboutMdblistAckLink");
@@ -1426,7 +1426,12 @@ async function init() {
   try {
     const [idxRes, enRes] = await Promise.all([apiFetch("locales/index.json"), apiFetch("locales/en.json")]);
     if (idxRes.ok) availableLocales = await idxRes.json();
-    if (enRes.ok) baseStrings = await enRes.json();
+    if (enRes.ok) {
+      const fetchedEn = await enRes.json();
+      if (fetchedEn && typeof fetchedEn === "object") {
+        baseStrings = { ...baseStrings, ...fetchedEn };
+      }
+    }
   } catch (_) {}
 
   const langSel = document.getElementById("langSelect");

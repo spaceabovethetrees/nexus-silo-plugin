@@ -169,6 +169,7 @@ func (a *App) wakeOrderMonitor() {
 // StartAutomateOrderMonitor starts the background active-order poller once.
 // It polls every 12 seconds ONLY while at least one order is active (zero overhead when idle).
 func (a *App) StartAutomateOrderMonitor() {
+	a.ensureLifecycleInit()
 	a.orderMonStartOnce.Do(func() {
 		if a.orderMonWakeCh == nil {
 			a.orderMonWakeCh = make(chan struct{}, 1)
@@ -179,15 +180,20 @@ func (a *App) StartAutomateOrderMonitor() {
 		if a.orderPollInterval <= 0 {
 			a.orderPollInterval = 12 * time.Second
 		}
+		a.bgWG.Add(1)
 		go a.runOrderMonitorLoop(a.orderMonStopCh)
 	})
 }
 
 func (a *App) runOrderMonitorLoop(stopCh <-chan struct{}) {
+	defer a.bgWG.Done()
+	rootCtx := a.rootContext()
 	for {
 		if !a.hasActiveAutomateOrders() {
 			select {
 			case <-stopCh:
+				return
+			case <-rootCtx.Done():
 				return
 			case <-a.orderMonWakeCh:
 			}
@@ -204,15 +210,18 @@ func (a *App) runOrderMonitorLoop(stopCh <-chan struct{}) {
 			case <-stopCh:
 				ticker.Stop()
 				return
+			case <-rootCtx.Done():
+				ticker.Stop()
+				return
 			case <-a.orderMonWakeCh:
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				ctx, cancel := context.WithTimeout(rootCtx, 30*time.Second)
 				_ = a.pollActiveAutomateOrders(ctx, a.nowUTC())
 				cancel()
 				if !a.hasActiveAutomateOrders() {
 					break activeLoop
 				}
 			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				ctx, cancel := context.WithTimeout(rootCtx, 30*time.Second)
 				_ = a.pollActiveAutomateOrders(ctx, a.nowUTC())
 				cancel()
 				if !a.hasActiveAutomateOrders() {

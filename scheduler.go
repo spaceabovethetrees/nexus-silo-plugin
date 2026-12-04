@@ -157,6 +157,7 @@ func (a *App) wakeScheduler() {
 
 // StartInternalScheduler starts the persistent background scheduler goroutine once.
 func (a *App) StartInternalScheduler() {
+	a.ensureLifecycleInit()
 	a.schedStartOnce.Do(func() {
 		if a.schedWakeCh == nil {
 			a.schedWakeCh = make(chan struct{}, 1)
@@ -164,17 +165,22 @@ func (a *App) StartInternalScheduler() {
 		if a.schedStopCh == nil {
 			a.schedStopCh = make(chan struct{})
 		}
+		a.bgWG.Add(1)
 		go a.runSchedulerLoop(a.schedStopCh)
 	})
 }
 
 func (a *App) runSchedulerLoop(stopCh <-chan struct{}) {
+	defer a.bgWG.Done()
+	rootCtx := a.rootContext()
 	timer := time.NewTimer(15 * time.Second)
 	defer timer.Stop()
 
 	for {
 		select {
 		case <-stopCh:
+			return
+		case <-rootCtx.Done():
 			return
 		case <-a.schedWakeCh:
 			if !timer.Stop() {
@@ -185,7 +191,7 @@ func (a *App) runSchedulerLoop(stopCh <-chan struct{}) {
 			}
 			timer.Reset(a.nextSchedulerSleepDuration(time.Now().UTC()))
 		case <-timer.C:
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			ctx, cancel := context.WithTimeout(rootCtx, 5*time.Minute)
 			_ = a.runScheduledTickIfDue(ctx, time.Now().UTC())
 			cancel()
 			timer.Reset(a.nextSchedulerSleepDuration(time.Now().UTC()))

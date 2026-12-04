@@ -8,7 +8,9 @@
     (function () {
       var path = window.location.pathname || "";
       if (!path.includes("/plugin-content/")) return;
-      var prefix = path.endsWith("/") ? path : path + "/";
+      var prefix = /\/index\.html$/i.test(path)
+        ? path.replace(/index\.html$/i, "")
+        : (path.endsWith("/") ? path : path + "/");
       var COOKIE_FRESH_MS = 300 * 1000;
       var STALE_THRESHOLD_MS = 210 * 1000;
       var LAST_LAUNCH_KEY = "nexus_plugin_launch_at";
@@ -1747,7 +1749,7 @@
             <div class="master-panel-head whatsnew-panel-head">
               <div class="release-notes-title-row">
                 <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.6.0-beta.3</span>
+                <span id="whatsNewVersionBadge" class="badge">v1.6.0-beta.4</span>
               </div>
               <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
@@ -1809,7 +1811,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.6.0-beta.3</span>
+                    <span id="aboutVersionBadge" class="badge">v1.6.0-beta.4</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

@@ -623,20 +623,24 @@ func (a *App) isPosterBackfillRunning() bool {
 // StartBackgroundPosterBackfill launches a deduplicated background worker that populates
 // missing 5-poster coverflow thumbnails across all cached lists in polite batches.
 func (a *App) StartBackgroundPosterBackfill() {
+	a.ensureLifecycleInit()
 	a.backfillMu.Lock()
-	if a.posterBackfillRunning {
+	if a.posterBackfillRunning || a.rootContext().Err() != nil {
 		a.backfillMu.Unlock()
 		return
 	}
 	a.posterBackfillRunning = true
 	a.backfillMu.Unlock()
 
+	a.bgWG.Add(1)
 	go func() {
+		defer a.bgWG.Done()
 		defer func() {
 			a.backfillMu.Lock()
 			a.posterBackfillRunning = false
 			a.backfillMu.Unlock()
 		}()
+		rootCtx := a.rootContext()
 
 		const batchSize = 8
 		const maxWorkers = posterServiceWorkers
@@ -708,7 +712,7 @@ func (a *App) StartBackgroundPosterBackfill() {
 							return
 						}
 						key := fmt.Sprintf("%s:%d", item.Category, item.ID)
-						reqCtx, cancel := context.WithTimeout(context.Background(), posterServiceTimeout)
+						reqCtx, cancel := context.WithTimeout(rootCtx, posterServiceTimeout)
 						posters, _, err := a.fetchListPreviewPostersForMeta(reqCtx, item, 5, "")
 						cancel()
 
@@ -771,7 +775,14 @@ func (a *App) StartBackgroundPosterBackfill() {
 				break
 			}
 
-			time.Sleep(350 * time.Millisecond)
+			select {
+			case <-rootCtx.Done():
+				break
+			case <-time.After(350 * time.Millisecond):
+			}
+			if rootCtx.Err() != nil {
+				break
+			}
 		}
 		_ = a.flushStateIfDirty()
 	}()

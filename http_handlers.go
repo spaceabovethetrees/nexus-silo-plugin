@@ -50,28 +50,57 @@ func writeJSONWithGzip(w http.ResponseWriter, r *http.Request, v any) {
 }
 
 var (
-	localeTagRe  = regexp.MustCompile(`^[A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{1,8})*$`)
-	stylesLinkRe = regexp.MustCompile(`(?s)(?:<link\s+rel="stylesheet"\s+href="\./[^"]+\.css"\s*/?>\s*)+`)
-	appScriptRe  = regexp.MustCompile(`(?s)(?:<script\s+src="\./[^"]+\.js"\s*></script>\s*)+`)
+	localeTagRe    = regexp.MustCompile(`^[A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{1,8})*$`)
+	uiLinkTagRe    = regexp.MustCompile(`<link\b[^>]*>`)
+	uiHrefAttrRe   = regexp.MustCompile(`href="([^"]+)"`)
+	uiRelAttrRe    = regexp.MustCompile(`rel="([^"]+)"`)
+	uiScriptTagRe  = regexp.MustCompile(`<script\b[^>]*\bsrc="(\./[^"]+\.js)"[^>]*>\s*</script>`)
 )
 
-var (
-	uiCSSModules = []string{
-		"ui/css/tokens-base.css",
-		"ui/css/dashboard-cards.css",
-		"ui/css/settings-studio.css",
-		"ui/css/automate.css",
+func extractUIAssetsFromHTML(indexHTML string) ([]string, []string) {
+	cssAssets := make([]string, 0, 8)
+	for _, m := range uiLinkTagRe.FindAllString(indexHTML, -1) {
+		relM := uiRelAttrRe.FindStringSubmatch(m)
+		if len(relM) < 2 || strings.TrimSpace(relM[1]) != "stylesheet" {
+			continue
+		}
+		hrefM := uiHrefAttrRe.FindStringSubmatch(m)
+		if len(hrefM) < 2 {
+			continue
+		}
+		href := strings.TrimSpace(hrefM[1])
+		if strings.HasPrefix(href, "./") && strings.HasSuffix(href, ".css") {
+			cssAssets = append(cssAssets, "ui/"+strings.TrimPrefix(href, "./"))
+		}
 	}
-	uiJSModules = []string{
-		"ui/js/core-state-session.js",
-		"ui/js/dashboard-status-cards.js",
-		"ui/js/discover-backdrop.js",
-		"ui/js/poster-studio.js",
-		"ui/js/automate-ui.js",
-		"ui/js/nexus-talk-ui.js",
-		"ui/js/settings-logs-init.js",
+	jsAssets := make([]string, 0, 12)
+	for _, m := range uiScriptTagRe.FindAllStringSubmatch(indexHTML, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		src := strings.TrimSpace(m[1])
+		if strings.HasPrefix(src, "./") && strings.HasSuffix(src, ".js") {
+			jsAssets = append(jsAssets, "ui/"+strings.TrimPrefix(src, "./"))
+		}
 	}
-)
+	return cssAssets, jsAssets
+}
+
+func readEmbeddedEnBaseJSON() (string, error) {
+	raw, err := embeddedUI.ReadFile("ui/locales/en.json")
+	if err != nil {
+		return "", err
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return "", fmt.Errorf("parse ui/locales/en.json: %w", err)
+	}
+	safeJSON, err := json.Marshal(parsed)
+	if err != nil {
+		return "", err
+	}
+	return string(safeJSON), nil
+}
 
 func extractHostLocale(r *http.Request) string {
 	for _, hdr := range []string{r.Header.Get("X-Silo-Locale"), r.Header.Get("Accept-Language")} {
@@ -108,20 +137,52 @@ func (a *App) getCachedUIBaseHTML() (string, error) {
 			a.cachedUIBaseErr = err
 			return
 		}
-		cssData, err := readConcatEmbeddedAssets(uiCSSModules)
+		htmlOut := string(data)
+		cssModules, jsModules := extractUIAssetsFromHTML(htmlOut)
+		if len(cssModules) == 0 || len(jsModules) == 0 {
+			a.cachedUIBaseErr = fmt.Errorf("missing CSS or JS module references in ui/index.html (css=%d js=%d)", len(cssModules), len(jsModules))
+			return
+		}
+		cssData, err := readConcatEmbeddedAssets(cssModules)
 		if err != nil {
 			a.cachedUIBaseErr = err
 			return
 		}
-		jsData, err := readConcatEmbeddedAssets(uiJSModules)
+		jsData, err := readConcatEmbeddedAssets(jsModules)
 		if err != nil {
 			a.cachedUIBaseErr = err
 			return
 		}
-		html := string(data)
-		html = stylesLinkRe.ReplaceAllLiteralString(html, "<style>\n"+cssData+"\n</style>\n")
-		html = appScriptRe.ReplaceAllLiteralString(html, "<script>\n"+jsData+"\n</script>\n")
-		a.cachedUIBaseHTML = html
+		enBaseJSON, err := readEmbeddedEnBaseJSON()
+		if err != nil {
+			a.cachedUIBaseErr = err
+			return
+		}
+
+		cssInserted := false
+		htmlOut = uiLinkTagRe.ReplaceAllStringFunc(htmlOut, func(tag string) string {
+			relM := uiRelAttrRe.FindStringSubmatch(tag)
+			hrefM := uiHrefAttrRe.FindStringSubmatch(tag)
+			if len(relM) >= 2 && strings.TrimSpace(relM[1]) == "stylesheet" &&
+				len(hrefM) >= 2 && strings.HasPrefix(strings.TrimSpace(hrefM[1]), "./") && strings.HasSuffix(strings.TrimSpace(hrefM[1]), ".css") {
+				if !cssInserted {
+					cssInserted = true
+					return "<style>\n" + cssData + "\n</style>"
+				}
+				return ""
+			}
+			return tag
+		})
+
+		jsInserted := false
+		htmlOut = uiScriptTagRe.ReplaceAllStringFunc(htmlOut, func(_ string) string {
+			if !jsInserted {
+				jsInserted = true
+				return "<script>window.__NEXUS_EN_BASE = " + enBaseJSON + ";</script>\n<script>\n" + jsData + "\n</script>"
+			}
+			return ""
+		})
+		a.cachedUIBaseHTML = htmlOut
 	})
 	return a.cachedUIBaseHTML, a.cachedUIBaseErr
 }

@@ -665,23 +665,32 @@ func (a *App) ApplyConfigEntries(entries []*pluginv1.ConfigEntry) {
 		a.purgeTMDBCaches()
 	}
 
+	a.markHostConfigured()
 	a.writeLog("INFO", "CONFIG", "Plugin credentials updated via Silo settings", "")
 
 	if hasClients {
+		a.ensureLifecycleInit()
+		a.bgWG.Add(1)
 		go func() {
+			defer a.bgWG.Done()
+			a.startupProbeOnce.Do(func() {})
 			a.refreshHostCache()
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			ctx, cancel := context.WithTimeout(a.rootContext(), 6*time.Second)
 			a.ValidateAllCredentials(ctx)
+			a.autoProbeConfiguredArrServers(ctx)
 			cancel()
+			if a.rootContext().Err() != nil {
+				return
+			}
 			if a.areRequiredCredentialsValid() {
 				if shouldBackfill {
-					go a.StartBackgroundPosterBackfill()
+					a.StartBackgroundPosterBackfill()
 				}
 				a.scheduleStartupPosterReconcile()
 			}
 		}()
 	} else if shouldBackfill && hasSiloKey {
-		go a.StartBackgroundPosterBackfill()
+		a.StartBackgroundPosterBackfill()
 	}
 
 	if shouldFetch {
