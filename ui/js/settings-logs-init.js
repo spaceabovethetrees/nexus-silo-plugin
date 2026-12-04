@@ -1069,7 +1069,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.6.0-beta.1").trim();
+  const rawVer = String(state.plugin_version || "1.6.0-beta.2").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const mdbLink = document.getElementById("aboutMdblistAckLink");

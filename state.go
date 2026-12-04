@@ -503,13 +503,17 @@ func (a *App) saveStateLocked() error {
 	return a.writeSerializedState(raw)
 }
 
-func (a *App) isAutoSyncOnEventEnabled() bool {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+func (a *App) isAutoSyncOnEventEnabledLocked() bool {
 	if a.state.AutoSyncOnEvent == nil {
 		return true
 	}
 	return *a.state.AutoSyncOnEvent
+}
+
+func (a *App) isAutoSyncOnEventEnabled() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.isAutoSyncOnEventEnabledLocked()
 }
 
 func (a *App) isOpenMDBListInBrowserEnabledLocked() bool {

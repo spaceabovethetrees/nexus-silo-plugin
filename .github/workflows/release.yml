@@ -20,6 +20,9 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Run unit & embedded asset parity tests
+        run: go test -count=1 -skip TestLive ./...
+
       - name: Build multi-architecture binaries
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o nexus-linux-amd64 .

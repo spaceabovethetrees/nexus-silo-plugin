@@ -298,7 +298,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			CacheEpoch:                   epoch,
 			Credentials:                  creds,
 			CredentialsCheckedAt:         checkedAt,
-			AutoSyncOnEvent:              a.isAutoSyncOnEventEnabled(),
+			AutoSyncOnEvent:              a.isAutoSyncOnEventEnabledLocked(),
 			OpenMDBListInBrowser:         a.isOpenMDBListInBrowserEnabledLocked(),
 			DebugLogging:                 a.state.DebugLogging,
 			DebugAndSimulate:             debugSim,

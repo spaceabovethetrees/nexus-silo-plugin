@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -783,4 +785,84 @@ func TestNexusTalkSilentDeliveryQuietHoursAndWatchedExemption(t *testing.T) {
 
 	// Verify httptest unused import guard
 	_ = httptest.NewRequest
+}
+
+func TestEmbeddedUIHtmlAssetsAndModules(t *testing.T) {
+	rawHTML, err := embeddedUI.ReadFile("ui/index.html")
+	if err != nil {
+		t.Fatalf("embeddedUI.ReadFile(ui/index.html) failed: %v", err)
+	}
+	htmlStr := string(rawHTML)
+
+	scriptRe := regexp.MustCompile(`(?i)<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>`)
+	linkTagRe := regexp.MustCompile(`(?i)<link\b([^>]+)>`)
+	hrefRe := regexp.MustCompile(`(?i)\bhref=["']([^"']+)["']`)
+	relRe := regexp.MustCompile(`(?i)\brel=["']([^"']+)["']`)
+
+	normalizeRel := func(ref string) string {
+		if idx := strings.IndexAny(ref, "?#"); idx >= 0 {
+			ref = ref[:idx]
+		}
+		ref = strings.TrimPrefix(ref, "./")
+		return strings.TrimPrefix(ref, "/")
+	}
+
+	var parsedCSS []string
+	for _, m := range linkTagRe.FindAllStringSubmatch(htmlStr, -1) {
+		attrs := m[1]
+		relM := relRe.FindStringSubmatch(attrs)
+		if len(relM) < 2 || !strings.EqualFold(strings.TrimSpace(relM[1]), "stylesheet") {
+			continue
+		}
+		hrefM := hrefRe.FindStringSubmatch(attrs)
+		if len(hrefM) < 2 {
+			continue
+		}
+		href := strings.TrimSpace(hrefM[1])
+		if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
+			continue
+		}
+		embedPath := "ui/" + normalizeRel(href)
+		info, err := fs.Stat(embeddedUI, embedPath)
+		if err != nil || info.Size() == 0 {
+			t.Fatalf("stylesheet %q referenced in ui/index.html missing from embeddedUI (%s): %v", href, embedPath, err)
+		}
+		parsedCSS = append(parsedCSS, embedPath)
+	}
+
+	var parsedJS []string
+	for _, m := range scriptRe.FindAllStringSubmatch(htmlStr, -1) {
+		src := strings.TrimSpace(m[1])
+		if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
+			continue
+		}
+		embedPath := "ui/" + normalizeRel(src)
+		info, err := fs.Stat(embeddedUI, embedPath)
+		if err != nil || info.Size() == 0 {
+			t.Fatalf("script %q referenced in ui/index.html missing from embeddedUI (%s): %v", src, embedPath, err)
+		}
+		parsedJS = append(parsedJS, embedPath)
+	}
+
+	if len(parsedCSS) == 0 || len(parsedJS) == 0 {
+		t.Fatalf("expected non-empty embedded CSS and JS assets in ui/index.html, got css=%d js=%d", len(parsedCSS), len(parsedJS))
+	}
+
+	// Ensure http_handlers.go uiCSSModules/uiJSModules match embedded ui/index.html and open cleanly.
+	if strings.Join(parsedCSS, ",") != strings.Join(uiCSSModules, ",") {
+		t.Fatalf("uiCSSModules mismatch:\nindex.html=%v\nuiCSSModules=%v", parsedCSS, uiCSSModules)
+	}
+	if strings.Join(parsedJS, ",") != strings.Join(uiJSModules, ",") {
+		t.Fatalf("uiJSModules mismatch:\nindex.html=%v\nuiJSModules=%v", parsedJS, uiJSModules)
+	}
+
+	// Ensure nexus-talk-ui.js specifically is present and embedded HTML cache builds cleanly.
+	if rawNT, err := embeddedUI.ReadFile("ui/js/nexus-talk-ui.js"); err != nil || len(rawNT) == 0 {
+		t.Fatalf("expected ui/js/nexus-talk-ui.js in embeddedUI: err=%v len=%d", err, len(rawNT))
+	}
+	app := newTestAppForAutomate(t)
+	bundled, err := app.getCachedUIBaseHTML()
+	if err != nil || !strings.Contains(bundled, "renderNexusTalkCard") {
+		t.Fatalf("getCachedUIBaseHTML failed or missing nexus-talk-ui.js bundle: err=%v", err)
+	}
 }
