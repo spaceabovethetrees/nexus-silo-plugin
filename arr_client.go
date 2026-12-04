@@ -147,6 +147,9 @@ func (a *App) arrRequestJSON(ctx context.Context, trace *RunTrace, method, servi
 		if trace != nil {
 			trace.APICall(strings.ToUpper(serviceName), method, endpoint, 0, durMs, cleanErr)
 		}
+		if isTransientContainerRestartErr(0, cleanErr) {
+			a.enterServiceCooldown(serviceName, cleanErr.Error())
+		}
 		return nil, cleanErr
 	}
 	defer resp.Body.Close()
@@ -156,6 +159,9 @@ func (a *App) arrRequestJSON(ctx context.Context, trace *RunTrace, method, servi
 		cleanErr := fmt.Errorf("%s", sanitizeCredentialError(readErr.Error(), apiKey))
 		if trace != nil {
 			trace.APICall(strings.ToUpper(serviceName), method, endpoint, resp.StatusCode, durMs, cleanErr)
+		}
+		if isTransientContainerRestartErr(resp.StatusCode, cleanErr) {
+			a.enterServiceCooldown(serviceName, cleanErr.Error())
 		}
 		return nil, cleanErr
 	}
@@ -172,8 +178,12 @@ func (a *App) arrRequestJSON(ctx context.Context, trace *RunTrace, method, servi
 		if trace != nil {
 			trace.APICall(strings.ToUpper(serviceName), method, endpoint, resp.StatusCode, durMs, apiErr)
 		}
+		if isTransientContainerRestartErr(resp.StatusCode, apiErr) {
+			a.enterServiceCooldown(serviceName, apiErr.Error())
+		}
 		return body, apiErr
 	}
+	a.clearServiceCooldown(serviceName)
 	if trace != nil {
 		trace.APICall(strings.ToUpper(serviceName), method, endpoint, resp.StatusCode, durMs, nil)
 	}
@@ -285,8 +295,8 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 		return res, err
 	}
 
-	var qualityProfiles []ArrQualityProfile
-	if err := a.arrGetJSON(ctx, trace, serviceName, cleanURL, apiKey, cfg.AllowInsecureSSL, "/api/v3/qualityprofile", &qualityProfiles); err != nil {
+	var rawQualityProfiles []map[string]any
+	if err := a.arrGetJSON(ctx, trace, serviceName, cleanURL, apiKey, cfg.AllowInsecureSSL, "/api/v3/qualityprofile", &rawQualityProfiles); err != nil {
 		res := &ArrServerProbeResult{
 			Connected: false,
 			Version:   strings.TrimSpace(status.Version),
@@ -297,6 +307,14 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 		a.setArrProbeResult(kind, res)
 		trace.Finish(fmt.Sprintf("%s quality profile probe failed", serviceName), err)
 		return res, err
+	}
+	qualityProfiles := make([]ArrQualityProfile, 0, len(rawQualityProfiles))
+	for _, qp := range rawQualityProfiles {
+		id := jsonNumberToInt(qp["id"])
+		name, _ := qp["name"].(string)
+		if id > 0 && strings.TrimSpace(name) != "" {
+			qualityProfiles = append(qualityProfiles, ArrQualityProfile{ID: id, Name: strings.TrimSpace(name)})
+		}
 	}
 
 	var tags []arrTagRecord
@@ -310,11 +328,47 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 		}
 	}
 
+	var updateAvailable bool
+	var latestVersion string
+	var updates []struct {
+		Version     string `json:"version"`
+		Installed   bool   `json:"installed"`
+		Installable bool   `json:"installable"`
+		Latest      bool   `json:"latest"`
+	}
+	if err := a.arrGetJSON(ctx, trace, serviceName, cleanURL, apiKey, cfg.AllowInsecureSSL, "/api/v3/update", &updates); err == nil {
+		for _, upd := range updates {
+			v := strings.TrimSpace(upd.Version)
+			if v == "" {
+				continue
+			}
+			if !upd.Installed && (upd.Installable || upd.Latest) {
+				updateAvailable = true
+				latestVersion = v
+				break
+			}
+		}
+	}
+
 	var qualityOptions []ArrQualityOption
 	if !strings.EqualFold(kind, "sonarr") {
 		var schemaObj map[string]any
 		if err := a.arrGetJSON(ctx, trace, serviceName, cleanURL, apiKey, cfg.AllowInsecureSSL, "/api/v3/qualityprofile/schema", &schemaObj); err == nil {
 			qualityOptions = extractRadarrQualityOptions(schemaObj)
+		}
+		for _, qp := range rawQualityProfiles {
+			qName, _ := qp["name"].(string)
+			if strings.EqualFold(strings.TrimSpace(qName), "Nexus Automate") {
+				qpID := jsonNumberToInt(qp["id"])
+				if inferred := inferRadarrProfileBuilderFromProfile(qp, qpID > 0 && qpID == cfg.DefaultQualityProfileID); inferred != nil {
+					a.mu.Lock()
+					if a.state.Radarr.ProfileBuilder == nil {
+						a.state.Radarr.ProfileBuilder = inferred
+					}
+					a.mu.Unlock()
+				}
+				break
+			}
 		}
 	}
 
@@ -324,6 +378,8 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 			Connected:       false,
 			Version:         strings.TrimSpace(status.Version),
 			AppName:         strings.TrimSpace(status.AppName),
+			UpdateAvailable: updateAvailable,
+			LatestVersion:   latestVersion,
 			HasNexusTag:     hasNexusTag,
 			RootFolders:     rootFolders,
 			QualityProfiles: qualityProfiles,
@@ -340,6 +396,8 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 		Connected:       true,
 		Version:         strings.TrimSpace(status.Version),
 		AppName:         strings.TrimSpace(status.AppName),
+		UpdateAvailable: updateAvailable,
+		LatestVersion:   latestVersion,
 		IndexedCount:    len(rawItems),
 		HasNexusTag:     hasNexusTag,
 		RootFolders:     rootFolders,
@@ -450,6 +508,51 @@ func (a *App) getArrProbeResult(kind string) *ArrServerProbeResult {
 	return &cp
 }
 
+func cloneProfileBuilder(src *RadarrProfileBuildRequest) *RadarrProfileBuildRequest {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	return &cp
+}
+
+func inferRadarrProfileBuilderFromProfile(qp map[string]any, isDefault bool) *RadarrProfileBuildRequest {
+	items, ok := qp["items"].([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	var allowed []string
+	for _, el := range items {
+		m, ok := el.(map[string]any)
+		if !ok {
+			continue
+		}
+		al, _ := m["allowed"].(bool)
+		if !al {
+			continue
+		}
+		if gName, _ := m["name"].(string); strings.TrimSpace(gName) != "" {
+			allowed = append(allowed, strings.TrimSpace(gName))
+			continue
+		}
+		if qObj, ok := m["quality"].(map[string]any); ok {
+			if qName, _ := qObj["name"].(string); strings.TrimSpace(qName) != "" {
+				allowed = append(allowed, strings.TrimSpace(qName))
+			}
+		}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	upAllowed, _ := qp["upgradeAllowed"].(bool)
+	return &RadarrProfileBuildRequest{
+		MinQuality:    allowed[0],
+		MaxQuality:    allowed[len(allowed)-1],
+		AllowUpgrades: upAllowed,
+		SetAsDefault:  isDefault,
+	}
+}
+
 func toPublicArrConfigForKind(kind string, cfg ArrServerConfig, probe *ArrServerProbeResult) ArrServerPublicConfig {
 	pub := ArrServerPublicConfig{
 		Enabled:                 cfg.Enabled,
@@ -458,6 +561,7 @@ func toPublicArrConfigForKind(kind string, cfg ArrServerConfig, probe *ArrServer
 		HasAPIKey:               strings.TrimSpace(cfg.APIKey) != "",
 		DefaultQualityProfileID: cfg.DefaultQualityProfileID,
 		DefaultRootFolder:       cfg.DefaultRootFolder,
+		ProfileBuilder:          cloneProfileBuilder(cfg.ProfileBuilder),
 		Probe:                   probe,
 	}
 	if strings.EqualFold(kind, "sonarr") {
@@ -872,11 +976,33 @@ func (a *App) triggerRadarrMoviesSearch(ctx context.Context, trace *RunTrace, cf
 }
 
 func (a *App) removeRadarrQueueItemBlocklist(ctx context.Context, trace *RunTrace, cfg ArrServerConfig, queueID int) error {
+	return a.removeRadarrQueueItemWithOpts(ctx, trace, cfg, queueID, true, true, false)
+}
+
+func (a *App) removeRadarrQueueItemWithOpts(ctx context.Context, trace *RunTrace, cfg ArrServerConfig, queueID int, removeFromClient, blocklist, skipRedownload bool) error {
 	if queueID <= 0 {
 		return fmt.Errorf("invalid queueID=%d", queueID)
 	}
-	endpoint := fmt.Sprintf("/api/v3/queue/%d?removeFromClient=true&blocklist=true&skipRedownload=false", queueID)
+	endpoint := fmt.Sprintf("/api/v3/queue/%d?removeFromClient=%t&blocklist=%t&skipRedownload=%t", queueID, removeFromClient, blocklist, skipRedownload)
 	return a.arrDelete(ctx, trace, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, endpoint)
+}
+
+func (a *App) removeRadarrQueueItemsForMovie(ctx context.Context, trace *RunTrace, cfg ArrServerConfig, queueItems []radarrQueueRecord, radarrMovieID int, skipRedownload bool) int {
+	if radarrMovieID <= 0 || len(queueItems) == 0 {
+		return 0
+	}
+	removed := 0
+	for _, qi := range queueItems {
+		if qi.MovieID != radarrMovieID || qi.ID <= 0 {
+			continue
+		}
+		if err := a.removeRadarrQueueItemWithOpts(ctx, trace, cfg, qi.ID, true, true, skipRedownload); err == nil {
+			removed++
+		} else if trace != nil {
+			trace.Warn(fmt.Sprintf("Failed queue/SABnzbd cleanup for movie #%d queueId=%d", radarrMovieID, qi.ID), err.Error())
+		}
+	}
+	return removed
 }
 
 func collectRadarrQueueMessages(qi radarrQueueRecord) []string {
@@ -1231,15 +1357,17 @@ func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrPro
 		a.arrProbeMu.Unlock()
 	}
 
+	savedCopy := req
+	a.mu.Lock()
+	a.state.Radarr.ProfileBuilder = &savedCopy
 	if req.SetAsDefault && savedID > 0 {
-		a.mu.Lock()
 		a.state.Radarr.DefaultQualityProfileID = savedID
-		a.cacheEpoch++
-		rawState, serErr := a.serializeStateLocked()
-		a.mu.Unlock()
-		if serErr == nil {
-			_ = a.writeSerializedState(rawState)
-		}
+	}
+	a.cacheEpoch++
+	rawState, serErr := a.serializeStateLocked()
+	a.mu.Unlock()
+	if serErr == nil {
+		_ = a.writeSerializedState(rawState)
 	}
 
 	a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Built Radarr quality profile %q (id=%d, min=%s, max=%s, upgrades=%v, copy_from=%d, default=%v)", built.Name, built.ID, req.MinQuality, req.MaxQuality, req.AllowUpgrades, req.CopyFromProfileID, req.SetAsDefault), "")

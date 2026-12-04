@@ -474,6 +474,8 @@ function refreshAllVisibleTimestamps() {
   populateQuietHoursDropdowns();
   renderAutomateToolbarStatusBadges();
   renderAutomateLastRunSummary();
+  if (activeAutomateSubTab === "overview" && typeof renderAutomateOverviewForecast === "function") renderAutomateOverviewForecast();
+  if (activeAutomateSubTab === "jobs" && typeof renderAutomateJobsTab === "function") renderAutomateJobsTab();
   if (activeAutomateSubTab === "history") renderAutomateHistoryTab();
   if (activeAutomateSubTab === "lab") renderAutomateLabTab();
 }
@@ -572,11 +574,23 @@ function applyMasterSettingsTranslations() {
 
   setTextById("automatePanelTitle", t("automatePanelTitle"));
   setTextById("automatePanelSub", t("automatePanelSub"));
+  setTextById("automateSubTabOverview", t("automateSubTabOverview"));
+  setTextById("automateSubTabJobs", t("automateSubTabJobs"));
   setTextById("automateSubTabLists", t("automateSubTabLists"));
   setTextById("automateSubTabServers", t("automateSubTabServers"));
-  setTextById("automateSubTabConfig", t("automateSubTabConfig"));
   setTextById("automateSubTabHistory", t("automateSubTabHistory"));
   setTextById("automateSubTabLab", t("automateSubTabLab"));
+  setTextById("overviewCapacityTitle", t("overviewCapacityTitle"));
+  setTextById("overviewCapacitySub", t("overviewCapacitySub"));
+  setTextById("btnCapPresetLight", t("overviewPresetLight"));
+  setTextById("btnCapPresetBalanced", t("overviewPresetBalanced"));
+  setTextById("btnCapPresetRelaxed", t("overviewPresetRelaxed"));
+  setTextById("btnCapPresetFull", t("overviewPresetFull"));
+  setTextById("lblOverviewGlobalLimit", t("overviewGlobalLimitLbl"));
+  setTextById("lblOverviewMinDisk", t("automateMinDiskLbl"));
+  setTextById("overviewLifecycleTitle", t("overviewLifecycleTitle"));
+  setTextById("automateJobsQueueTitle", t("automateJobsQueueTitle"));
+  setTextById("automateJobsQueueSub", t("automateJobsQueueSub"));
   setTextById("automateDryRunTitle", t("automateDryRunTitle"));
   setTextById("automateDryRunDesc", t("automateDryRunDesc"));
   setTextById("automateSonarrPausedNote", t("automateSonarrPausedNote"));
@@ -592,8 +606,6 @@ function applyMasterSettingsTranslations() {
   setTextById("btnRadarrClearKey", t("arrClearKeyBtn"));
   setTextById("lblRadarrProfile", t("arrDefaultProfileLbl"));
   setTextById("lblRadarrRoot", t("arrDefaultRootLbl"));
-  setTextById("lblRadarrGlobalLimit", t("arrGlobalMovieLimitLbl"));
-  setTextById("lblRadarrMinDisk", t("automateMinDiskLbl"));
   setTextById("btnRadarrTest", t("arrTestConnBtn"));
   setTextById("radarrProfileBuilderTitle", t("radarrProfileBuilderTitle"));
   setTextById("radarrProfileBuilderSub", t("radarrProfileBuilderSub"));
@@ -613,7 +625,6 @@ function applyMasterSettingsTranslations() {
   setTextById("btnSonarrClearKey", t("arrClearKeyBtn"));
   setTextById("lblSonarrProfile", t("arrDefaultProfileLbl"));
   setTextById("lblSonarrRoot", t("arrDefaultRootLbl"));
-  setTextById("lblSonarrGlobalLimit", t("arrGlobalShowLimitLbl"));
   setTextById("btnSonarrTest", t("arrTestConnBtn"));
 
   setTextById("quietHoursCardTitle", t("automateQuietCardTitle"));
@@ -626,7 +637,6 @@ function applyMasterSettingsTranslations() {
   setTextById("lblQuietHoursDuration", t("automateQuietDurationLbl"));
   if (typeof populateQuietHoursDropdowns === "function") populateQuietHoursDropdowns();
 
-  setTextById("watchedCardTitle", t("automateWatchedTitle"));
   setTextById("watchedCardSub", t("automateWatchedSub"));
   setTextById("lblWatchedMode", t("automateWatchedModeLbl"));
   setTextById("lblWatchedProfile", t("automateWatchedProfileLbl"));
@@ -642,11 +652,10 @@ function applyMasterSettingsTranslations() {
   if (typeof populateKeepExpireSelects === "function") populateKeepExpireSelects();
 
   setTextById("histFilterAll", t("automateHistFilterAll"));
-  setTextById("histFilterOrdered", t("automateHistFilterOrdered"));
-  setTextById("histFilterReplaced", t("automateHistFilterReplaced"));
-  setTextById("histFilterWatched", t("automateHistFilterWatched"));
-  setTextById("histFilterWatchdog", t("automateHistFilterWatchdog"));
-  setTextById("histFilterErrors", t("automateHistFilterErrors"));
+  setTextById("histFilterJobs", t("automateHistFilterJobs"));
+  setTextById("histFilterDownloads", t("automateHistFilterDownloads"));
+  setTextById("histFilterCleanup", t("automateHistFilterCleanup"));
+  setTextById("histFilterSystem", t("automateHistFilterSystem"));
   setTextById("histFilterLab", t("automateHistFilterLab"));
   setTextById("btnRefreshHistory", t("automateRefreshBtn"));
 
@@ -987,7 +996,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.5.0-beta.8").trim();
+  const rawVer = String(state.plugin_version || "1.5.0-beta.9").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const mdbLink = document.getElementById("aboutMdblistAckLink");

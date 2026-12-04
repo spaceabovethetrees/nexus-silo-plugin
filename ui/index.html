@@ -994,30 +994,168 @@
                 <p id="automatePanelSub" class="master-panel-sub">Configure Radarr &amp; Sonarr connections, Quiet Hours, Watched Cleanup, Keep &amp; Expire, and per-list automation rules.</p>
               </div>
               <div class="automate-subnav" role="tablist">
-                <button type="button" id="automateSubTabLists" class="automate-subtab active" role="tab" aria-selected="true" onclick="switchAutomateSubTab('lists')">Lists</button>
+                <button type="button" id="automateSubTabOverview" class="automate-subtab active" role="tab" aria-selected="true" onclick="switchAutomateSubTab('overview')">Overview</button>
+                <button type="button" id="automateSubTabJobs" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('jobs')">Jobs</button>
+                <button type="button" id="automateSubTabLists" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('lists')">Lists</button>
                 <button type="button" id="automateSubTabServers" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('servers')">Servers</button>
-                <button type="button" id="automateSubTabConfig" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('config')">Config</button>
                 <button type="button" id="automateSubTabHistory" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('history')">History</button>
                 <button type="button" id="automateSubTabLab" class="automate-subtab hidden" role="tab" aria-selected="false" onclick="switchAutomateSubTab('lab')">Test Lab</button>
               </div>
             </div>
 
-            <div id="automateListsPane" class="automate-subpane">
+            <div id="automateOverviewPane" class="automate-subpane">
+              <div class="automate-overview-controls">
+                <div class="studio-section automate-server-card automate-config-card">
+                  <h4 id="overviewCapacityTitle" class="automate-server-title">Daily Capacity &amp; Storage</h4>
+                  <p id="overviewCapacitySub" class="automate-server-sub">Set total 24h automated movie intake across all lists and minimum free disk safety threshold.</p>
+
+                  <div class="automate-preset-row" role="group" aria-label="Capacity presets">
+                    <button type="button" id="btnCapPresetLight" class="sm automate-preset-btn" onclick="applyCapacityPreset(5)">Light (5)</button>
+                    <button type="button" id="btnCapPresetBalanced" class="sm automate-preset-btn" onclick="applyCapacityPreset(15)">Balanced (15)</button>
+                    <button type="button" id="btnCapPresetRelaxed" class="sm automate-preset-btn" onclick="applyCapacityPreset(30)">Relaxed (30)</button>
+                    <button type="button" id="btnCapPresetFull" class="sm automate-preset-btn" onclick="applyCapacityPreset(60)">Full Speed (60)</button>
+                  </div>
+
+                  <div class="field">
+                    <div class="automate-slider-head">
+                      <label id="lblOverviewGlobalLimit" for="overviewGlobalLimitRange">Global daily movie limit (24h)</label>
+                      <span id="overviewGlobalLimitVal" class="badge automate-global-quota-badge">10 / day</span>
+                    </div>
+                    <input type="range" id="overviewGlobalLimitRange" min="1" max="100" step="1" value="10" oninput="onOverviewGlobalLimitInput(this.value)" onchange="commitOverviewGlobalLimit(this.value)" />
+                  </div>
+
+                  <div class="field">
+                    <label id="lblOverviewMinDisk" for="overviewMinDiskInput">Min Free Disk Guard (GB)</label>
+                    <input type="number" id="overviewMinDiskInput" min="0" max="10000" value="100" oninput="onOverviewMinDiskInput()" onblur="saveOverviewGlobalConfig()" />
+                  </div>
+                </div>
+
+                <div class="studio-section automate-server-card automate-config-card">
+                  <h4 id="overviewLifecycleTitle" class="automate-server-title">Lifecycle &amp; Cleanup</h4>
+                  <p id="watchedCardSub" class="automate-server-sub">Choose which Silo profiles must finish a movie before cleanup, plus Keep &amp; Expire protection.</p>
+
+                  <div class="studio-grid-2">
+                    <div class="field">
+                      <label id="lblWatchedMode" for="watchedModeSelect">Watched detection scope</label>
+                      <select id="watchedModeSelect" class="full-width" onchange="onWatchedModeChange(this.value, true)">
+                        <option value="admin_only">My Account / Admin Only</option>
+                        <option value="single_profile">Specific Silo Profile</option>
+                        <option value="all_profiles">All Household Profiles</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label id="lblWatchedGrace" for="watchedGraceSelect">Grace period before deletion</label>
+                      <select id="watchedGraceSelect" class="full-width" onchange="onWatchedControlChange()">
+                        <option value="0">Instant (0m)</option>
+                        <option value="5">5 minutes</option>
+                        <option value="10">10 minutes</option>
+                        <option value="15">15 minutes</option>
+                        <option value="20">20 minutes</option>
+                        <option value="30">30 minutes</option>
+                        <option value="45">45 minutes</option>
+                        <option value="60">1 hour</option>
+                        <option value="120">2 hours</option>
+                        <option value="180">3 hours</option>
+                        <option value="360">6 hours</option>
+                        <option value="720">12 hours</option>
+                        <option value="1440">24 hours</option>
+                        <option value="2880">48 hours</option>
+                        <option value="4320">72 hours</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div id="watchedProfileField" class="field hidden">
+                    <label id="lblWatchedProfile" for="watchedProfileSelect">Target Silo Profile</label>
+                    <div class="arr-key-row">
+                      <select id="watchedProfileSelect" class="full-width" onchange="onWatchedControlChange()"></select>
+                      <button type="button" id="btnRefreshSiloProfiles" class="sm" onclick="refreshSiloProfilesUI()">Refresh</button>
+                    </div>
+                  </div>
+
+                  <div class="studio-grid-2">
+                    <div class="field">
+                      <label id="lblKeepMinDays" for="keepMinDaysSelect">Minimum keep after download</label>
+                      <select id="keepMinDaysSelect" class="full-width" onchange="onKeepExpireControlChange()"></select>
+                    </div>
+                    <div class="field">
+                      <label id="lblExpireUnwatchedDays" for="expireUnwatchedDaysSelect">Auto-expire unwatched titles</label>
+                      <select id="expireUnwatchedDaysSelect" class="full-width" onchange="onKeepExpireControlChange()"></select>
+                    </div>
+                  </div>
+                  <p id="watchedProfileNote" class="automate-inline-note"></p>
+                  <p id="keepExpireNote" class="automate-inline-note">Only <code>nexus-automate</code> titles are eligible; multi-list Keep-Wins protects items on any active list with cleanup off.</p>
+                </div>
+
+                <div class="studio-section automate-server-card automate-config-card">
+                  <div class="automate-card-title-row">
+                    <h4 id="quietHoursCardTitle" class="automate-server-title">Quiet Hours</h4>
+                    <span class="status-info-wrap automate-info-wrap">
+                      <button type="button" id="quietHoursInfoBtn" class="status-info-btn automate-info-btn" aria-label="Quiet Hours recommendation" aria-describedby="quietHoursInfoTooltip">i</button>
+                      <span id="quietHoursInfoTooltip" class="status-info-tooltip automate-info-tooltip" role="tooltip">Nexus recommends keeping Quiet Hours OFF so Automate has the full 24 hours to space list runs as evenly and gently as possible.</span>
+                    </span>
+                  </div>
+                  <p id="quietHoursCardSub" class="automate-server-sub">Pause new Automate orders and media deletions during a fixed local window (3–9 hours).</p>
+
+                  <label class="chk-row">
+                    <input type="checkbox" id="quietHoursEnabledChk" onchange="onQuietHoursControlChange()" />
+                    <span id="lblQuietHoursEnabled">Enable Quiet Hours</span>
+                  </label>
+
+                  <div class="studio-grid-2">
+                    <div class="field">
+                      <label id="lblQuietHoursStart" for="quietHoursStartHourSelect">Start time (local)</label>
+                      <select id="quietHoursStartHourSelect" class="full-width" onchange="onQuietHoursControlChange()"></select>
+                    </div>
+                    <div class="field">
+                      <label id="lblQuietHoursDuration" for="quietHoursDurationSelect">Pause duration</label>
+                      <select id="quietHoursDurationSelect" class="full-width" onchange="onQuietHoursControlChange()"></select>
+                    </div>
+                  </div>
+                  <p id="quietHoursResumeText" class="automate-inline-note"></p>
+                </div>
+              </div>
+
+              <div id="automateOverviewForecastBox" class="studio-section automate-overview-forecast"></div>
+            </div>
+
+            <div id="automateJobsPane" class="automate-subpane hidden">
               <div class="automate-lists-toolbar">
                 <div class="automate-toolbar-left">
-                  <span id="automateSlotsSummary" class="badge">0 / 15 Automate slots active</span>
                   <span id="automateGlobalQuotaBadge" class="badge automate-global-quota-badge">Global 24h movie quota: 0 / 10</span>
                   <span id="automateQuietHoursBadge" class="badge automate-quiet-badge hidden">Quiet Hours active</span>
                   <span id="automatePacerStatusBadge" class="badge automate-pacer-badge">Scheduler: Ready</span>
                   <span id="automateWatchdogBadge" class="badge automate-watchdog-badge">Watchdog: 24/7</span>
                   <span id="automateSonarrPausedNote" class="badge automate-sonarr-note">Movies only (Sonarr paused)</span>
                 </div>
-                <div class="automate-toolbar-right">
-                  <span id="automateNextRunInfo" class="automate-next-run-meta"></span>
-                  <button type="button" id="btnRunAutomateNow" class="sm primary" onclick="runAutomateNow()">Run Automate now</button>
-                </div>
               </div>
+
+              <div id="automateNextJobHero" class="studio-section automate-next-job-hero">
+                <div class="automate-next-job-copy">
+                  <div id="automateNextJobTitle" class="automate-next-job-title">Next Automate Job</div>
+                  <div id="automateNextJobSub" class="automate-next-job-sub"></div>
+                  <div id="automateNextRunInfo" class="automate-next-run-meta"></div>
+                </div>
+                <button type="button" id="btnRunAutomateNow" class="sm automate-setup-yellow-btn automate-run-now-btn" onclick="runAutomateNow()">Run Now</button>
+              </div>
+
+              <div id="automateJobsForecastWrap" class="studio-section automate-jobs-queue-card">
+                <div class="automate-jobs-queue-head">
+                  <div>
+                    <h4 id="automateJobsQueueTitle" class="automate-server-title">48-Hour Schedule Queue</h4>
+                    <p id="automateJobsQueueSub" class="automate-server-sub">Dynamic projection of upcoming Automate runs across active windows and rolling 24h quota unlocks.</p>
+                  </div>
+                </div>
+                <div id="automateJobsForecastList" class="automate-jobs-queue-list"></div>
+              </div>
+
               <div id="automateLastRunSummary" class="studio-section automate-summary-card"></div>
+            </div>
+
+            <div id="automateListsPane" class="automate-subpane hidden">
+              <div class="automate-lists-toolbar automate-lists-toolbar-minimal">
+                <span id="automateSlotsSummary" class="badge">0 / 15 Automate slots active</span>
+              </div>
               <div id="automateListsEmpty" class="studio-section automate-empty-card hidden">
                 <p id="automateListsEmptyText" class="automate-empty-text">No lists have Automate turned on yet. Toggle Automate ON on any list card on the main page to configure it here.</p>
               </div>
@@ -1071,17 +1209,6 @@
                     <div class="field">
                       <label id="lblRadarrRoot" for="radarrDefaultRootSelect">Default Root Folder</label>
                       <select id="radarrDefaultRootSelect" class="full-width" onchange="onArrControlChange('radarr', false)"></select>
-                    </div>
-                  </div>
-
-                  <div class="studio-grid-2">
-                    <div class="field">
-                      <label id="lblRadarrGlobalLimit" for="radarrGlobalDailyLimitSelect">Global Daily Movie Limit (24h)</label>
-                      <select id="radarrGlobalDailyLimitSelect" class="full-width" onchange="onArrControlChange('radarr', false)"></select>
-                    </div>
-                    <div class="field">
-                      <label id="lblRadarrMinDisk" for="radarrMinDiskInput">Min Free Disk Guard (GB)</label>
-                      <input type="number" id="radarrMinDiskInput" min="0" max="10000" value="100" oninput="onArrTextInput('radarr')" onblur="flushArrConfigSave('radarr')" />
                     </div>
                   </div>
 
@@ -1172,11 +1299,6 @@
                     </div>
                   </div>
 
-                  <div class="field">
-                    <label id="lblSonarrGlobalLimit" for="sonarrGlobalDailyLimitSelect">Global Daily Show Limit (24h)</label>
-                    <select id="sonarrGlobalDailyLimitSelect" class="full-width" onchange="onArrControlChange('sonarr', false)"></select>
-                  </div>
-
                   <div class="automate-server-actions">
                     <button type="button" id="btnSonarrTest" class="sm" onclick="testArrConnection('sonarr')">Test Connection</button>
                     <span id="sonarrTestDetail" class="automate-test-detail"></span>
@@ -1185,108 +1307,14 @@
               </div>
             </div>
 
-            <div id="automateConfigPane" class="automate-subpane hidden">
-              <div class="automate-config-subgrid">
-                <div class="studio-section automate-server-card automate-config-card">
-                  <div class="automate-card-title-row">
-                    <h4 id="quietHoursCardTitle" class="automate-server-title">Quiet Hours</h4>
-                    <span class="status-info-wrap automate-info-wrap">
-                      <button type="button" id="quietHoursInfoBtn" class="status-info-btn automate-info-btn" aria-label="Quiet Hours recommendation" aria-describedby="quietHoursInfoTooltip">i</button>
-                      <span id="quietHoursInfoTooltip" class="status-info-tooltip automate-info-tooltip" role="tooltip">Nexus recommends keeping Quiet Hours OFF so Automate has the full 24 hours to space list runs as evenly and gently as possible.</span>
-                    </span>
-                  </div>
-                  <p id="quietHoursCardSub" class="automate-server-sub">Pause new Automate orders and media deletions during a fixed local window (3–9 hours).</p>
-
-                  <label class="chk-row">
-                    <input type="checkbox" id="quietHoursEnabledChk" onchange="onQuietHoursControlChange()" />
-                    <span id="lblQuietHoursEnabled">Enable Quiet Hours</span>
-                  </label>
-
-                  <div class="studio-grid-2">
-                    <div class="field">
-                      <label id="lblQuietHoursStart" for="quietHoursStartHourSelect">Start time (local)</label>
-                      <select id="quietHoursStartHourSelect" class="full-width" onchange="onQuietHoursControlChange()"></select>
-                    </div>
-                    <div class="field">
-                      <label id="lblQuietHoursDuration" for="quietHoursDurationSelect">Pause duration</label>
-                      <select id="quietHoursDurationSelect" class="full-width" onchange="onQuietHoursControlChange()"></select>
-                    </div>
-                  </div>
-                  <p id="quietHoursResumeText" class="automate-inline-note"></p>
-                </div>
-
-                <div class="studio-section automate-server-card automate-config-card">
-                  <h4 id="watchedCardTitle" class="automate-server-title">Watched Cleanup</h4>
-                  <p id="watchedCardSub" class="automate-server-sub">Choose which Silo profiles must finish a movie before its grace countdown begins (for lists with Remove watched items enabled).</p>
-
-                  <div class="field">
-                    <label id="lblWatchedMode" for="watchedModeSelect">Watched detection scope</label>
-                    <select id="watchedModeSelect" class="full-width" onchange="onWatchedModeChange(this.value, true)">
-                      <option value="admin_only">My Account / Admin Only</option>
-                      <option value="single_profile">Specific Silo Profile</option>
-                      <option value="all_profiles">All Household Profiles</option>
-                    </select>
-                  </div>
-
-                  <div id="watchedProfileField" class="field hidden">
-                    <label id="lblWatchedProfile" for="watchedProfileSelect">Target Silo Profile</label>
-                    <div class="arr-key-row">
-                      <select id="watchedProfileSelect" class="full-width" onchange="onWatchedControlChange()"></select>
-                      <button type="button" id="btnRefreshSiloProfiles" class="sm" onclick="refreshSiloProfilesUI()">Refresh</button>
-                    </div>
-                  </div>
-
-                  <div class="field">
-                    <label id="lblWatchedGrace" for="watchedGraceSelect">Grace period before deletion</label>
-                    <select id="watchedGraceSelect" class="full-width" onchange="onWatchedControlChange()">
-                      <option value="0">Instant (0m)</option>
-                      <option value="5">5 minutes</option>
-                      <option value="10">10 minutes</option>
-                      <option value="15">15 minutes</option>
-                      <option value="20">20 minutes</option>
-                      <option value="30">30 minutes</option>
-                      <option value="45">45 minutes</option>
-                      <option value="60">1 hour</option>
-                      <option value="120">2 hours</option>
-                      <option value="180">3 hours</option>
-                      <option value="360">6 hours</option>
-                      <option value="720">12 hours</option>
-                      <option value="1440">24 hours</option>
-                      <option value="2880">48 hours</option>
-                      <option value="4320">72 hours</option>
-                    </select>
-                  </div>
-                  <p id="watchedProfileNote" class="automate-inline-note"></p>
-                </div>
-
-                <div class="studio-section automate-server-card automate-config-card">
-                  <h4 id="keepExpireCardTitle" class="automate-server-title">Keep &amp; Expire</h4>
-                  <p id="keepExpireCardSub" class="automate-server-sub">Protect newly delivered titles from immediate deletion and rotate out titles that remain unwatched.</p>
-
-                  <div class="field">
-                    <label id="lblKeepMinDays" for="keepMinDaysSelect">Minimum keep after download</label>
-                    <select id="keepMinDaysSelect" class="full-width" onchange="onKeepExpireControlChange()"></select>
-                  </div>
-
-                  <div class="field">
-                    <label id="lblExpireUnwatchedDays" for="expireUnwatchedDaysSelect">Auto-expire unwatched titles</label>
-                    <select id="expireUnwatchedDaysSelect" class="full-width" onchange="onKeepExpireControlChange()"></select>
-                  </div>
-
-                  <p id="keepExpireNote" class="automate-inline-note">Only titles tagged with <code>nexus-automate</code> are eligible for automated cleanup, respecting Quiet Hours.</p>
-                </div>
-              </div>
-            </div>
-
             <div id="automateHistoryPane" class="automate-subpane hidden">
               <div class="automate-history-toolbar">
                 <div class="automate-history-filters">
                   <button type="button" id="histFilterAll" class="sm automate-hist-pill active" onclick="setAutomateHistoryFilter('all')">All</button>
-                  <button type="button" id="histFilterOrdered" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('ordered')">Ordered</button>
-                  <button type="button" id="histFilterReplaced" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('replaced')">Replaced</button>
-                  <button type="button" id="histFilterWatched" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('watched_cleanup')">Watched</button>
-                  <button type="button" id="histFilterWatchdog" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('watchdog')">Watchdog</button>
-                  <button type="button" id="histFilterErrors" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('errors')">Failed / Unavailable</button>
+                  <button type="button" id="histFilterJobs" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('jobs')">Jobs &amp; Runs</button>
+                  <button type="button" id="histFilterDownloads" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('downloads')">Downloads</button>
+                  <button type="button" id="histFilterCleanup" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('cleanup')">Cleanup &amp; Deletions</button>
+                  <button type="button" id="histFilterSystem" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('system')">System &amp; Quiet Hours</button>
                   <button type="button" id="histFilterLab" class="sm automate-hist-pill hidden" onclick="setAutomateHistoryFilter('simulated')">Simulated</button>
                 </div>
                 <button type="button" id="btnRefreshHistory" class="sm" onclick="refreshAutomateHistoryTab()">Refresh</button>
@@ -1495,7 +1523,7 @@
             <div class="master-panel-head whatsnew-panel-head">
               <div class="release-notes-title-row">
                 <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.8</span>
+                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.9</span>
               </div>
               <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
@@ -1557,7 +1585,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.8</span>
+                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.9</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

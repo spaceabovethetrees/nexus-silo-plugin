@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -286,6 +287,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			labVirtualNow = nowUTC.Format(time.RFC3339)
 		}
 
+		forecast := a.buildAutomate48hForecastLocked(nowUTC)
 		resp := StateResponse{
 			PluginVersion:                a.effectivePluginVersion(),
 			HasMDBListKey:                a.state.MDBListAPIKey != "",
@@ -343,6 +345,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutomateQuietHoursUntil:      quietUntil,
 			LastWatchdogReport:           watchdogCopy,
 			AutomateStats:                a.buildAutomateStatsOverviewLocked(nowUTC),
+			AutomateJobForecast:          &forecast,
 			LabClockOffsetSec:            labOffset,
 			LabVirtualNow:                labVirtualNow,
 			Job:                          a.getJobStatus(),
@@ -727,8 +730,24 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		escTarget := html.EscapeString(target)
+		jsTarget, _ := json.Marshal(target)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		http.Redirect(w, r, target, http.StatusFound)
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="refresh" content="0;url=%s" />
+  <title>Opening MDBList…</title>
+  <style>body{background:#0f1116;color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}a{color:#f5c518;text-decoration:none;font-weight:600}</style>
+</head>
+<body>
+  <p>Opening MDBList… <a href="%s" rel="noopener noreferrer">Continue to MDBList</a></p>
+  <script>try{window.location.replace(%s);}catch(_){}</script>
+</body>
+</html>`, escTarget, escTarget, string(jsTarget))
 	})
 
 	mux.HandleFunc("POST /api/delete-collection", func(w http.ResponseWriter, r *http.Request) {

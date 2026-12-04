@@ -78,19 +78,20 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			return
 		}
 		type globalConfigPatch struct {
-			PauseEnabled        *bool   `json:"pause_enabled"`
-			PauseStartLocal     *string `json:"pause_start_local"`
-			PauseEndLocal       *string `json:"pause_end_local"`
-			Start               *string `json:"start"`
-			End                 *string `json:"end"`
-			StartHour           *int    `json:"start_hour"`
-			DurationHours       *int    `json:"duration_hours"`
-			PauseStartHour      *int    `json:"pause_start_hour"`
-			PauseDurationHours  *int    `json:"pause_duration_hours"`
-			SettleMinutes       *int    `json:"settle_minutes"`
-			MinFreeDiskGB       *int    `json:"min_free_disk_gb"`
-			MinKeepDays         *int    `json:"min_keep_days"`
-			UnwatchedExpireDays *int    `json:"unwatched_expire_days"`
+			PauseEnabled          *bool   `json:"pause_enabled"`
+			PauseStartLocal       *string `json:"pause_start_local"`
+			PauseEndLocal         *string `json:"pause_end_local"`
+			Start                 *string `json:"start"`
+			End                   *string `json:"end"`
+			StartHour             *int    `json:"start_hour"`
+			DurationHours         *int    `json:"duration_hours"`
+			PauseStartHour        *int    `json:"pause_start_hour"`
+			PauseDurationHours    *int    `json:"pause_duration_hours"`
+			SettleMinutes         *int    `json:"settle_minutes"`
+			MinFreeDiskGB         *int    `json:"min_free_disk_gb"`
+			MinKeepDays           *int    `json:"min_keep_days"`
+			UnwatchedExpireDays   *int    `json:"unwatched_expire_days"`
+			GlobalDailyMovieLimit *int    `json:"global_daily_movie_limit"`
 		}
 		type watchedConfigPatch struct {
 			Mode               *string `json:"mode"`
@@ -188,6 +189,9 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			if body.AutomateConfig.UnwatchedExpireDays != nil {
 				cfg.UnwatchedExpireDays = *body.AutomateConfig.UnwatchedExpireDays
 			}
+			if body.AutomateConfig.GlobalDailyMovieLimit != nil {
+				a.state.Radarr.GlobalDailyMovieLimit = normalizeGlobalDailyLimit(*body.AutomateConfig.GlobalDailyMovieLimit)
+			}
 			a.state.AutomateConfig = normalizeAutomateGlobalConfig(cfg)
 		}
 		if body.AutomateWatched != nil {
@@ -221,6 +225,7 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 		sonCfg := a.state.Sonarr
 		savedAutoCfg := a.state.AutomateConfig
 		savedWatched := a.state.AutomateWatched
+		forecast := a.buildAutomate48hForecastLocked(a.nowUTCLocked())
 		a.mu.Unlock()
 		if err == nil {
 			err = a.writeSerializedState(rawState)
@@ -256,8 +261,9 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			"automate_config":      savedAutoCfg,
 			"automate_watched":     savedWatched,
 			"is_prerelease":        isPrerelease,
-			"automate_dry_run":     autoDryRunVal,
-			"disable_global_quota": disableGlobalVal,
+			"automate_dry_run":      autoDryRunVal,
+			"disable_global_quota":  disableGlobalVal,
+			"automate_job_forecast": forecast,
 		})
 	})
 
@@ -351,6 +357,15 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			"profile": built,
 			"radarr":  toPublicArrConfigForKind("radarr", radCfg, a.getArrProbeResult("radarr")),
 		})
+	})
+
+	mux.HandleFunc("GET /api/automate/jobs/forecast", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.RLock()
+		forecast := a.buildAutomate48hForecastLocked(a.nowUTCLocked())
+		a.mu.RUnlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(forecast)
 	})
 
 	mux.HandleFunc("POST /api/automate/run", func(w http.ResponseWriter, r *http.Request) {

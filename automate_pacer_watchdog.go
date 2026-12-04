@@ -301,6 +301,17 @@ func (a *App) promoteYesterdayCarryOverLocked(now time.Time, loc *time.Location)
 	return promoted
 }
 
+func advancePastQuietHoursInTZ(targetUTC time.Time, cfg AutomateGlobalConfig, tzName string) time.Time {
+	if !cfg.PauseEnabled {
+		return targetUTC
+	}
+	active, _, endUTC := computeQuietHoursBoundsInTZ(targetUTC, cfg, tzName)
+	if active && !endUTC.IsZero() && endUTC.After(targetUTC) {
+		return endUTC
+	}
+	return targetUTC
+}
+
 func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	a.mu.Lock()
 	cfg := normalizeAutomateGlobalConfig(a.state.AutomateConfig)
@@ -317,7 +328,22 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	loc := resolveDateTimeLocation(tzName)
 	promotedCarry := a.promoteYesterdayCarryOverLocked(now, loc)
 
-	if a.isInQuietHoursLocked(now) {
+	qhActive := a.isInQuietHoursLocked(now)
+	pacer := &a.state.AutomatePacer
+	if pacer.QuietHoursActiveTracked == nil || *pacer.QuietHoursActiveTracked != qhActive {
+		prevTracked := pacer.QuietHoursActiveTracked != nil && *pacer.QuietHoursActiveTracked
+		pacer.QuietHoursActiveTracked = boolPtr(qhActive)
+		if qhActive {
+			_, _, endUTC := computeQuietHoursBoundsInTZ(now, cfg, tzName)
+			endTxt := endUTC.In(loc).Format("15:04")
+			a.appendAutomateHistoryLocked(now, "quiet_hours", 0, "Quiet Hours", "", 0, 0, fmt.Sprintf("Quiet Hours active — Automate paused until %s", endTxt), false)
+		} else if prevTracked {
+			a.appendAutomateHistoryLocked(now, "quiet_hours", 0, "Quiet Hours", "", 0, 0, "Quiet Hours ended — Automate resumed", false)
+		}
+		_ = a.saveStateLocked()
+	}
+
+	if qhActive {
 		if len(promotedCarry) > 0 {
 			_ = a.saveStateLocked()
 		}
@@ -325,7 +351,6 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		return
 	}
 
-	pacer := &a.state.AutomatePacer
 	if pacer.CurrentListID > 0 {
 		settleUntil, hasSettle := parseFlexTime(pacer.SettleDeadlineAt)
 		if a.hasActiveOrdersForListLocked(pacer.CurrentListID) && hasSettle && now.Before(settleUntil) {
@@ -348,6 +373,19 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		return
 	}
 
+	if rem, cd := a.serviceCooldownRemaining("radarr"); cd {
+		pacer.NextListEligibleAt = now.UTC().Add(rem).Format(time.RFC3339)
+		_ = a.saveStateLocked()
+		a.mu.Unlock()
+		return
+	}
+	if rem, cd := a.serviceCooldownRemaining("silo"); cd {
+		pacer.NextListEligibleAt = now.UTC().Add(rem).Format(time.RFC3339)
+		_ = a.saveStateLocked()
+		a.mu.Unlock()
+		return
+	}
+
 	a.pruneAutomateOrderHistoryLocked(now)
 	a.pruneAutomateLifecycleLocked(now)
 
@@ -358,6 +396,29 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		globalRemaining = 0
 	}
 	if !disableGlobalQuota && globalRemaining <= 0 {
+		// Mark unserved active lists with remaining list quota as PendingCarryOver for priority on unlock.
+		for _, r := range a.state.Rules {
+			if r != nil && r.AutomateEnabled && r.AutomateConfigured && !a.state.AutomateListExhausted[r.ListID] {
+				if a.CountEffectiveOrdersLocked(r.ListID, now) < normalizeListDailyLimit(r.AutomateDailyLimit) {
+					if a.state.PendingCarryOver == nil {
+						a.state.PendingCarryOver = make(map[int]bool)
+					}
+					a.state.PendingCarryOver[r.ListID] = true
+				}
+			}
+		}
+		nextUnlock := now.UTC().Add(60 * time.Minute)
+		if oldestGlobal, okOld := a.oldestGlobalRecentAutomateOrderLocked("movie", now); okOld {
+			candUnlock := oldestGlobal.Add(automateQuotaWindow)
+			if candUnlock.After(now.UTC()) {
+				nextUnlock = candUnlock
+			} else {
+				nextUnlock = now.UTC().Add(1 * time.Minute)
+			}
+		}
+		nextUnlock = advancePastQuietHoursInTZ(nextUnlock, cfg, tzName)
+		pacer.NextListEligibleAt = nextUnlock.UTC().Format(time.RFC3339)
+		_ = a.saveStateLocked()
 		a.mu.Unlock()
 		return
 	}
@@ -387,6 +448,9 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	}
 
 	var ready []readyCandidate
+	var soonestListUnlock time.Time
+	hasSoonestListUnlock := false
+	totalDemand := 0
 	for _, r := range a.state.Rules {
 		if r == nil || !r.AutomateEnabled || !r.AutomateConfigured {
 			continue
@@ -400,8 +464,16 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		needed := dailyLimit - used
 		if needed <= 0 {
 			delete(a.state.PendingCarryOver, r.ListID)
+			if oldestL, okL := a.oldestRecentAutomateOrderLocked(r.ListID, now); okL {
+				u := oldestL.Add(automateQuotaWindow)
+				if u.After(now.UTC()) && (!hasSoonestListUnlock || u.Before(soonestListUnlock)) {
+					soonestListUnlock = u
+					hasSoonestListUnlock = true
+				}
+			}
 			continue
 		}
+		totalDemand += needed
 		if !disableGlobalQuota && globalRemaining < needed {
 			needed = globalRemaining
 		}
@@ -424,9 +496,14 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		})
 	}
 	if len(ready) == 0 {
-		if len(promotedCarry) > 0 {
-			_ = a.saveStateLocked()
+		if hasSoonestListUnlock {
+			nextUnlock := advancePastQuietHoursInTZ(soonestListUnlock, cfg, tzName)
+			pacer.NextListEligibleAt = nextUnlock.UTC().Format(time.RFC3339)
+		} else if nextExisting, okEx := parseFlexTime(pacer.NextListEligibleAt); !okEx || !nextExisting.After(now.UTC()) {
+			nextUnlock := advancePastQuietHoursInTZ(now.UTC().Add(30*time.Minute), cfg, tzName)
+			pacer.NextListEligibleAt = nextUnlock.UTC().Format(time.RFC3339)
 		}
+		_ = a.saveStateLocked()
 		a.mu.Unlock()
 		return
 	}
@@ -491,6 +568,34 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 
 	chosen := ready[chosenIdx]
 
+	// Fair-share quota guard: when active demand across multiple ready lists exceeds globalRemaining,
+	// allocate a weighted per-pass slice so lower-priority lists also receive turns cleanly.
+	passMaxOrders := 0
+	if !disableGlobalQuota && len(ready) > 1 && totalDemand > globalRemaining && globalRemaining > 0 {
+		totalWeight := 0
+		for _, cand := range ready {
+			totalWeight += normalizeAutomatePriority(cand.rule.AutomatePriority)
+		}
+		if totalWeight <= 0 {
+			totalWeight = len(ready)
+		}
+		chosenW := normalizeAutomatePriority(chosen.rule.AutomatePriority)
+		fairShare := (globalRemaining*chosenW + totalWeight - 1) / totalWeight
+		maxRoomLeavingOthers := globalRemaining - (len(ready) - 1)
+		if maxRoomLeavingOthers < 1 {
+			maxRoomLeavingOthers = 1
+		}
+		if fairShare > maxRoomLeavingOthers {
+			fairShare = maxRoomLeavingOthers
+		}
+		if fairShare < 1 {
+			fairShare = 1
+		}
+		if fairShare < chosen.needed {
+			passMaxOrders = fairShare
+		}
+	}
+
 	// Cleanup pause guard: if a watched cleanup grace period expires soon and we can't finish this list before it, pause cleanly until cleanup opens.
 	if soonestCleanupAt, hasCleanupSoon := a.findSoonestPendingWatchedCleanupLocked(now); hasCleanupSoon {
 		untilCleanup := soonestCleanupAt.Sub(now)
@@ -503,8 +608,14 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		}
 	}
 
+	effTitlesPlanned := chosen.needed
+	if passMaxOrders > 0 && passMaxOrders < effTitlesPlanned {
+		effTitlesPlanned = passMaxOrders
+	}
+	effEstJobSec := float64(effTitlesPlanned) * chosen.perTitleSec
+
 	cycleID := fmt.Sprintf("pacer-%d-%d", chosen.rule.ListID, now.Unix())
-	adaptiveSettleDur := time.Duration(chosen.estJobSec+180) * time.Second
+	adaptiveSettleDur := time.Duration(effEstJobSec+180) * time.Second
 	if adaptiveSettleDur < 20*time.Minute {
 		adaptiveSettleDur = 20 * time.Minute
 	} else if adaptiveSettleDur > 90*time.Minute {
@@ -515,8 +626,8 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	pacer.ListStartedAt = now.UTC().Format(time.RFC3339)
 	pacer.SettleDeadlineAt = now.UTC().Add(adaptiveSettleDur).Format(time.RFC3339)
 	pacer.LastRunListID = chosen.rule.ListID
-	pacer.LastAdaptiveEstimateSec = chosen.estJobSec
-	pacer.ActiveEstimatedRemainingSec = chosen.estJobSec
+	pacer.LastAdaptiveEstimateSec = effEstJobSec
+	pacer.ActiveEstimatedRemainingSec = effEstJobSec
 	pacer.DiskGuardBlocked = false
 	pacer.DiskGuardDetail = ""
 	if pacer.ActiveCycleReplacements == nil {
@@ -533,9 +644,9 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	if len(heldForQuiet) > 0 {
 		a.writeLog("DEBUG", "AUTOMATE", fmt.Sprintf("Quiet Hours cut-off guard held %d heavy list(s) for carry-over; running shorter list #%d", len(heldForQuiet), chosen.rule.ListID), strings.Join(heldForQuiet, "; "))
 	}
-	a.writeLog("DEBUG", "AUTOMATE", fmt.Sprintf("Adaptive estimate for list #%d (%s): %d title(s) × ~%s/title = ~%s (carry_over=%v, engagement=%d)", chosen.rule.ListID, chosen.title, chosen.needed, formatCompactDurationSeconds(chosen.perTitleSec), formatCompactDurationSeconds(chosen.estJobSec), chosen.carryOver, chosen.engagement), "")
+	a.writeLog("DEBUG", "AUTOMATE", fmt.Sprintf("Adaptive estimate for list #%d (%s): %d title(s) × ~%s/title = ~%s (fair_share_cap=%d, carry_over=%v, engagement=%d)", chosen.rule.ListID, chosen.title, effTitlesPlanned, formatCompactDurationSeconds(chosen.perTitleSec), formatCompactDurationSeconds(effEstJobSec), passMaxOrders, chosen.carryOver, chosen.engagement), "")
 
-	res, runErr := a.runAutomateSingleList(ctx, chosen.rule.ListID, "pacer", cycleID, 0, 1, 0)
+	res, runErr := a.runAutomateSingleList(ctx, chosen.rule.ListID, "pacer", cycleID, passMaxOrders, 1, 0)
 
 	afterNow := a.nowUTC()
 	a.mu.Lock()
@@ -553,12 +664,29 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	}
 	tzNameAfter := a.effectiveTimezoneLocked()
 	gap := computeAdaptivePacerGapInTZ(afterNow, cfg, len(ready), totalRemEst, tzNameAfter)
-	a.state.AutomatePacer.NextListEligibleAt = afterNow.UTC().Add(gap).Format(time.RFC3339)
+	nextEligible := advancePastQuietHoursInTZ(afterNow.UTC().Add(gap), cfg, tzNameAfter)
+
+	// If global quota is now completely exhausted, surface the exact oldest-order 24h unlock timestamp instead of a short gap.
+	postGlobalCap := normalizeGlobalDailyLimit(a.state.Radarr.GlobalDailyMovieLimit)
+	postGlobalUsed := a.countGlobalRecentAutomateOrdersLocked("movie", afterNow)
+	if !a.isDisableGlobalQuotaLocked() && postGlobalUsed >= postGlobalCap {
+		if oldestGlobal, okOld := a.oldestGlobalRecentAutomateOrderLocked("movie", afterNow); okOld {
+			candUnlock := advancePastQuietHoursInTZ(oldestGlobal.Add(automateQuotaWindow), cfg, tzNameAfter)
+			if candUnlock.After(afterNow.UTC()) {
+				nextEligible = candUnlock
+			}
+		}
+	}
+	a.state.AutomatePacer.NextListEligibleAt = nextEligible.UTC().Format(time.RFC3339)
+
 	if strings.Contains(strings.ToLower(res.Error), "disk space below minimum") {
 		a.state.AutomatePacer.DiskGuardBlocked = true
 		a.state.AutomatePacer.DiskGuardDetail = res.Error
 	}
 	if runErr == nil && res.Error == "" {
+		if res.OrderedCount > 0 {
+			a.appendAutomateHistoryLocked(afterNow, "job", chosen.rule.ListID, chosen.title, "", 0, 0, fmt.Sprintf("Scheduled job placed %d order(s)", res.OrderedCount), false)
+		}
 		if r := a.state.Rules[chosen.rule.ListID]; r != nil && (a.CountEffectiveOrdersLocked(r.ListID, afterNow) >= normalizeListDailyLimit(r.AutomateDailyLimit) || a.state.AutomateListExhausted[r.ListID]) {
 			delete(a.state.PendingCarryOver, chosen.rule.ListID)
 		}
@@ -674,7 +802,7 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 	}
 
 	// 3. Reconcile Radarr: delete strictly tagged nexus-automate movies with !hasFile and no active queue/search/order.
-	if radarrCfg.Enabled && NormalizeArrURL(radarrCfg.URL) != "" && strings.TrimSpace(radarrCfg.APIKey) != "" {
+	if _, cd := a.serviceCooldownRemaining("radarr"); !cd && radarrCfg.Enabled && NormalizeArrURL(radarrCfg.URL) != "" && strings.TrimSpace(radarrCfg.APIKey) != "" {
 		_, nexusTagID, tagErr := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
 		if tagErr == nil && nexusTagID > 0 {
 			movies, movErr := a.fetchRadarrMoviesAll(ctx, trace, radarrCfg)
@@ -735,5 +863,270 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 
 	trace.Finish(fmt.Sprintf("Watchdog pass completed (reconciled=%d orphans_deleted=%d locks_cleared=%d)", report.ReconciledCount, report.OrphansDeleted, report.LocksCleared), nil)
 	return report, nil
+}
+
+// buildAutomate48hForecastLocked dynamically projects the upcoming 48 hours of Automate runs
+// from current quotas, rolling 24h order expiry times, carry-over status, priority ranking,
+// empirical timing archive estimates, Quiet Hours windows, and pending deletions.
+func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast {
+	cfg := normalizeAutomateGlobalConfig(a.state.AutomateConfig)
+	tzName := a.effectiveTimezoneLocked()
+	loc := resolveDateTimeLocation(tzName)
+	globalLimit := normalizeGlobalDailyLimit(a.state.Radarr.GlobalDailyMovieLimit)
+	disableGlobalQuota := a.isDisableGlobalQuotaLocked()
+
+	metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
+	for _, cl := range a.state.CachedLists {
+		metaMap[cl.ID] = cl
+	}
+
+	pendingDeletesByList := make(map[int]int)
+	autoCfg := normalizeAutomateGlobalConfig(a.state.AutomateConfig)
+	horizonEnd := now.UTC().Add(48 * time.Hour)
+	for _, ord := range a.state.AutomateOrders {
+		if strings.EqualFold(ord.Status, AutomateOrderStatusPendingDelete) {
+			pendingDeletesByList[ord.ListID]++
+			continue
+		}
+		if autoCfg.UnwatchedExpireDays > 0 && isAutomateOrderCompleteStatus(ord.Status) {
+			if deliv, okD := parseFlexTime(ord.DeliveredAt); okD {
+				expAt := deliv.UTC().Add(time.Duration(autoCfg.UnwatchedExpireDays) * 24 * time.Hour)
+				if !expAt.After(horizonEnd) {
+					pendingDeletesByList[ord.ListID]++
+				}
+			}
+		}
+	}
+
+	type simList struct {
+		listID      int
+		automateID  int
+		title       string
+		dailyLimit  int
+		priority    int
+		carryOver   bool
+		engagement  int
+		perTitleSec float64
+		usedTimes   []time.Time
+		pendingDel  int
+	}
+	var simLists []simList
+	totalDemand := 0
+	for _, r := range a.state.Rules {
+		if r == nil || !r.AutomateEnabled || !r.AutomateConfigured {
+			continue
+		}
+		dl := normalizeListDailyLimit(r.AutomateDailyLimit)
+		totalDemand += dl
+		title, _, _ := resolveAutomateRuleTitle(r, metaMap)
+		eng, pendCnt := a.computeListEngagementScoreLocked(r, now)
+		if pendingDeletesByList[r.ListID] > pendCnt {
+			pendCnt = pendingDeletesByList[r.ListID]
+		}
+		simLists = append(simLists, simList{
+			listID:      r.ListID,
+			automateID:  r.AutomateID,
+			title:       title,
+			dailyLimit:  dl,
+			priority:    normalizeAutomatePriority(r.AutomatePriority),
+			carryOver:   a.state.PendingCarryOver[r.ListID],
+			engagement:  eng,
+			perTitleSec: a.blendedSecondsPerTitleLocked(r.ListID),
+			usedTimes:   a.recentListAutomateOrderTimesLocked(r.ListID, now),
+			pendingDel:  pendCnt,
+		})
+	}
+
+	forecast := AutomateJobForecast{
+		GeneratedAt:       now.UTC().Format(time.RFC3339),
+		TotalDemandPerDay: totalDemand,
+		GlobalDailyLimit:  globalLimit,
+		FairShareActive:   !disableGlobalQuota && totalDemand > globalLimit && len(simLists) > 1,
+		Jobs:              []AutomateJobForecastItem{},
+	}
+	if len(simLists) == 0 {
+		return forecast
+	}
+
+	sort.Slice(simLists, func(i, j int) bool {
+		if simLists[i].carryOver != simLists[j].carryOver {
+			return simLists[i].carryOver
+		}
+		if simLists[i].priority != simLists[j].priority {
+			return simLists[i].priority > simLists[j].priority
+		}
+		if (simLists[i].pendingDel > 0) != (simLists[j].pendingDel > 0) {
+			return simLists[i].pendingDel > 0
+		}
+		if simLists[i].engagement != simLists[j].engagement {
+			return simLists[i].engagement > simLists[j].engagement
+		}
+		return simLists[i].automateID < simLists[j].automateID
+	})
+
+	globalTimes := a.recentGlobalAutomateOrderTimesLocked("movie", now)
+	cursor := now.UTC()
+	if nextElig, ok := parseFlexTime(a.state.AutomatePacer.NextListEligibleAt); ok && nextElig.After(cursor) {
+		cursor = nextElig.UTC()
+	}
+	cursor = advancePastQuietHoursInTZ(cursor, cfg, tzName)
+
+	countWindow := func(times []time.Time, at time.Time) (int, time.Time) {
+		cutoff := at.Add(-automateQuotaWindow)
+		cnt := 0
+		var oldest time.Time
+		for _, ts := range times {
+			if !ts.Before(cutoff) {
+				if cnt == 0 || ts.Before(oldest) {
+					oldest = ts
+				}
+				cnt++
+			}
+		}
+		return cnt, oldest
+	}
+
+	const maxForecastJobs = 24
+	for len(forecast.Jobs) < maxForecastJobs && cursor.Before(horizonEnd) {
+		cursor = advancePastQuietHoursInTZ(cursor, cfg, tzName)
+		if !cursor.Before(horizonEnd) {
+			break
+		}
+
+		globalUsedAt, oldestGlobal := countWindow(globalTimes, cursor)
+		globalRem := globalLimit - globalUsedAt
+		if disableGlobalQuota {
+			globalRem = 100
+		}
+		if !disableGlobalQuota && globalRem <= 0 {
+			if oldestGlobal.IsZero() {
+				break
+			}
+			nextAt := advancePastQuietHoursInTZ(oldestGlobal.Add(automateQuotaWindow+1*time.Minute), cfg, tzName)
+			if !nextAt.After(cursor) {
+				nextAt = cursor.Add(15 * time.Minute)
+			}
+			cursor = nextAt
+			continue
+		}
+
+		// Pick highest-ranked list with remaining list quota at `cursor`.
+		pickedIdx := -1
+		listRem := 0
+		var soonestListUnlock time.Time
+		readyCount := 0
+		readyWeight := 0
+		demandReady := 0
+		for idx := range simLists {
+			usedL, oldestL := countWindow(simLists[idx].usedTimes, cursor)
+			remL := simLists[idx].dailyLimit - usedL
+			if remL > 0 {
+				readyCount++
+				readyWeight += simLists[idx].priority
+				demandReady += remL
+				if pickedIdx < 0 {
+					pickedIdx = idx
+					listRem = remL
+				}
+			} else if !oldestL.IsZero() {
+				u := oldestL.Add(automateQuotaWindow + 1*time.Minute)
+				if soonestListUnlock.IsZero() || u.Before(soonestListUnlock) {
+					soonestListUnlock = u
+				}
+			}
+		}
+
+		if pickedIdx < 0 {
+			if soonestListUnlock.IsZero() {
+				break
+			}
+			nextAt := advancePastQuietHoursInTZ(soonestListUnlock, cfg, tzName)
+			if !nextAt.After(cursor) {
+				nextAt = cursor.Add(15 * time.Minute)
+			}
+			cursor = nextAt
+			continue
+		}
+
+		sl := &simLists[pickedIdx]
+		estDl := listRem
+		if !disableGlobalQuota && globalRem < estDl {
+			estDl = globalRem
+		}
+		if !disableGlobalQuota && readyCount > 1 && demandReady > globalRem && globalRem > 0 {
+			fair := (globalRem*sl.priority + readyWeight - 1) / readyWeight
+			room := globalRem - (readyCount - 1)
+			if room < 1 {
+				room = 1
+			}
+			if fair > room {
+				fair = room
+			}
+			if fair < 1 {
+				fair = 1
+			}
+			if fair < estDl {
+				estDl = fair
+			}
+		}
+
+		estDurSec := float64(estDl) * sl.perTitleSec
+		reason := ""
+		if cfg.PauseEnabled {
+			qhActive, nextQStart, _ := computeQuietHoursBoundsInTZ(cursor, cfg, tzName)
+			if !qhActive && !nextQStart.IsZero() && nextQStart.After(cursor) {
+				remBeforeQ := nextQStart.Sub(cursor).Seconds()
+				if estDurSec > remBeforeQ {
+					// Deferred past Quiet Hours unless smaller pass fits
+					nextOpen := advancePastQuietHoursInTZ(nextQStart, cfg, tzName)
+					cursor = nextOpen
+					reason = fmt.Sprintf("Deferred until %s (Quiet Hours approaching)", nextOpen.In(loc).Format("15:04"))
+					// Still continue projecting at nextOpen cleanly!
+				} else if remBeforeQ < 3*3600 {
+					reason = fmt.Sprintf("Scheduled before %s Quiet Hours", nextQStart.In(loc).Format("15:04"))
+				}
+			}
+		}
+		if reason == "" {
+			if sl.carryOver && len(forecast.Jobs) == 0 {
+				reason = "Prioritized carry-over"
+			} else if globalUsedAt > 0 && len(globalTimes) > 0 && cursor.After(now.UTC().Add(15*time.Minute)) {
+				reason = "Quota slot unlocks from previous 24h run"
+			} else if forecast.FairShareActive {
+				reason = fmt.Sprintf("Fair-share allocation (%d/%d/day cap)", estDl, sl.dailyLimit)
+			} else if sl.pendingDel > 0 {
+				reason = fmt.Sprintf("%d title(s) pending watched/expiry cleanup", sl.pendingDel)
+			}
+		}
+
+		item := AutomateJobForecastItem{
+			ListID:               sl.listID,
+			AutomateID:           sl.automateID,
+			ListName:             sl.title,
+			ScheduledAt:          cursor.UTC().Format(time.RFC3339),
+			Priority:             sl.priority,
+			CarryOver:            sl.carryOver,
+			EstimatedDownloads:   estDl,
+			PendingDeletions:     sl.pendingDel,
+			EstimatedDurationSec: estDurSec,
+			Reason:               reason,
+		}
+		forecast.Jobs = append(forecast.Jobs, item)
+
+		// Advance simulated quota usage and clock cleanly to project distinct future runs.
+		for k := 0; k < estDl; k++ {
+			sl.usedTimes = append(sl.usedTimes, cursor)
+			globalTimes = append(globalTimes, cursor)
+		}
+		sl.carryOver = false
+		gap := computeAdaptivePacerGapInTZ(cursor, cfg, readyCount, estDurSec, tzName)
+		cursor = cursor.Add(gap)
+	}
+
+	if len(forecast.Jobs) > 0 {
+		first := forecast.Jobs[0]
+		forecast.NextJob = &first
+	}
+	return forecast
 }
 

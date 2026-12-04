@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.nexus",
-  "version": "1.5.0-beta.8",
+  "version": "1.5.0-beta.9",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -353,6 +353,14 @@
             "id": "automate-run-post",
             "method": "POST",
             "path": "/api/automate/run",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "automate-jobs-forecast-get",
+            "method": "GET",
+            "path": "/api/automate/jobs/forecast",
             "access": "admin",
             "navigable": false,
             "static_asset": false
@@ -819,6 +827,14 @@
       "id": "automate-run-post",
       "method": "POST",
       "path": "/api/automate/run",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-jobs-forecast-get",
+      "method": "GET",
+      "path": "/api/automate/jobs/forecast",
       "access": "admin",
       "navigable": false,
       "static_asset": false

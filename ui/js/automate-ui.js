@@ -9,7 +9,7 @@ function updateAutomateLabTabVisibility() {
     histLabPill.classList.toggle("hidden", !debugSim);
   }
   if (!debugSim && activeAutomateSubTab === "lab") {
-    activeAutomateSubTab = "lists";
+    activeAutomateSubTab = "overview";
   }
   if (!debugSim && activeAutomateHistoryFilter === "simulated") {
     activeAutomateHistoryFilter = "all";
@@ -20,14 +20,18 @@ function updateAutomateLabTabVisibility() {
 
 function switchAutomateSubTab(subTab) {
   const debugSim = isDebugSimulateEnabled();
-  const allowed = debugSim ? ["lists", "servers", "config", "history", "lab"] : ["lists", "servers", "config", "history"];
-  activeAutomateSubTab = allowed.includes(subTab) ? subTab : "lists";
+  const normalized = subTab === "config" ? "overview" : subTab;
+  const allowed = debugSim
+    ? ["overview", "jobs", "lists", "servers", "history", "lab"]
+    : ["overview", "jobs", "lists", "servers", "history"];
+  activeAutomateSubTab = allowed.includes(normalized) ? normalized : "overview";
   updateAutomateLabTabVisibility();
 
   const tabPairs = [
+    ["overview", "automateSubTabOverview", "automateOverviewPane"],
+    ["jobs", "automateSubTabJobs", "automateJobsPane"],
     ["lists", "automateSubTabLists", "automateListsPane"],
     ["servers", "automateSubTabServers", "automateServersPane"],
-    ["config", "automateSubTabConfig", "automateConfigPane"],
     ["history", "automateSubTabHistory", "automateHistoryPane"],
     ["lab", "automateSubTabLab", "automateLabPane"]
   ];
@@ -38,9 +42,13 @@ function switchAutomateSubTab(subTab) {
     document.getElementById(paneId)?.classList.toggle("hidden", !act);
   }
 
-  if (activeAutomateSubTab === "lists") {
+  if (activeAutomateSubTab === "overview") {
+    populateOverviewUI();
+  } else if (activeAutomateSubTab === "jobs") {
+    renderAutomateJobsTab();
+  } else if (activeAutomateSubTab === "lists") {
     renderAutomateListsTab();
-  } else if (activeAutomateSubTab === "servers" || activeAutomateSubTab === "config") {
+  } else if (activeAutomateSubTab === "servers") {
     populateArrConfigUI();
   } else if (activeAutomateSubTab === "history") {
     renderAutomateHistoryTab();
@@ -185,7 +193,10 @@ function updateArrStatusDisplay(kind, probe, errorText = "") {
       detail.classList.add("err");
     } else if (probe && probe.connected) {
       const tagState = probe.has_nexus_tag ? t("arrTagFound") : t("arrTagWillApply");
-      detail.textContent = tagState;
+      const updateMsg = (probe.update_available && probe.latest_version)
+        ? ` · ${t("arrUpdateAvailable", { version: probe.latest_version })}`
+        : "";
+      detail.textContent = `${tagState}${updateMsg}`;
       detail.classList.add("ok");
     } else {
       detail.textContent = "";
@@ -193,15 +204,274 @@ function updateArrStatusDisplay(kind, probe, errorText = "") {
   }
 }
 
-function populateGlobalLimitSelect(selectId, selectedVal) {
-  const sel = document.getElementById(selectId);
-  if (!sel) return;
-  const val = Math.max(1, Math.min(25, Number(selectedVal || 10) || 10));
-  const opts = [];
-  for (let i = 1; i <= 25; i++) {
-    opts.push(`<option value="${i}" ${i === val ? "selected" : ""}>${i}</option>`);
+let overviewLimitSaveTimer = null;
+let overviewMinDiskSaveTimer = null;
+
+function getOverviewDraftGlobalLimit() {
+  const el = document.getElementById("overviewGlobalLimitRange");
+  if (el && el.value !== "") {
+    return Math.max(1, Math.min(100, Math.round(Number(el.value) || 10)));
   }
-  sel.innerHTML = opts.join("");
+  return Math.max(1, Math.min(100, Math.round(Number(state?.radarr?.global_daily_movie_limit || 10) || 10)));
+}
+
+function getOverviewDraftMinDiskGB() {
+  const el = document.getElementById("overviewMinDiskInput");
+  if (el && el.value !== "") {
+    return Math.max(0, Math.round(Number(el.value) || 0));
+  }
+  const saved = state?.automate_config?.min_free_disk_gb;
+  return typeof saved === "number" ? Math.max(0, Math.round(saved)) : 100;
+}
+
+function syncOverviewCapacityUI(limitVal, minDiskVal) {
+  const lim = Math.max(1, Math.min(100, Math.round(Number(limitVal || 10) || 10)));
+  const rangeEl = document.getElementById("overviewGlobalLimitRange");
+  if (rangeEl) rangeEl.value = String(lim);
+  const valEl = document.getElementById("overviewGlobalLimitVal");
+  if (valEl) valEl.textContent = t("overviewDailyLimitUnit", { count: lim });
+
+  const presetMap = {
+    btnCapPresetLight: 5,
+    btnCapPresetBalanced: 15,
+    btnCapPresetRelaxed: 30,
+    btnCapPresetFull: 60
+  };
+  for (const [id, v] of Object.entries(presetMap)) {
+    document.getElementById(id)?.classList.toggle("active", lim === v);
+  }
+
+  if (minDiskVal !== undefined) {
+    const minEl = document.getElementById("overviewMinDiskInput");
+    if (minEl) minEl.value = String(Math.max(0, Math.round(Number(minDiskVal) || 0)));
+  }
+}
+
+function applyCapacityPreset(val) {
+  const lim = Math.max(1, Math.min(100, Math.round(Number(val) || 15)));
+  syncOverviewCapacityUI(lim);
+  renderAutomateOverviewForecast();
+  saveOverviewGlobalConfig();
+}
+
+function onOverviewGlobalLimitInput(val) {
+  const lim = Math.max(1, Math.min(100, Math.round(Number(val) || 10)));
+  syncOverviewCapacityUI(lim);
+  renderAutomateOverviewForecast();
+}
+
+function commitOverviewGlobalLimit(val) {
+  const lim = Math.max(1, Math.min(100, Math.round(Number(val) || 10)));
+  syncOverviewCapacityUI(lim);
+  renderAutomateOverviewForecast();
+  saveOverviewGlobalConfig();
+}
+
+function onOverviewMinDiskInput() {
+  renderAutomateOverviewForecast();
+  if (overviewMinDiskSaveTimer) clearTimeout(overviewMinDiskSaveTimer);
+  overviewMinDiskSaveTimer = setTimeout(() => {
+    overviewMinDiskSaveTimer = null;
+    saveOverviewGlobalConfig();
+  }, 600);
+}
+
+async function saveOverviewGlobalConfig() {
+  if (overviewLimitSaveTimer) {
+    clearTimeout(overviewLimitSaveTimer);
+    overviewLimitSaveTimer = null;
+  }
+  if (overviewMinDiskSaveTimer) {
+    clearTimeout(overviewMinDiskSaveTimer);
+    overviewMinDiskSaveTimer = null;
+  }
+  const lim = getOverviewDraftGlobalLimit();
+  const minGB = getOverviewDraftMinDiskGB();
+  try {
+    const res = await apiFetch("api/automate/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        radarr: { global_daily_movie_limit: lim },
+        automate_config: { min_free_disk_gb: minGB, global_daily_movie_limit: lim }
+      })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (data?.radarr) state.radarr = data.radarr;
+    if (data?.automate_config) state.automate_config = data.automate_config;
+    if (data?.automate_job_forecast) state.automate_job_forecast = data.automate_job_forecast;
+    state.automate_global_movie_quota_limit = Number(data?.radarr?.global_daily_movie_limit || lim);
+    syncOverviewCapacityUI(state.automate_global_movie_quota_limit, state?.automate_config?.min_free_disk_gb);
+    renderAutomateOverviewForecast();
+    renderAutomateGlobalQuotaBadge();
+    if (activeAutomateSubTab === "jobs") {
+      renderAutomateJobsTab();
+    }
+    showSavedPill("masterSavedPill");
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
+function renderAutomateOverviewForecast() {
+  const box = document.getElementById("automateOverviewForecastBox");
+  if (!box) return;
+
+  const lim = getOverviewDraftGlobalLimit();
+  const minDiskGB = getOverviewDraftMinDiskGB();
+  const qChk = document.getElementById("quietHoursEnabledChk");
+  const pauseEnabled = qChk ? Boolean(qChk.checked) : Boolean(state?.automate_config?.pause_enabled);
+  const resolvedQH = resolveQuietHoursParams(state?.automate_config);
+  const durSel = document.getElementById("quietHoursDurationSelect");
+  const pauseHours = pauseEnabled ? Math.max(0, Number(durSel && durSel.value ? durSel.value : resolvedQH.durationHours)) : 0;
+  const activeHours = Math.max(1, 24 - pauseHours);
+
+  const rules = Object.values(state?.rules || {});
+  const activeLists = rules.filter(r => r && r.automate_enabled && r.automate_configured);
+  const enabledLists = rules.filter(r => r && r.automate_enabled);
+  const runtimeMap = state?.automate_list_runtime || {};
+
+  let totalListDemand = 0;
+  let estDailySeconds = 0;
+  const stats = state?.automate_stats || {};
+  const fallbackPerTitleSec = Math.max(45, Number(stats?.timing?.overall_avg_sec || 120));
+
+  for (const r of activeLists) {
+    const qty = Math.max(1, Math.min(10, Number(r.automate_daily_limit || 3) || 3));
+    totalListDemand += qty;
+    const rt = runtimeMap[r.list_id] || runtimeMap[String(r.list_id)] || {};
+    const perTitle = Number(rt.estimated_seconds_per_title || 0) > 0 ? Number(rt.estimated_seconds_per_title) : fallbackPerTitleSec;
+    estDailySeconds += Math.max(120, Math.round(qty * perTitle));
+  }
+
+  const globalDisabled = Boolean(isDebugSimulateEnabled() && state?.disable_global_quota);
+  const quotaRatioPct = globalDisabled
+    ? Math.min(100, totalListDemand > 0 ? 50 : 0)
+    : (lim > 0 ? Math.min(100, Math.round((totalListDemand / lim) * 100)) : 100);
+  const quotaOver = !globalDisabled && totalListDemand > lim;
+  const quotaTone = totalListDemand === 0 ? "" : (quotaOver ? "warn" : "ok");
+
+  const activeWindowSec = activeHours * 3600;
+  const runtimePct = activeWindowSec > 0 ? Math.min(100, Math.round((estDailySeconds / activeWindowSec) * 100)) : 100;
+  const runtimeTone = runtimePct > 85 ? "err" : (runtimePct > 60 ? "warn" : "ok");
+  const estDurLabel = estDailySeconds > 0 ? formatCompactDurationSec(estDailySeconds) : "0m";
+
+  const w7 = stats?.windows?.["7d"] || {};
+  const w7Ordered = Number(w7.ordered || 0);
+  const w7Delivered = Number(w7.delivered || 0);
+  const w7Watched = Number(w7.watched || 0);
+  const relRate = w7Ordered > 0 ? `${Math.round((w7Delivered / w7Ordered) * 100)}%` : "—";
+  const watchRate = w7Delivered > 0 ? `${Math.round((w7Watched / w7Delivered) * 100)}%` : "—";
+
+  const radProbe = getEffectiveArrProbe("radarr");
+  const sonProbe = getEffectiveArrProbe("sonarr");
+  const roots = Array.isArray(radProbe?.root_folders) ? radProbe.root_folders : [];
+  let minFreeAvailGB = null;
+  for (const rf of roots) {
+    const gb = Number(rf?.free_space_gb ?? (rf?.free_space_bytes ? rf.free_space_bytes / (1024 * 1024 * 1024) : NaN));
+    if (!Number.isNaN(gb) && gb >= 0) {
+      minFreeAvailGB = minFreeAvailGB === null ? gb : Math.min(minFreeAvailGB, gb);
+    }
+  }
+  const diskHeadroomOK = minFreeAvailGB === null || minFreeAvailGB >= minDiskGB;
+  const diskValTxt = minFreeAvailGB !== null ? `${minFreeAvailGB.toFixed(1)} GB` : "—";
+  const diskSubTxt = minDiskGB > 0
+    ? t("overviewForecastDiskGuardSub", { guard: minDiskGB })
+    : t("overviewForecastDiskGuardOff");
+
+  const siloStatus = state?.silo?.last_status || {};
+  const siloOk = Boolean(state?.silo?.has_api_key && state?.silo?.url && !siloStatus.last_error);
+  const radOk = Boolean(radProbe && radProbe.connected);
+  const sonOk = Boolean(sonProbe && sonProbe.connected);
+
+  const radLabel = radOk
+    ? (radProbe.update_available && radProbe.latest_version
+      ? `Radarr (${radProbe.version || "v3"} · ↑${radProbe.latest_version})`
+      : `Radarr (${radProbe.version || "v3"})`)
+    : t("overviewHealthRadarrOffline");
+  const sonLabel = state?.sonarr?.has_api_key
+    ? (sonOk ? t("overviewHealthSonarrPaused") : t("overviewHealthSonarrPaused"))
+    : t("overviewHealthSonarrNotSet");
+  const siloLabel = siloOk ? t("overviewHealthSiloOk") : t("overviewHealthSiloWarn");
+
+  let advice = t("overviewAdviceBalanced");
+  if (!radOk) {
+    advice = t("overviewAdviceNoRadarr");
+  } else if (minFreeAvailGB !== null && minFreeAvailGB < minDiskGB) {
+    advice = t("overviewAdviceDiskBlocked", { free: minFreeAvailGB.toFixed(1), guard: minDiskGB });
+  } else if (enabledLists.length === 0) {
+    advice = t("overviewAdviceNoLists");
+  } else if (activeLists.length < enabledLists.length) {
+    advice = t("overviewAdvicePendingSetup", { count: enabledLists.length - activeLists.length });
+  } else if (quotaOver) {
+    advice = t("overviewAdviceFairShare", { demand: totalListDemand, cap: lim });
+  } else if (runtimePct > 85) {
+    advice = t("overviewAdviceTightWindow", { hours: activeHours });
+  }
+
+  box.innerHTML = `
+    <div class="automate-forecast-head">
+      <h4 class="automate-forecast-title">${escapeHtml(t("overviewForecastTitle"))}</h4>
+      <div class="automate-forecast-badges">
+        <span class="automate-forecast-health-pill ${siloOk ? "ok" : "warn"}">${escapeHtml(siloLabel)}</span>
+        <span class="automate-forecast-health-pill ${radOk ? (radProbe?.update_available ? "warn" : "ok") : "err"}">${escapeHtml(radLabel)}</span>
+        <span class="automate-forecast-health-pill">${escapeHtml(sonLabel)}</span>
+      </div>
+    </div>
+    <div class="automate-forecast-grid">
+      <div class="automate-forecast-metric">
+        <span class="automate-forecast-metric-label">${escapeHtml(t("overviewForecastQuotaLbl"))}</span>
+        <span class="automate-forecast-metric-val">${escapeHtml(globalDisabled ? `${totalListDemand} / ∞` : `${totalListDemand} / ${lim}`)}</span>
+        <div class="automate-forecast-bar-track"><div class="automate-forecast-bar-fill ${quotaTone}" style="width:${quotaRatioPct}%"></div></div>
+        <span class="automate-forecast-metric-sub">${escapeHtml(t("overviewForecastListsActive", { active: activeLists.length, enabled: enabledLists.length }))}</span>
+      </div>
+      <div class="automate-forecast-metric">
+        <span class="automate-forecast-metric-label">${escapeHtml(t("overviewForecastRuntimeLbl"))}</span>
+        <span class="automate-forecast-metric-val">${escapeHtml(t("overviewForecastRuntimeVal", { est: estDurLabel, hours: activeHours }))}</span>
+        <div class="automate-forecast-bar-track"><div class="automate-forecast-bar-fill ${runtimeTone}" style="width:${runtimePct}%"></div></div>
+        <span class="automate-forecast-metric-sub">${escapeHtml(pauseEnabled ? t("overviewForecastWindowQuiet", { hours: pauseHours }) : t("overviewForecastWindowFull"))}</span>
+      </div>
+      <div class="automate-forecast-metric">
+        <span class="automate-forecast-metric-label">${escapeHtml(t("overviewForecastReliabilityLbl"))}</span>
+        <span class="automate-forecast-metric-val">${escapeHtml(`${relRate} / ${watchRate}`)}</span>
+        <span class="automate-forecast-metric-sub">${escapeHtml(t("overviewForecastReliabilitySub", { ordered: w7Ordered, delivered: w7Delivered }))}</span>
+      </div>
+      <div class="automate-forecast-metric">
+        <span class="automate-forecast-metric-label">${escapeHtml(t("overviewForecastDiskLbl"))}</span>
+        <span class="automate-forecast-metric-val">${escapeHtml(diskValTxt)}</span>
+        <span class="automate-forecast-metric-sub ${diskHeadroomOK ? "" : "err"}">${escapeHtml(diskSubTxt)}</span>
+      </div>
+    </div>
+    <div class="automate-forecast-advice">${escapeHtml(advice)}</div>
+  `;
+}
+
+function populateOverviewUI() {
+  const autoCfg = state?.automate_config || {};
+  const globalLim = Math.max(1, Math.min(100, Number(state?.radarr?.global_daily_movie_limit || state?.automate_global_movie_quota_limit || 10) || 10));
+  const minDiskGB = typeof autoCfg.min_free_disk_gb === "number" ? autoCfg.min_free_disk_gb : 100;
+  syncOverviewCapacityUI(globalLim, minDiskGB);
+
+  const qChk = document.getElementById("quietHoursEnabledChk");
+  if (qChk) qChk.checked = Boolean(autoCfg.pause_enabled);
+  const resolvedQH = resolveQuietHoursParams(autoCfg);
+  populateQuietHoursDropdowns(resolvedQH.startHour, resolvedQH.durationHours);
+  populateKeepExpireSelects(autoCfg.min_keep_days || 0, autoCfg.unwatched_expire_days || 0);
+
+  const ws = state?.automate_watched || {};
+  const wMode = document.getElementById("watchedModeSelect");
+  if (wMode) wMode.value = ws.mode || "admin_only";
+  populateGracePeriodSelectOptions();
+  const wGrace = document.getElementById("watchedGraceSelect");
+  if (wGrace) {
+    const mins = typeof ws.grace_period_minutes === "number"
+      ? ws.grace_period_minutes
+      : (typeof ws.grace_period_hours === "number" ? ws.grace_period_hours * 60 : 1440);
+    wGrace.value = String(mins);
+  }
+  onWatchedModeChange(ws.mode || "admin_only");
+  renderAutomateOverviewForecast();
 }
 
 function formatLocalHourLabel(hourInt) {
@@ -274,6 +544,7 @@ function updateQuietHoursResumeText() {
   resumeEl.textContent = enabled
     ? t("automateQuietResumesAt", { time: endLbl })
     : t("automateQuietOffSummary", { time: endLbl });
+  renderAutomateOverviewForecast();
 }
 
 function populateKeepExpireSelects(minKeepVal, expireVal) {
@@ -385,6 +656,7 @@ const lastSentArrApiKey = { radarr: "", sonarr: "" };
 
 function onQuietHoursControlChange() {
   updateQuietHoursResumeText();
+  renderAutomateOverviewForecast();
   saveAutomateQuietHoursConfig();
 }
 
@@ -408,7 +680,9 @@ async function saveAutomateQuietHoursConfig() {
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
     if (data?.automate_config) state.automate_config = data.automate_config;
+    if (data?.automate_job_forecast) state.automate_job_forecast = data.automate_job_forecast;
     updateQuietHoursResumeText();
+    renderAutomateOverviewForecast();
     renderAutomateToolbarStatusBadges();
     showSavedPill("masterSavedPill");
   } catch (e) {
@@ -417,6 +691,7 @@ async function saveAutomateQuietHoursConfig() {
 }
 
 function onKeepExpireControlChange() {
+  renderAutomateOverviewForecast();
   saveAutomateKeepExpireConfig();
 }
 
@@ -437,6 +712,8 @@ async function saveAutomateKeepExpireConfig() {
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
     if (data?.automate_config) state.automate_config = data.automate_config;
+    if (data?.automate_job_forecast) state.automate_job_forecast = data.automate_job_forecast;
+    renderAutomateOverviewForecast();
     showSavedPill("masterSavedPill");
   } catch (e) {
     setActionStatus(e.message || t("requestFailed"), "err", false);
@@ -444,6 +721,7 @@ async function saveAutomateKeepExpireConfig() {
 }
 
 function onWatchedControlChange() {
+  renderAutomateOverviewForecast();
   saveAutomateWatchedConfig();
 }
 
@@ -467,6 +745,7 @@ async function saveAutomateWatchedConfig() {
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
     if (data?.automate_watched) state.automate_watched = data.automate_watched;
+    renderAutomateOverviewForecast();
     showSavedPill("masterSavedPill");
   } catch (e) {
     setActionStatus(e.message || t("requestFailed"), "err", false);
@@ -492,12 +771,6 @@ function populateArrConfigUI() {
     }
     if (clrBtn) clrBtn.classList.toggle("hidden", !srv.has_api_key);
 
-    if (kind === "radarr") {
-      populateGlobalLimitSelect("radarrGlobalDailyLimitSelect", srv.global_daily_movie_limit || 10);
-    } else {
-      populateGlobalLimitSelect("sonarrGlobalDailyLimitSelect", srv.global_daily_show_limit || 10);
-    }
-
     const probe = getEffectiveArrProbe(kind);
     populateArrSelectOptions(kind, srv.default_quality_profile_id || 0, srv.default_root_folder || "");
     updateArrStatusDisplay(kind, probe, probe && !probe.connected ? (probe.error || "") : "");
@@ -506,29 +779,7 @@ function populateArrConfigUI() {
     }
   }
 
-  const autoCfg = state?.automate_config || {};
-  const minDiskEl = document.getElementById("radarrMinDiskInput");
-  if (minDiskEl) {
-    minDiskEl.value = typeof autoCfg.min_free_disk_gb === "number" ? autoCfg.min_free_disk_gb : 100;
-  }
-  const qChk = document.getElementById("quietHoursEnabledChk");
-  if (qChk) qChk.checked = Boolean(autoCfg.pause_enabled);
-  const resolvedQH = resolveQuietHoursParams(autoCfg);
-  populateQuietHoursDropdowns(resolvedQH.startHour, resolvedQH.durationHours);
-  populateKeepExpireSelects(autoCfg.min_keep_days || 0, autoCfg.unwatched_expire_days || 0);
-
-  const ws = state?.automate_watched || {};
-  const wMode = document.getElementById("watchedModeSelect");
-  if (wMode) wMode.value = ws.mode || "admin_only";
-  populateGracePeriodSelectOptions();
-  const wGrace = document.getElementById("watchedGraceSelect");
-  if (wGrace) {
-    const mins = typeof ws.grace_period_minutes === "number"
-      ? ws.grace_period_minutes
-      : (typeof ws.grace_period_hours === "number" ? ws.grace_period_hours * 60 : 1440);
-    wGrace.value = String(mins);
-  }
-  onWatchedModeChange(ws.mode || "admin_only");
+  populateOverviewUI();
 
   const disableCard = document.getElementById("automateDisableGlobalCard");
   const disableChk = document.getElementById("chkDisableGlobalQuota");
@@ -673,12 +924,9 @@ function flushArrConfigSave(kind) {
   const srv = (state && state[kind]) || {};
   const urlVal = (document.getElementById(`${kind}UrlInput`)?.value || "").trim();
   const keyVal = (document.getElementById(`${kind}ApiKeyInput`)?.value || "").trim();
-  const minDiskEl = document.getElementById("radarrMinDiskInput");
   const urlChanged = isValidArrURLDraft(urlVal) && urlVal !== String(srv.url || "").trim();
   const keyChanged = Boolean(keyVal) && keyVal !== lastSentArrApiKey[kind];
-  const diskChanged = kind === "radarr" && minDiskEl &&
-    Math.max(0, Math.round(Number(minDiskEl.value || 0) || 0)) !== Number(state?.automate_config?.min_free_disk_gb ?? 100);
-  if (urlChanged || keyChanged || diskChanged) {
+  if (urlChanged || keyChanged) {
     saveArrConfig(kind, { shouldProbe: urlChanged || keyChanged, preserveInputs: true });
   }
 }
@@ -744,8 +992,6 @@ async function saveArrConfig(kind, opts = {}) {
     const enEl = document.getElementById(`${kind}EnabledChk`);
     const profSel = document.getElementById(`${kind}DefaultProfileSelect`);
     const rootSel = document.getElementById(`${kind}DefaultRootSelect`);
-    const globalLimitEl = document.getElementById(kind === "sonarr" ? "sonarrGlobalDailyLimitSelect" : "radarrGlobalDailyLimitSelect");
-    const minDiskEl = document.getElementById("radarrMinDiskInput");
 
     const urlStr = (urlEl?.value || "").trim();
     if (!isValidArrURLDraft(urlStr)) {
@@ -760,14 +1006,6 @@ async function saveArrConfig(kind, opts = {}) {
       default_root_folder: (rootSel?.value || "").trim(),
       clear_api_key: Boolean(arrClearKeyFlags[kind])
     };
-    if (globalLimitEl) {
-      const lim = Math.max(1, Math.min(25, Number(globalLimitEl.value || 10) || 10));
-      if (kind === "sonarr") {
-        patch.global_daily_show_limit = lim;
-      } else {
-        patch.global_daily_movie_limit = lim;
-      }
-    }
     const typedKey = (keyEl?.value || "").trim();
     if (typedKey) {
       patch.api_key = typedKey;
@@ -777,10 +1015,6 @@ async function saveArrConfig(kind, opts = {}) {
 
     const body = {};
     body[kind] = patch;
-    if (kind === "radarr" && minDiskEl) {
-      const minGB = Math.max(0, Math.round(Number(minDiskEl.value || 0) || 0));
-      body.automate_config = { min_free_disk_gb: minGB };
-    }
     const res = await apiFetch("api/automate/config", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -798,6 +1032,9 @@ async function saveArrConfig(kind, opts = {}) {
     }
     if (data?.automate_config) {
       state.automate_config = data.automate_config;
+    }
+    if (data?.automate_job_forecast) {
+      state.automate_job_forecast = data.automate_job_forecast;
     }
     if (kind === "radarr" && data?.radarr?.global_daily_movie_limit) {
       state.automate_global_movie_quota_limit = data.radarr.global_daily_movie_limit;
@@ -970,12 +1207,15 @@ async function runAutomateNow() {
     }
     if (!res.ok || (data && data.ok === false)) {
       const errMsg = (data && data.error) || raw || t("requestFailed");
+      renderAutomateJobsTab();
       renderAutomateListsTab();
       setActionStatus(errMsg, "err", false);
       return;
     }
     await loadState(false);
+    renderAutomateJobsTab();
     renderAutomateListsTab();
+    if (activeAutomateSubTab === "overview") renderAutomateOverviewForecast();
     const sum = data && (data.summary || data.last_automate_run);
     const ordered = Number(sum?.total_ordered || 0);
     const notice = String(data?.notice || sum?.notice || "").trim();
@@ -994,6 +1234,7 @@ async function runAutomateNow() {
     setActionStatus(e.message || t("requestFailed"), "err", false);
   } finally {
     automateRunInFlight = false;
+    renderAutomateJobsTab();
     renderAutomateListsTab();
   }
 }
@@ -1335,19 +1576,11 @@ function stopAutomateLiveTimers() {
   syncUnifiedAutomatePolling();
 }
 
-function renderAutomateListsTab() {
-  const lists = state.lists || [];
+function renderAutomateJobsTab() {
   const rules = state.rules || {};
-  const listMap = new Map(lists.map(l => [l.id, l]));
   const activeRules = Object.values(rules)
     .filter(r => r && r.automate_enabled)
     .sort((a, b) => (Number(a.automate_id || 0) - Number(b.automate_id || 0)) || (a.list_id - b.list_id));
-
-  const maxLists = getAutomateMaxLists();
-  const summaryEl = document.getElementById("automateSlotsSummary");
-  if (summaryEl) {
-    summaryEl.textContent = t("automateSlotsActiveCount", { used: activeRules.length, max: maxLists });
-  }
 
   renderAutomateGlobalQuotaBadge();
   renderAutomateToolbarStatusBadges();
@@ -1358,11 +1591,35 @@ function renderAutomateListsTab() {
     sonarrNote.textContent = t("automateSonarrPausedNote");
   }
 
+  const forecast = state?.automate_job_forecast || {};
+  const jobs = Array.isArray(forecast.jobs) ? forecast.jobs : [];
+  const nextJob = forecast.next_job || jobs[0] || null;
+  const heroTitleEl = document.getElementById("automateNextJobTitle");
+  const heroSubEl = document.getElementById("automateNextJobSub");
   const nextRunEl = document.getElementById("automateNextRunInfo");
+  const pacer = state?.automate_pacer || {};
+
+  if (heroTitleEl) {
+    heroTitleEl.textContent = nextJob
+      ? `${t("automateNextJobLbl")} ${nextJob.list_id ? `#${nextJob.automate_id || nextJob.list_id} · ` : ""}${nextJob.list_name || "Automate"}`
+      : t("automateNextJobTitle");
+  }
+  if (heroSubEl) {
+    if (nextJob) {
+      const reasonTxt = nextJob.reason ? ` · ${nextJob.reason}` : "";
+      const estDL = Number(nextJob.estimated_downloads ?? nextJob.planned_orders ?? 0);
+      const qtyTxt = estDL > 0
+        ? t("automateJobPlannedQty", { count: estDL })
+        : t("automateJobPlannedCheck");
+      heroSubEl.textContent = `${qtyTxt}${reasonTxt}`;
+    } else {
+      heroSubEl.textContent = t("automateJobsQueueEmpty");
+    }
+  }
   if (nextRunEl) {
-    const pacer = state.automate_pacer || {};
-    if (pacer.next_list_eligible_at) {
-      nextRunEl.textContent = `${t("automateNextRunLbl")} ${formatDateTime(pacer.next_list_eligible_at)}`;
+    const schedAt = nextJob?.scheduled_at || pacer.next_list_eligible_at;
+    if (schedAt) {
+      nextRunEl.textContent = `${t("automateNextRunLbl")} ${formatDateTime(schedAt)}`;
     } else {
       nextRunEl.textContent = t("automateNextRunPending");
     }
@@ -1377,7 +1634,59 @@ function renderAutomateListsTab() {
       : escapeHtml(t("automateRunNowBtn"));
   }
 
+  const queueEl = document.getElementById("automateJobsForecastList");
+  if (queueEl) {
+    if (jobs.length === 0) {
+      queueEl.innerHTML = `<div class="beta-delete-empty">${escapeHtml(t("automateJobsQueueEmpty"))}</div>`;
+    } else {
+      queueEl.innerHTML = jobs.map((job, idx) => {
+        const lid = Number(job.list_id || 0);
+        const aid = Number(job.automate_id || lid || idx + 1);
+        const isQuiet = Boolean(job.deferred_by_quiet_hours) || String(job.reason || "").toLowerCase().includes("quiet");
+        const qty = Number(job.estimated_downloads ?? job.planned_orders ?? 0);
+        const durSec = Number(job.estimated_duration_sec ?? job.estimated_duration_seconds ?? 0);
+        const durFmt = durSec > 0 ? formatCompactDurationSec(durSec) : "~1m";
+        const metaParts = [
+          qty > 0 ? t("automateJobPlannedQty", { count: qty }) : t("automateJobPlannedCheck"),
+          job.priority ? `${t("automatePriorityLbl")}: ${job.priority}` : "",
+          `${t("automateJobEstDurLbl")}: ${durFmt}`
+        ].filter(Boolean);
+        return `
+          <div class="automate-job-card ${isQuiet ? "quiet-deferred" : ""}">
+            <div class="automate-job-main">
+              <div class="automate-job-title-row">
+                <span class="automate-id-pill">#${aid}</span>
+                <span>${escapeHtml(job.list_name || (lid ? `List #${lid}` : "Automate"))}</span>
+                ${job.carry_over ? `<span class="badge automate-carry-badge">${escapeHtml(t("automateCarryOverBadge"))}</span>` : ""}
+                ${isQuiet ? `<span class="badge automate-quiet-badge">${escapeHtml(t("automateJobQuietDeferred"))}</span>` : ""}
+              </div>
+              <div class="automate-job-meta">${escapeHtml(metaParts.join(" · "))}${job.reason ? ` · ${escapeHtml(job.reason)}` : ""}</div>
+            </div>
+            <div class="automate-job-timing">
+              <strong>${escapeHtml(formatDateTime(job.scheduled_at))}</strong>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+  }
+
   renderAutomateLastRunSummary();
+}
+
+function renderAutomateListsTab() {
+  const lists = state.lists || [];
+  const rules = state.rules || {};
+  const listMap = new Map(lists.map(l => [l.id, l]));
+  const activeRules = Object.values(rules)
+    .filter(r => r && r.automate_enabled)
+    .sort((a, b) => (Number(a.automate_id || 0) - Number(b.automate_id || 0)) || (a.list_id - b.list_id));
+
+  const maxLists = getAutomateMaxLists();
+  const summaryEl = document.getElementById("automateSlotsSummary");
+  if (summaryEl) {
+    summaryEl.textContent = t("automateSlotsActiveCount", { used: activeRules.length, max: maxLists });
+  }
 
   const emptyEl = document.getElementById("automateListsEmpty");
   const gridEl = document.getElementById("automateListsContainer");
@@ -1518,11 +1827,10 @@ function setAutomateHistoryFilter(filter) {
   activeAutomateHistoryFilter = filter || "all";
   const btnMap = {
     all: "histFilterAll",
-    ordered: "histFilterOrdered",
-    replaced: "histFilterReplaced",
-    watched_cleanup: "histFilterWatched",
-    watchdog: "histFilterWatchdog",
-    errors: "histFilterErrors",
+    jobs: "histFilterJobs",
+    downloads: "histFilterDownloads",
+    cleanup: "histFilterCleanup",
+    system: "histFilterSystem",
     simulated: "histFilterLab"
   };
   for (const [key, id] of Object.entries(btnMap)) {
@@ -1583,29 +1891,35 @@ function populateRadarrProfileBuilder(probe, srv) {
   const minSel = document.getElementById("radarrProfileMinQuality");
   const maxSel = document.getElementById("radarrProfileMaxQuality");
   const copySel = document.getElementById("radarrProfileCopyFrom");
+  const upgChk = document.getElementById("radarrProfileAllowUpgrades");
+  const defChk = document.getElementById("radarrProfileSetDefault");
   const buildBtn = document.getElementById("btnBuildRadarrProfile");
   const names = getRadarrQualityOptionNames(probe);
+  const pb = (srv && srv.profile_builder) || {};
 
   if (minSel) {
     const curMin = minSel.value;
-    const defMin = (curMin && names.includes(curMin))
+    const savedMin = pb.min_quality && names.includes(pb.min_quality) ? pb.min_quality : "";
+    const defMin = savedMin || ((curMin && names.includes(curMin))
       ? curMin
-      : pickPreferredQualityOption(names, ["WEBDL-1080p", "WEB 1080p", "HDTV-1080p", "Bluray-1080p", "Bluray-720p"], Math.floor(names.length / 2));
+      : pickPreferredQualityOption(names, ["WEBDL-1080p", "WEB 1080p", "HDTV-1080p", "Bluray-1080p", "Bluray-720p"], Math.floor(names.length / 2)));
     minSel.innerHTML = names.map(n =>
       `<option value="${escapeHtml(n)}" ${n === defMin ? "selected" : ""}>${escapeHtml(n)}</option>`
     ).join("");
   }
   if (maxSel) {
     const curMax = maxSel.value;
-    const defMax = (curMax && names.includes(curMax))
+    const savedMax = pb.max_quality && names.includes(pb.max_quality) ? pb.max_quality : "";
+    const defMax = savedMax || ((curMax && names.includes(curMax))
       ? curMax
-      : pickPreferredQualityOption(names, ["Bluray-1080p", "Remux-1080p", "WEBDL-1080p", "Bluray-2160p"], names.length - 1);
+      : pickPreferredQualityOption(names, ["Bluray-1080p", "Remux-1080p", "WEBDL-1080p", "Bluray-2160p"], names.length - 1));
     maxSel.innerHTML = names.map(n =>
       `<option value="${escapeHtml(n)}" ${n === defMax ? "selected" : ""}>${escapeHtml(n)}</option>`
     ).join("");
   }
   if (copySel) {
-    const curCopy = String(copySel.value || "0");
+    const savedCopy = Number(pb.copy_from_profile_id || 0);
+    const curCopy = savedCopy > 0 ? String(savedCopy) : String(copySel.value || "0");
     const profiles = (probe && Array.isArray(probe.quality_profiles)) ? probe.quality_profiles : [];
     const opts = [`<option value="0">${escapeHtml(t("radarrProfileCopyNone"))}</option>`];
     for (const p of profiles) {
@@ -1613,6 +1927,12 @@ function populateRadarrProfileBuilder(probe, srv) {
       opts.push(`<option value="${Number(p.id)}" ${sel ? "selected" : ""}>${escapeHtml(p.name)}</option>`);
     }
     copySel.innerHTML = opts.join("");
+  }
+  if (upgChk && typeof pb.allow_upgrades === "boolean") {
+    upgChk.checked = pb.allow_upgrades;
+  }
+  if (defChk && typeof pb.set_as_default === "boolean") {
+    defChk.checked = pb.set_as_default;
   }
   if (buildBtn) {
     const hasConn = Boolean(srv && srv.has_api_key && srv.url);
@@ -1684,6 +2004,54 @@ async function buildNexusRadarrProfile() {
   }
 }
 
+function getHistoryCategoryForKind(kind) {
+  const k = String(kind || "").toLowerCase();
+  if (k === "run" || k === "job") return "jobs";
+  if (["ordered", "completed", "complete", "completed_unmatched", "replaced", "import_blocked_retry", "failed", "unavailable"].includes(k)) {
+    return "downloads";
+  }
+  if (["watched_cleanup", "expired", "deleted", "watchdog"].includes(k)) {
+    return "cleanup";
+  }
+  if (["quiet_hours", "cooldown", "blocked"].includes(k)) {
+    return "system";
+  }
+  return "other";
+}
+
+function getHistoryBadgeSpec(kind) {
+  const k = String(kind || "").toLowerCase();
+  const map = {
+    run: ["hist-badge-job", t("automateHistKindRun")],
+    job: ["hist-badge-job", t("automateHistKindJob")],
+    ordered: ["hist-badge-ordered", t("automateHistKindOrdered")],
+    completed: ["hist-badge-completed", t("automateHistKindCompleted")],
+    complete: ["hist-badge-completed", t("automateHistKindCompleted")],
+    completed_unmatched: ["hist-badge-system", t("automateHistKindUnmatched")],
+    replaced: ["hist-badge-system", t("automateHistKindReplaced")],
+    import_blocked_retry: ["hist-badge-system", t("automateHistKindRetry")],
+    watched_cleanup: ["hist-badge-cleanup", t("automateHistKindWatched")],
+    expired: ["hist-badge-cleanup", t("automateHistKindExpired")],
+    deleted: ["hist-badge-cleanup", t("automateHistKindDeleted")],
+    watchdog: ["hist-badge-cleanup", t("automateHistKindWatchdog")],
+    quiet_hours: ["hist-badge-system", t("automateHistKindQuietHours")],
+    cooldown: ["hist-badge-system", t("automateHistKindCooldown")],
+    blocked: ["hist-badge-error", t("automateHistKindBlocked")],
+    failed: ["hist-badge-error", t("automateHistKindFailed")],
+    unavailable: ["hist-badge-error", t("automateHistKindUnavailable")],
+    simulated: ["hist-badge-system", t("automateHistKindSimulated")]
+  };
+  return map[k] || ["", kind || "event"];
+}
+
+function cleanHistoryDetailText(ent) {
+  const rawDetail = String(ent.detail || "").trim();
+  if (!rawDetail || !ent.title) return rawDetail;
+  const titleClean = `${ent.title}${ent.year ? ` (${ent.year})` : ""}`.trim();
+  if (rawDetail === ent.title || rawDetail === titleClean) return "";
+  return rawDetail;
+}
+
 function renderAutomateHistoryTab() {
   const wrap = document.getElementById("automateHistoryTableWrap");
   if (!wrap) return;
@@ -1694,16 +2062,10 @@ function renderAutomateHistoryTab() {
       return false;
     }
     if (activeAutomateHistoryFilter === "all") return true;
-    if (activeAutomateHistoryFilter === "replaced") {
-      return ent.kind === "replaced" || ent.kind === "import_blocked_retry";
-    }
-    if (activeAutomateHistoryFilter === "errors") {
-      return ent.kind === "failed" || ent.kind === "unavailable" || ent.kind === "blocked";
-    }
     if (activeAutomateHistoryFilter === "simulated") {
       return Boolean(ent.simulated) || ent.kind === "simulated";
     }
-    return ent.kind === activeAutomateHistoryFilter;
+    return getHistoryCategoryForKind(ent.kind) === activeAutomateHistoryFilter;
   });
 
   if (filtered.length === 0) {
@@ -1714,13 +2076,15 @@ function renderAutomateHistoryTab() {
   const rowsHTML = filtered.map(ent => {
     const titleTxt = ent.title ? `${ent.title}${ent.year ? ` (${ent.year})` : ""}` : "—";
     const simBadge = ent.simulated ? ` <span class="badge beta-debug-pill">SIM</span>` : "";
+    const [badgeCls, badgeLabel] = getHistoryBadgeSpec(ent.kind);
+    const detailTxt = cleanHistoryDetailText(ent);
     return `
       <tr>
         <td>${escapeHtml(formatDateTime(ent.timestamp))}</td>
-        <td><span class="badge">${escapeHtml(ent.kind || "event")}</span>${simBadge}</td>
+        <td><span class="hist-badge ${escapeHtml(badgeCls)}">${escapeHtml(badgeLabel)}</span>${simBadge}</td>
         <td>${escapeHtml(ent.list_name || (ent.list_id ? `#${ent.list_id}` : "—"))}</td>
         <td>${escapeHtml(titleTxt)}</td>
-        <td>${escapeHtml(ent.detail || "")}</td>
+        <td>${escapeHtml(detailTxt)}</td>
       </tr>
     `;
   }).join("");
@@ -2111,14 +2475,22 @@ function openAutomateSetupModal(listId) {
   }
   setTextById("automateSetupQuotaPill", t("automateQuotaStatus", { used: quotaUsed, limit: dailyLimit }));
 
+  const srvDefault = mediaType === "show" ? (state?.sonarr || {}) : (state?.radarr || {});
+  const prefillProfileId = (!configured && !(Number(rule.automate_quality_profile_id || 0) > 0))
+    ? Number(srvDefault.default_quality_profile_id || 0)
+    : Number(rule.automate_quality_profile_id || 0);
+  const prefillRootFolder = (!configured && !String(rule.automate_root_folder || "").trim())
+    ? String(srvDefault.default_root_folder || "")
+    : String(rule.automate_root_folder || "");
+
   const getSel = document.getElementById("autoSetupGetMode");
   if (getSel) getSel.innerHTML = buildAutomateGetModeOptionsHTML(rule.automate_get_mode || "list_order");
   const mediaSel = document.getElementById("autoSetupMedia");
   if (mediaSel) mediaSel.innerHTML = buildAutomateMediaOptionsHTML(rule.automate_media || getDefaultAutomateMedia(meta));
   const profSel = document.getElementById("autoSetupProfile");
-  if (profSel) profSel.innerHTML = buildAutomateProfileOptionsHTML(mediaType, rule.automate_quality_profile_id || 0);
+  if (profSel) profSel.innerHTML = buildAutomateProfileOptionsHTML(mediaType, prefillProfileId);
   const rootSel = document.getElementById("autoSetupRoot");
-  if (rootSel) rootSel.innerHTML = buildAutomateRootOptionsHTML(mediaType, rule.automate_root_folder || "");
+  if (rootSel) rootSel.innerHTML = buildAutomateRootOptionsHTML(mediaType, prefillRootFolder);
   const limitIn = document.getElementById("autoSetupLimit");
   if (limitIn) limitIn.value = String(dailyLimit);
   const prioSel = document.getElementById("autoSetupPriority");

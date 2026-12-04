@@ -1718,3 +1718,410 @@ html.light .stats-table th {
   gap: 6px;
 }
 
+/* Automate v1.5.0-beta.9 Redesign: Overview Control Center & Live Forecast, Jobs Queue & Nice History */
+.automate-overview-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 1080px) {
+  .automate-overview-controls {
+    grid-template-columns: 1fr;
+  }
+}
+
+.automate-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+
+.automate-preset-btn {
+  flex: 1 1 auto;
+  min-width: 78px;
+  text-align: center;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.automate-preset-btn.active {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+
+.automate-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.automate-slider-head label {
+  margin: 0;
+}
+
+#overviewGlobalLimitRange {
+  width: 100%;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.automate-overview-forecast {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--secondary);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.automate-forecast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.automate-forecast-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.automate-forecast-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.automate-forecast-health-pill {
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-weight: 600;
+}
+
+.automate-forecast-health-pill.ok {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.12);
+  color: #4ade80;
+}
+
+.automate-forecast-health-pill.warn {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+}
+
+.automate-forecast-health-pill.err {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+}
+
+html.light .automate-forecast-health-pill.ok {
+  color: #15803d;
+}
+
+html.light .automate-forecast-health-pill.warn {
+  color: #b45309;
+}
+
+html.light .automate-forecast-health-pill.err {
+  color: #b91c1c;
+}
+
+.automate-forecast-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 920px) {
+  .automate-forecast-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .automate-forecast-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.automate-forecast-metric {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--card);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.automate-forecast-metric-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted-foreground);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.automate-forecast-metric-val {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.automate-forecast-metric-sub {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  line-height: 1.35;
+}
+
+.automate-forecast-bar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.automate-forecast-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #38bdf8;
+  transition: width 160ms ease;
+}
+
+.automate-forecast-bar-fill.ok {
+  background: #22c55e;
+}
+
+.automate-forecast-bar-fill.warn {
+  background: #f59e0b;
+}
+
+.automate-forecast-bar-fill.err {
+  background: #ef4444;
+}
+
+.automate-forecast-advice {
+  font-size: 12px;
+  color: var(--foreground);
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+
+/* Jobs Tab Hero & 48h Queue */
+.automate-next-job-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  background: rgba(250, 204, 21, 0.06);
+}
+
+.automate-next-job-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  flex: 1 1 320px;
+}
+
+.automate-next-job-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.automate-next-job-sub {
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+  line-height: 1.4;
+}
+
+.automate-next-run-meta {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.automate-run-now-btn {
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.automate-jobs-queue-card {
+  margin-bottom: 14px;
+}
+
+.automate-jobs-queue-head {
+  margin-bottom: 10px;
+}
+
+.automate-jobs-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.automate-job-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+}
+
+.automate-job-card.quiet-deferred {
+  border-color: rgba(168, 85, 247, 0.45);
+  background: rgba(168, 85, 247, 0.08);
+}
+
+.automate-job-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 200px;
+  flex: 1 1 260px;
+}
+
+.automate-job-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.automate-job-meta {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.automate-job-timing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.automate-lists-toolbar-minimal {
+  justify-content: flex-start;
+  margin-bottom: 10px;
+}
+
+/* Nice Activity History Journal Badges */
+.hist-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.hist-badge-job {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+}
+
+.hist-badge-ordered {
+  border-color: rgba(250, 204, 21, 0.5);
+  background: rgba(250, 204, 21, 0.14);
+  color: #facc15;
+}
+
+.hist-badge-completed {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+}
+
+.hist-badge-cleanup {
+  border-color: rgba(168, 85, 247, 0.45);
+  background: rgba(168, 85, 247, 0.14);
+  color: #c084fc;
+}
+
+.hist-badge-system {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+}
+
+.hist-badge-error {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+}
+
+html.light .hist-badge-job {
+  color: #0369a1;
+}
+
+html.light .hist-badge-ordered {
+  color: #a16207;
+}
+
+html.light .hist-badge-completed {
+  color: #15803d;
+}
+
+html.light .hist-badge-cleanup {
+  color: #7e22ce;
+}
+
+html.light .hist-badge-system {
+  color: #b45309;
+}
+
+html.light .hist-badge-error {
+  color: #b91c1c;
+}
+
+

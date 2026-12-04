@@ -1144,6 +1144,11 @@ html.light .badge.likes {
   background: rgba(245, 158, 11, 0.08);
 }
 
+.front-automate-run-row.tone-in_progress {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.10);
+}
+
 .front-automate-run-row.tone-error {
   border-color: rgba(239, 68, 68, 0.40);
   background: rgba(239, 68, 68, 0.09);
@@ -1162,6 +1167,10 @@ html.light .badge.likes {
 
 .front-run-dot.tone-warning {
   background: var(--warning);
+}
+
+.front-run-dot.tone-in_progress {
+  background: #38bdf8;
 }
 
 .front-run-dot.tone-error {

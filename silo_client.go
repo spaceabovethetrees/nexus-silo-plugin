@@ -16,6 +16,118 @@ import (
 	"unicode"
 )
 
+func isTransientContainerRestartErr(statusCode int, err error) bool {
+	if statusCode == http.StatusBadGateway || statusCode == http.StatusServiceUnavailable || statusCode == http.StatusGatewayTimeout {
+		return true
+	}
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "connection refused") ||
+		strings.Contains(low, "unexpected eof") ||
+		strings.Contains(low, "eof") ||
+		strings.Contains(low, "broken pipe") ||
+		strings.Contains(low, "connection reset") ||
+		strings.Contains(low, "timeout") ||
+		strings.Contains(low, "502") ||
+		strings.Contains(low, "503") ||
+		strings.Contains(low, "504")
+}
+
+func (a *App) enterServiceCooldown(service, reason string) time.Duration {
+	key := strings.ToLower(strings.TrimSpace(service))
+	if key == "" {
+		return 0
+	}
+	now := time.Now().UTC()
+	a.serviceCooldownMu.Lock()
+	if a.serviceCooldownUntil == nil {
+		a.serviceCooldownUntil = make(map[string]time.Time)
+	}
+	if a.serviceCooldownStrikes == nil {
+		a.serviceCooldownStrikes = make(map[string]int)
+	}
+	prevUntil := a.serviceCooldownUntil[key]
+	strikes := a.serviceCooldownStrikes[key] + 1
+	a.serviceCooldownStrikes[key] = strikes
+	dur := 45 * time.Second
+	if strikes == 2 {
+		dur = 90 * time.Second
+	} else if strikes >= 3 {
+		dur = 2 * time.Minute
+	}
+	until := now.Add(dur)
+	a.serviceCooldownUntil[key] = until
+	enteredFresh := prevUntil.IsZero() || !prevUntil.After(now)
+	a.serviceCooldownMu.Unlock()
+
+	if enteredFresh {
+		svcLabel := strings.ToUpper(key[:1]) + key[1:]
+		msg := fmt.Sprintf("Server cooldown — %s unreachable/restarting, pausing %ds", svcLabel, int(dur.Seconds()))
+		a.writeLog("WARN", "AUTOMATE", msg, strings.TrimSpace(reason))
+		a.mu.Lock()
+		a.appendAutomateHistoryLocked(a.nowUTCLocked(), "cooldown", 0, svcLabel, "", 0, 0, msg, false)
+		a.mu.Unlock()
+	}
+	return dur
+}
+
+func (a *App) clearServiceCooldown(service string) {
+	key := strings.ToLower(strings.TrimSpace(service))
+	if key == "" {
+		return
+	}
+	a.serviceCooldownMu.Lock()
+	defer a.serviceCooldownMu.Unlock()
+	delete(a.serviceCooldownUntil, key)
+	delete(a.serviceCooldownStrikes, key)
+}
+
+func (a *App) serviceCooldownRemaining(service string) (time.Duration, bool) {
+	key := strings.ToLower(strings.TrimSpace(service))
+	if key == "" {
+		return 0, false
+	}
+	now := time.Now().UTC()
+	a.serviceCooldownMu.Lock()
+	defer a.serviceCooldownMu.Unlock()
+	if until, ok := a.serviceCooldownUntil[key]; ok && until.After(now) {
+		return until.Sub(now), true
+	}
+	return 0, false
+}
+
+func parseSiloRetryAfter(hdr string, attempt int) time.Duration {
+	if s := strings.TrimSpace(hdr); s != "" {
+		if secs, err := strconv.Atoi(s); err == nil {
+			if secs <= 0 {
+				return 0
+			}
+			d := time.Duration(secs) * time.Second
+			if d > 15*time.Second {
+				d = 15 * time.Second
+			}
+			return d
+		}
+		if t, err := http.ParseTime(s); err == nil {
+			d := time.Until(t)
+			if d <= 0 {
+				return 0
+			}
+			if d > 15*time.Second {
+				return 15 * time.Second
+			}
+			return d
+		}
+	}
+	backoffs := []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second}
+	if attempt >= 0 && attempt < len(backoffs) {
+		return backoffs[attempt]
+	}
+	return 4 * time.Second
+}
+
 func (a *App) siloRequest(ctx context.Context, method, path string, body any, headers map[string]string) ([]byte, int, error) {
 	return a.siloRequestWithTrace(ctx, nil, method, path, body, headers)
 }
@@ -37,56 +149,91 @@ func (a *App) siloRequestWithTrace(ctx context.Context, trace *RunTrace, method,
 		return nil, 0, fmt.Errorf("Silo Admin API key is missing in plugin settings")
 	}
 
-	var rdr io.Reader
+	var bodyBytes []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, 0, err
 		}
-		rdr = bytes.NewReader(b)
+		bodyBytes = b
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, rdr)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
+	const max429Retries = 3
+	for attempt := 0; attempt <= max429Retries; attempt++ {
+		var rdr io.Reader
+		if bodyBytes != nil {
+			rdr = bytes.NewReader(bodyBytes)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, baseURL+path, rdr)
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		if bodyBytes != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
 
-	callStart := time.Now()
-	resp, err := a.siloCli.Do(req)
-	durMs := time.Since(callStart).Milliseconds()
-	if err != nil {
+		callStart := time.Now()
+		resp, err := a.siloCli.Do(req)
+		durMs := time.Since(callStart).Milliseconds()
+		if err != nil {
+			if trace != nil {
+				trace.APICall("SILO", method, path, 0, durMs, err)
+			}
+			if isTransientContainerRestartErr(0, err) {
+				a.enterServiceCooldown("silo", err.Error())
+			}
+			return nil, 0, err
+		}
+
+		respBytes, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			if trace != nil {
+				trace.APICall("SILO", method, path, resp.StatusCode, durMs, readErr)
+			}
+			if isTransientContainerRestartErr(resp.StatusCode, readErr) {
+				a.enterServiceCooldown("silo", readErr.Error())
+			}
+			return nil, resp.StatusCode, readErr
+		}
+
+		if resp.StatusCode == http.StatusTooManyRequests && attempt < max429Retries {
+			waitDur := parseSiloRetryAfter(resp.Header.Get("Retry-After"), attempt)
+			a.writeLog("WARN", "SILO", fmt.Sprintf("Silo HTTP 429 on %s %s; backing off %s (%d/%d)", method, path, waitDur, attempt+1, max429Retries), "")
+			if waitDur > 0 {
+				timer := time.NewTimer(waitDur)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return respBytes, resp.StatusCode, ctx.Err()
+				case <-timer.C:
+				}
+			}
+			continue
+		}
+
+		if resp.StatusCode >= 400 {
+			apiErr := fmt.Errorf("Silo %s %s -> HTTP %d: %s", method, path, resp.StatusCode, string(respBytes))
+			if trace != nil && !(resp.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/api/v2/catalog/items/local-")) {
+				trace.APICall("SILO", method, path, resp.StatusCode, durMs, apiErr)
+			}
+			if isTransientContainerRestartErr(resp.StatusCode, apiErr) {
+				a.enterServiceCooldown("silo", apiErr.Error())
+			}
+			return respBytes, resp.StatusCode, apiErr
+		}
+
+		a.clearServiceCooldown("silo")
 		if trace != nil {
-			trace.APICall("SILO", method, path, 0, durMs, err)
+			trace.APICall("SILO", method, path, resp.StatusCode, durMs, nil)
 		}
-		return nil, 0, err
+		return respBytes, resp.StatusCode, nil
 	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		if trace != nil {
-			trace.APICall("SILO", method, path, resp.StatusCode, durMs, err)
-		}
-		return nil, resp.StatusCode, err
-	}
-	if resp.StatusCode >= 400 {
-		apiErr := fmt.Errorf("Silo %s %s -> HTTP %d: %s", method, path, resp.StatusCode, string(respBytes))
-		if trace != nil && !(resp.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/api/v2/catalog/items/local-")) {
-			trace.APICall("SILO", method, path, resp.StatusCode, durMs, apiErr)
-		}
-		return respBytes, resp.StatusCode, apiErr
-	}
-	if trace != nil {
-		trace.APICall("SILO", method, path, resp.StatusCode, durMs, nil)
-	}
-	return respBytes, resp.StatusCode, nil
+	return nil, http.StatusTooManyRequests, fmt.Errorf("Silo %s %s -> HTTP 429 after retries", method, path)
 }
 
 // UploadCollectionPoster uploads a JPEG poster image to Silo via PUT /api/v2/admin/collections/{id}/poster
@@ -735,9 +882,67 @@ type siloPlaybackAttempt struct {
 	UserID      string `json:"user_id"`
 	ProfileID   string `json:"profile_id"`
 	MediaItemID string `json:"media_item_id"`
+	ContentID   string `json:"content_id"`
 	Completed   bool   `json:"completed"`
 	EndedAt     string `json:"ended_at"`
 	StoppedAt   string `json:"stopped_at"`
+}
+
+// FetchAdminCompletedPlaybackBulk fetches recent completed playback across all users/profiles in minimal calls
+// to prevent N+1 per-item rate-limit bursts during Watched Cleanup sweeps.
+func (a *App) FetchAdminCompletedPlaybackBulk(ctx context.Context, trace *RunTrace) (map[string]map[string]time.Time, error) {
+	out := make(map[string]map[string]time.Time)
+	cursor := ""
+	for pageIdx := 0; pageIdx < 5; pageIdx++ {
+		q := url.Values{}
+		q.Set("completed", "true")
+		q.Set("limit", "200")
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		raw, _, err := a.siloRequestWithTrace(ctx, trace, http.MethodGet, "/api/v2/admin/playback-history?"+q.Encode(), nil, nil)
+		if err != nil {
+			return out, err
+		}
+		var page struct {
+			Items []siloPlaybackAttempt `json:"items"`
+			Page  struct {
+				NextCursor string `json:"next_cursor"`
+				HasMore    bool   `json:"has_more"`
+			} `json:"page"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return out, err
+		}
+		for _, it := range page.Items {
+			cid := strings.TrimSpace(it.MediaItemID)
+			if cid == "" {
+				cid = strings.TrimSpace(it.ContentID)
+			}
+			pid := strings.TrimSpace(it.ProfileID)
+			if !it.Completed || cid == "" || pid == "" {
+				continue
+			}
+			ts, ok := parseFlexTime(it.EndedAt)
+			if !ok {
+				ts, ok = parseFlexTime(it.StoppedAt)
+			}
+			if !ok {
+				ts = time.Time{}
+			}
+			if out[cid] == nil {
+				out[cid] = make(map[string]time.Time)
+			}
+			if prev, exists := out[cid][pid]; !exists || (!ts.IsZero() && (prev.IsZero() || ts.After(prev))) {
+				out[cid][pid] = ts
+			}
+		}
+		if !page.Page.HasMore || page.Page.NextCursor == "" {
+			break
+		}
+		cursor = page.Page.NextCursor
+	}
+	return out, nil
 }
 
 // FetchAdminCompletedPlaybackForItem queries Silo's admin playback history for a specific catalog item across all users.

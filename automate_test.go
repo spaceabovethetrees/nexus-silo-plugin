@@ -490,8 +490,8 @@ func TestNormalizeArrURLAndReadOnlyProbeAndSecretRedaction(t *testing.T) {
 	mu.Lock()
 	allCalls := append(append([]string(nil), radarrMethods...), sonarrMethods...)
 	mu.Unlock()
-	if len(allCalls) != 11 {
-		t.Fatalf("expected 6 Radarr GETs + 5 Sonarr GETs (11 total), got %d: %v", len(allCalls), allCalls)
+	if len(allCalls) != 13 {
+		t.Fatalf("expected 7 Radarr GETs + 6 Sonarr GETs (13 total), got %d: %v", len(allCalls), allCalls)
 	}
 	for _, call := range allCalls {
 		if !strings.HasPrefix(call, "GET ") {
@@ -4158,14 +4158,14 @@ func TestMDBListOpenRedirectAndFreeTierSoftLock(t *testing.T) {
 
 	mux := app.buildHTTPMux()
 
-	// 1. Safe /api/mdblist/open redirects strictly to https://mdblist.com/...
+	// 1. Safe /api/mdblist/open serves 200 OK HTML trampoline strictly for https://mdblist.com/...
 	for _, tc := range []struct {
 		target string
 		code   int
 		loc    string
 	}{
-		{"/lists/top", http.StatusFound, "https://mdblist.com/lists/top"},
-		{"https://mdblist.com/lists/user/123", http.StatusFound, "https://mdblist.com/lists/user/123"},
+		{"/lists/top", http.StatusOK, "https://mdblist.com/lists/top"},
+		{"https://mdblist.com/lists/user/123", http.StatusOK, "https://mdblist.com/lists/user/123"},
 		{"https://evil.com/phish", http.StatusBadRequest, ""},
 		{"http://mdblist.com/lists/top", http.StatusBadRequest, ""},
 		{"//evil.com/lists", http.StatusBadRequest, ""},
@@ -4175,8 +4175,15 @@ func TestMDBListOpenRedirectAndFreeTierSoftLock(t *testing.T) {
 		if rec.Code != tc.code {
 			t.Fatalf("GET /api/mdblist/open?url=%s status=%d want=%d body=%s", tc.target, rec.Code, tc.code, rec.Body.String())
 		}
-		if tc.loc != "" && rec.Header().Get("Location") != tc.loc {
-			t.Fatalf("GET /api/mdblist/open?url=%s location=%q want=%q", tc.target, rec.Header().Get("Location"), tc.loc)
+		if tc.loc != "" {
+			ct := rec.Header().Get("Content-Type")
+			if !strings.Contains(ct, "text/html") {
+				t.Fatalf("GET /api/mdblist/open?url=%s content-type=%q want text/html", tc.target, ct)
+			}
+			bodyStr := rec.Body.String()
+			if !strings.Contains(bodyStr, "window.location.replace") || !strings.Contains(bodyStr, tc.loc) {
+				t.Fatalf("GET /api/mdblist/open?url=%s expected HTML trampoline to %q, got body=%s", tc.target, tc.loc, bodyStr)
+			}
 		}
 	}
 
@@ -4568,3 +4575,395 @@ func TestWatchedBaselineProtectionAndKeepExpireSweep(t *testing.T) {
 		t.Fatalf("expected exactly movies [403, 402] deleted in order, got %v", deletedCopy)
 	}
 }
+
+func TestAutomateFairShareQuotaCarryOverAndOldestExpiry(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	baseNow := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	app.mu.Lock()
+	app.state.DateTimeSettings = &DateTimeSettings{Timezone: "UTC"}
+	app.state.AutomateConfig = AutomateGlobalConfig{
+		PauseEnabled:  true,
+		StartHour:     12,
+		DurationHours: 6, // Quiet 12:00..18:00 UTC
+	}
+	app.state.Radarr = ArrServerConfig{
+		Enabled:               true,
+		URL:                   "http://radarr.local",
+		APIKey:                "rad-key",
+		GlobalDailyMovieLimit: 25,
+	}
+	for i := 1; i <= 6; i++ {
+		lid := 100 + i
+		app.state.Rules[lid] = &ListSyncRule{
+			ListID:                     lid,
+			Enabled:                    true,
+			AutomateEnabled:            true,
+			AutomateConfigured:         true,
+			AutomateID:                 i,
+			AutomateQualityProfileID:   1,
+			AutomateRootFolder:         "/movies",
+			AutomateDailyLimit:         6,
+			AutomatePriority:           6 - (i % 5),
+			AutomateUnmonitorCompleted: boolPtr(true),
+		}
+	}
+	// Seed 25 rolling global orders starting at baseNow - 22h (oldest unlocks in 2h -> 12:00 UTC, inside Quiet Hours -> shifts to 18:00 UTC!)
+	oldestTime := baseNow.Add(-22 * time.Hour)
+	app.state.AutomateOrderHistory = make(map[int][]AutomateOrderEntry)
+	for i := 0; i < 25; i++ {
+		lid := 101 + (i % 4) // Lists 101..104 consumed quota; 105..106 unserved
+		ordAt := oldestTime.Add(time.Duration(i*10) * time.Minute).Format(time.RFC3339)
+		app.state.AutomateOrders = append(app.state.AutomateOrders, AutomateOrderRecord{
+			ID:         fmt.Sprintf("ord-%d", i),
+			ListID:     lid,
+			AutomateID: 1 + (i % 4),
+			Title:      fmt.Sprintf("Movie %d", i),
+			TMDBID:     5000 + i,
+			Status:     AutomateOrderStatusComplete,
+			OrderedAt:  ordAt,
+		})
+		app.state.AutomateOrderHistory[lid] = append(app.state.AutomateOrderHistory[lid], AutomateOrderEntry{
+			TMDBID:    5000 + i,
+			MediaType: "movie",
+			Title:     fmt.Sprintf("Movie %d", i),
+			OrderedAt: ordAt,
+			Outcome:   "complete",
+		})
+	}
+	app.mu.Unlock()
+
+	app.runPacerTick(context.Background(), baseNow)
+
+	app.mu.RLock()
+	pacer := app.state.AutomatePacer
+	co105 := app.state.PendingCarryOver[105]
+	co106 := app.state.PendingCarryOver[106]
+	forecast := app.buildAutomate48hForecastLocked(baseNow)
+	app.mu.RUnlock()
+
+	if pacer.NextListEligibleAt == "" {
+		t.Fatalf("expected NextListEligibleAt to be populated when global quota full")
+	}
+	nextAt, err := time.Parse(time.RFC3339, pacer.NextListEligibleAt)
+	if err != nil {
+		t.Fatalf("parse NextListEligibleAt failed: %v", err)
+	}
+	wantUnlock := oldestTime.Add(24 * time.Hour) // 12:00 UTC -> falls inside Quiet Hours 12:00..18:00 -> shifts to 18:00 UTC
+	if nextAt.Hour() != 18 || nextAt.Before(wantUnlock) {
+		t.Fatalf("expected NextListEligibleAt shifted past Quiet Hours to 18:00 UTC, got %s (oldest unlock %s)", nextAt.Format(time.RFC3339), wantUnlock.Format(time.RFC3339))
+	}
+	if !co105 || !co106 {
+		t.Fatalf("expected unserved lists 105 and 106 marked PendingCarryOver=true on global quota exhaustion, got 105=%v 106=%v", co105, co106)
+	}
+	if len(forecast.Jobs) == 0 {
+		t.Fatalf("expected 48h forecast to include upcoming unlock jobs")
+	}
+}
+
+func TestAutomateMultiListKeepWinsAndAutoExpireCooldown(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	var mu sync.Mutex
+	var deletedIDs []int
+
+	radSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":7,"label":"nexus-automate"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
+			_, _ = w.Write([]byte(`[
+				{"id":601,"tmdbId":9601,"title":"Shared Protected","year":2024,"hasFile":true,"monitored":true,"tags":[7]},
+				{"id":602,"tmdbId":9602,"title":"Only DeleteList","year":2024,"hasFile":true,"monitored":true,"tags":[7]}
+			]`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/movie/"):
+			idStr := strings.TrimPrefix(r.URL.Path, "/api/v3/movie/")
+			id, _ := strconv.Atoi(idStr)
+			mu.Lock()
+			deletedIDs = append(deletedIDs, id)
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer radSrv.Close()
+
+	siloSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer siloSrv.Close()
+
+	app.mu.Lock()
+	app.state.SiloBaseURL = siloSrv.URL
+	app.state.SiloAPIKey = "silo-k"
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: radSrv.URL, APIKey: "rad-k"}
+	app.state.AutomateConfig = AutomateGlobalConfig{UnwatchedExpireDays: 7, PauseEnabled: false}
+	app.state.AutomateWatched = AutomateWatchedSettings{Mode: "admin_only", GracePeriodMinutes: 0}
+	app.state.Rules[701] = &ListSyncRule{ListID: 701, Enabled: true, AutomateEnabled: true, AutomateConfigured: true, AutomateDeleteWatched: true}
+	app.state.Rules[702] = &ListSyncRule{ListID: 702, Enabled: true, AutomateEnabled: true, AutomateConfigured: true, AutomateDeleteWatched: false}
+	movieMedia := "movie"
+	app.state.CachedLists = []MDBListMeta{
+		{ID: 701, Name: "AutoClean", MediaType: &movieMedia},
+		{ID: 702, Name: "KeepForever", MediaType: &movieMedia},
+	}
+	app.recordListTMDBEntries(702, []mdblistEntry{{TMDBID: 9601, Title: "Shared Protected"}})
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{
+			ID: "ord-601", ListID: 701, AutomateID: 1, Title: "Shared Protected", TMDBID: 9601, RadarrMovieID: 601,
+			Status: AutomateOrderStatusComplete, OrderedAt: now.Add(-10 * 24 * time.Hour).Format(time.RFC3339), DeliveredAt: now.Add(-9 * 24 * time.Hour).Format(time.RFC3339),
+			BaselineSnapshotted: true,
+		},
+		{
+			ID: "ord-602", ListID: 701, AutomateID: 1, Title: "Only DeleteList", TMDBID: 9602, RadarrMovieID: 602,
+			Status: AutomateOrderStatusComplete, OrderedAt: now.Add(-10 * 24 * time.Hour).Format(time.RFC3339), DeliveredAt: now.Add(-9 * 24 * time.Hour).Format(time.RFC3339),
+			BaselineSnapshotted: true,
+		},
+	}
+	app.mu.Unlock()
+
+	if err := app.RunAutomateWatchedSweep(context.Background(), "keepwins"); err != nil {
+		t.Fatalf("RunAutomateWatchedSweep failed: %v", err)
+	}
+
+	app.mu.RLock()
+	o601 := app.state.AutomateOrders[0]
+	o602 := app.state.AutomateOrders[1]
+	cdRaw, hasCD := app.state.AutomateUnavailableCooldowns[9602]
+	app.mu.RUnlock()
+
+	mu.Lock()
+	gotDel := append([]int(nil), deletedIDs...)
+	mu.Unlock()
+
+	if o601.Status == AutomateOrderStatusDeleted {
+		t.Fatalf("expected Keep-Wins protected movie 9601 NOT to be deleted while on active list 702 (deleteWatched=false)")
+	}
+	if o602.Status != AutomateOrderStatusDeleted {
+		t.Fatalf("expected expired movie 9602 to be Deleted, got %s", o602.Status)
+	}
+	if len(gotDel) != 1 || gotDel[0] != 602 {
+		t.Fatalf("expected only Radarr movie [602] deleted, got %v", gotDel)
+	}
+	cdUntil, cdErr := time.Parse(time.RFC3339, cdRaw)
+	if !hasCD || cdErr != nil || cdUntil.Before(now.Add(6*24*time.Hour)) {
+		t.Fatalf("expected 7d cooldown recorded on expired movie 9602, got has=%v raw=%q err=%v", hasCD, cdRaw, cdErr)
+	}
+}
+
+func TestAutomateQueuePurgeSkipRedownloadOnRemoval(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	now := time.Now().UTC()
+
+	var mu sync.Mutex
+	var actions []string
+
+	radSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":7,"label":"nexus-automate"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
+			_, _ = w.Write([]byte(`[{"id":777,"tmdbId":9777,"title":"Stalled Film","year":2025,"hasFile":false,"monitored":true,"tags":[7]}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/queue":
+			_, _ = w.Write([]byte(`{"records":[{"id":8881,"movieId":777,"status":"downloading","title":"Stalled.Film.2025.1080p","size":2000000,"sizeleft":2000000}]}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v3/queue/8881":
+			q := r.URL.Query()
+			if q.Get("removeFromClient") != "true" || q.Get("blocklist") != "true" || q.Get("skipRedownload") != "true" {
+				t.Fatalf("expected queue purge params removeFromClient=true&blocklist=true&skipRedownload=true, got %s", r.URL.RawQuery)
+			}
+			mu.Lock()
+			actions = append(actions, "delete_queue:8881")
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v3/movie/777":
+			mu.Lock()
+			actions = append(actions, "delete_movie:777")
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer radSrv.Close()
+
+	app.mu.Lock()
+	app.state.Radarr = ArrServerConfig{Enabled: true, URL: radSrv.URL, APIKey: "rad-k"}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{
+			ID: "ord-stall", ListID: 101, AutomateID: 1, Title: "Stalled Film", TMDBID: 9777, RadarrMovieID: 777,
+			Status: AutomateOrderStatusDownloading, OrderedAt: now.Add(-60 * time.Minute).Format(time.RFC3339),
+			SizeBytes: 2000000, LastQueueProgressAt: now.Add(-50 * time.Minute).Format(time.RFC3339), LastQueueBytesLeft: 2000000,
+		},
+	}
+	app.mu.Unlock()
+
+	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
+		t.Fatalf("pollActiveAutomateOrders failed: %v", err)
+	}
+
+	mu.Lock()
+	gotActions := append([]string(nil), actions...)
+	mu.Unlock()
+
+	if len(gotActions) != 2 || gotActions[0] != "delete_queue:8881" || gotActions[1] != "delete_movie:777" {
+		t.Fatalf("expected queue purge with skipRedownload BEFORE movie deletion, got %v", gotActions)
+	}
+}
+
+func TestSilo429RetryAndWatchtower502Cooldown(t *testing.T) {
+	app := newTestAppForAutomate(t)
+
+	var siloHits int
+	siloSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siloHits++
+		if siloHits <= 2 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[{"media_item_id":"movie-tmdb-12345","profile_id":"admin","completed":true,"ended_at":"2026-12-04T09:00:00Z"}]}`))
+	}))
+	defer siloSrv.Close()
+
+	app.mu.Lock()
+	app.state.SiloBaseURL = siloSrv.URL
+	app.state.SiloAPIKey = "silo-k"
+	app.mu.Unlock()
+
+	bulk, err := app.FetchAdminCompletedPlaybackBulk(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("expected FetchAdminCompletedPlaybackBulk to recover after 429 retries, got %v", err)
+	}
+	if siloHits != 3 {
+		t.Fatalf("expected 3 attempts on 429 retry, got %d", siloHits)
+	}
+	if _, ok := bulk["movie-tmdb-12345"]["admin"]; !ok {
+		t.Fatalf("expected movie-tmdb-12345 admin timestamp in bulk map, got %+v", bulk)
+	}
+
+	radSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("502 Bad Gateway"))
+	}))
+	defer radSrv.Close()
+
+	_, err = app.ProbeArrServer(context.Background(), "radarr", ArrServerConfig{URL: radSrv.URL, APIKey: "rad-k"})
+	if err == nil {
+		t.Fatalf("expected error on 502 Radarr probe")
+	}
+	if rem, active := app.serviceCooldownRemaining("radarr"); !active || rem <= 0 {
+		t.Fatalf("expected Watchtower 502 cooldown active on radarr, got active=%v rem=%v", active, rem)
+	}
+}
+
+func TestAutomate48hForecastEndpointProfileBuilderAndFrontTone(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+
+	radSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/system/status":
+			_, _ = w.Write([]byte(`{"version":"5.10.0.9100"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/update":
+			_, _ = w.Write([]byte(`[{"version":"5.12.0.9200","installed":false,"installable":true}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/qualityprofile":
+			_, _ = w.Write([]byte(`[{"id":1,"name":"HD-1080p","items":[{"allowed":true,"quality":{"id":7,"name":"Bluray-1080p"}},{"allowed":true,"quality":{"id":3,"name":"WEBDL-1080p"}}]}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/rootfolder":
+			_, _ = w.Write([]byte(`[{"path":"/movies","accessible":true,"freeSpace":536870912000}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":7,"label":"nexus-automate"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/qualityprofile/schema":
+			_, _ = w.Write([]byte(`{"id":0,"name":"","upgradeAllowed":true,"cutoff":7,"items":[{"allowed":false,"quality":{"id":3,"name":"WEBDL-1080p"}},{"allowed":false,"quality":{"id":7,"name":"Bluray-1080p"}}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/qualityprofile":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			body["id"] = 99
+			_ = json.NewEncoder(w).Encode(body)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer radSrv.Close()
+
+	radCfg := ArrServerConfig{Enabled: true, URL: radSrv.URL, APIKey: "rad-k"}
+	probe, err := app.ProbeArrServer(context.Background(), "radarr", radCfg)
+	if err != nil {
+		t.Fatalf("ProbeArrServer failed: %v", err)
+	}
+	if !probe.UpdateAvailable || probe.LatestVersion != "5.12.0.9200" {
+		t.Fatalf("expected UpdateAvailable=true LatestVersion=5.12.0.9200, got avail=%v latest=%q", probe.UpdateAvailable, probe.LatestVersion)
+	}
+
+	app.mu.Lock()
+	app.state.Radarr = radCfg
+	app.state.SiloBaseURL = "http://silo.local"
+	app.state.SiloAPIKey = "silo-k"
+	app.state.Profile = &MDBListProfile{UserID: 1, Plan: "supporter", IsSupporter: true}
+	app.state.Rules[101] = &ListSyncRule{ListID: 101, Enabled: true, AutomateEnabled: true, AutomateConfigured: true, AutomateID: 1, AutomateDailyLimit: 3}
+	movieMedia := "movie"
+	app.state.CachedLists = []MDBListMeta{{ID: 101, Name: "Top Movies", MediaType: &movieMedia}}
+	app.state.AutomateConfig = AutomateGlobalConfig{PauseEnabled: true, StartHour: 17, DurationHours: 8}
+	app.state.DateTimeSettings = &DateTimeSettings{Timezone: "UTC"}
+	app.state.AutomateOrders = []AutomateOrderRecord{
+		{ID: "ord-ip", CycleID: "run-ip", ListID: 101, Status: AutomateOrderStatusDownloading, OrderedAt: now.Format(time.RFC3339)},
+		{ID: "ord-ok", CycleID: "run-ip", ListID: 101, Status: AutomateOrderStatusComplete, OrderedAt: now.Format(time.RFC3339)},
+	}
+	runSum := AutomateRunSummary{RunID: "run-ip", TotalOrdered: 2, ListResults: []AutomateListRunResult{{ListID: 101, OrderedCount: 2}}}
+	app.recomputeAutomateRunSummaryStatsLocked(&runSum)
+	if runSum.StatusTone != "in_progress" || runSum.InProgressCount != 1 {
+		t.Fatalf("expected in_progress tone while active order remains, got tone=%q inProg=%d", runSum.StatusTone, runSum.InProgressCount)
+	}
+	app.mu.Unlock()
+
+	built, err := app.BuildOrUpdateNexusRadarrProfile(context.Background(), RadarrProfileBuildRequest{
+		MinQuality:    "WEBDL-1080p",
+		MaxQuality:    "Bluray-1080p",
+		AllowUpgrades: true,
+		SetAsDefault:  true,
+	})
+	if err != nil {
+		t.Fatalf("BuildOrUpdateNexusRadarrProfile failed: %v", err)
+	}
+	if built.ID != 99 {
+		t.Fatalf("expected built profile id=99, got %d", built.ID)
+	}
+	app.mu.RLock()
+	pub := toPublicArrConfigForKind("radarr", app.state.Radarr, probe)
+	app.mu.RUnlock()
+	if pub.ProfileBuilder == nil || pub.ProfileBuilder.MinQuality != "WEBDL-1080p" || pub.ProfileBuilder.MaxQuality != "Bluray-1080p" || !pub.ProfileBuilder.AllowUpgrades {
+		t.Fatalf("expected ProfileBuilder persisted & exposed cleanly, got %+v", pub.ProfileBuilder)
+	}
+
+	// Trigger Quiet Hours transition event in history
+	app.runPacerTick(context.Background(), time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC))
+	app.mu.RLock()
+	hasQH := false
+	for _, h := range app.state.AutomateHistory {
+		if h.Kind == "quiet_hours" {
+			hasQH = true
+			break
+		}
+	}
+	app.mu.RUnlock()
+	if !hasQH {
+		t.Fatalf("expected quiet_hours transition event logged to AutomateHistory")
+	}
+
+	mux := app.buildHTTPMux()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/automate/jobs/forecast", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/automate/jobs/forecast status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var fc AutomateJobForecast
+	if err := json.Unmarshal(rec.Body.Bytes(), &fc); err != nil {
+		t.Fatalf("decode forecast JSON failed: %v", err)
+	}
+	if fc.GeneratedAt == "" || len(fc.Jobs) == 0 {
+		t.Fatalf("expected 48h forecast with upcoming jobs, got %+v", fc)
+	}
+}
+

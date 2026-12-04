@@ -1095,6 +1095,9 @@ func (a *App) fetchMDBListItemsInternal(ctx context.Context, meta MDBListMeta, m
 	if maxItems > 0 && len(collected) > maxItems {
 		collected = collected[:maxItems]
 	}
+	if !stopEarlyOnCap && meta.ID != 0 {
+		a.recordListTMDBEntries(meta.ID, collected)
+	}
 	return collected, extractPreviewPosters(collected, 5), nil
 }
 

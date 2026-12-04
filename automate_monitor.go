@@ -402,6 +402,10 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	if !hasActive || !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
 		return nil
 	}
+	if rem, cd := a.serviceCooldownRemaining("radarr"); cd {
+		a.writeLog("DEBUG", "AUTOMATE", fmt.Sprintf("Order monitor deferred — Radarr cooldown active (%ds remaining)", int(rem.Seconds())), "")
+		return nil
+	}
 
 	trace := a.StartRunTrace("AUTOMATE", "order_monitor", false)
 
@@ -572,6 +576,12 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			a.mu.Unlock()
 			deliveredOrders = append(deliveredOrders, *ord)
 		}
+		durText := ""
+		if ordAt, okOrd := parseFlexTime(ord.OrderedAt); okOrd {
+			if sec := now.UTC().Sub(ordAt.UTC()).Seconds(); sec > 0 {
+				durText = formatCompactDurationSeconds(sec)
+			}
+		}
 		if isUnmatched {
 			ord.Status = AutomateOrderStatusCompleteUnmatched
 			ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file)", label)
@@ -581,7 +591,11 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				cycleID string
 				outcome string
 			}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusCompleteUnmatched})
-			historyEvents = append(historyEvents, automateHistoryPending{"completed_unmatched", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+			unmatchedHist := "Indexed in Silo (unmatched local file)"
+			if durText != "" {
+				unmatchedHist += " · completed in " + durText
+			}
+			historyEvents = append(historyEvents, automateHistoryPending{"completed_unmatched", ord.ListID, ord.Title, ord.Year, ord.TMDBID, unmatchedHist})
 			trace.Warn(fmt.Sprintf("Order complete (unmatched in Silo): %s (list #%d, content_id=%s)", label, ord.ListID, ci.ContentID), note)
 		} else {
 			ord.Status = AutomateOrderStatusComplete
@@ -592,7 +606,11 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				cycleID string
 				outcome string
 			}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusComplete})
-			historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, note})
+			compHist := note
+			if durText != "" {
+				compHist = fmt.Sprintf("%s (completed in %s)", note, durText)
+			}
+			historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, compHist})
 			trace.Step(fmt.Sprintf("Order complete: %s (list #%d, tmdb=%d)", label, ord.ListID, ord.TMDBID), note)
 		}
 	}
@@ -629,10 +647,18 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			return true
 		}
 
+		delQueueCount := a.removeRadarrQueueItemsForMovie(ctx, trace, radarrCfg, queueItems, radMov.ID, true)
 		delEndpoint := fmt.Sprintf("/api/v3/movie/%d?deleteFiles=true", radMov.ID)
 		if delErr := a.arrDelete(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, delEndpoint); delErr != nil {
 			trace.Error(fmt.Sprintf("Failed removing %s from Radarr", formatMovieTitleYear(ord.Title, ord.Year)), delErr.Error())
 			return false
+		}
+		histMsg := fmt.Sprintf("Failed (%s) — removed from Radarr", reason)
+		if delQueueCount > 0 {
+			histMsg = fmt.Sprintf("Failed (%s) — purged from queue & Radarr", reason)
+		}
+		if isUnavailable {
+			histMsg = "Not available — removed from Radarr"
 		}
 
 		ord.Status = targetStatus
@@ -657,7 +683,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			cycleID string
 			outcome string
 		}{ord.ListID, ord.TMDBID, ord.CycleID, targetStatus})
-		historyEvents = append(historyEvents, automateHistoryPending{histKind, ord.ListID, ord.Title, ord.Year, ord.TMDBID, msg})
+		historyEvents = append(historyEvents, automateHistoryPending{histKind, ord.ListID, ord.Title, ord.Year, ord.TMDBID, histMsg})
 		if _, exists := fillUpRequests[ord.ListID]; !exists {
 			fillUpRequests[ord.ListID] = automateFillUpRequest{ListID: ord.ListID, CycleID: ord.CycleID, FailedTMDBID: ord.TMDBID}
 		}
@@ -791,9 +817,6 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 
 				if blocked, blockReason := isRadarrQueueImportBlocked(qi); blocked {
 					relTitle := strings.TrimSpace(qi.Title)
-					if relTitle == "" {
-						relTitle = label
-					}
 					if ord.BlocklistRetryCount < maxBlocklistRetries {
 						if rmErr := a.removeRadarrQueueItemBlocklist(ctx, trace, radarrCfg, qi.ID); rmErr != nil {
 							trace.Warn(fmt.Sprintf("Failed blocklist removal for import-blocked queue item %d (%s)", qi.ID, label), rmErr.Error())
@@ -810,7 +833,12 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 						ord.StatusDetail = fmt.Sprintf("Import blocked for %s — blocklisted & searching for replacement (%d/%d)", label, ord.BlocklistRetryCount, maxBlocklistRetries)
 						ord.UpdatedAt = nowStr
 						changed = true
-						histDetail := fmt.Sprintf("Rejected release %q (%s) — blocklisted & re-searching (%d/%d)", relTitle, blockReason, ord.BlocklistRetryCount, maxBlocklistRetries)
+						var histDetail string
+						if relTitle != "" && relTitle != label && !strings.Contains(blockReason, relTitle) {
+							histDetail = fmt.Sprintf("Rejected release %q (%s) — blocklisted & re-searching (%d/%d)", relTitle, blockReason, ord.BlocklistRetryCount, maxBlocklistRetries)
+						} else {
+							histDetail = fmt.Sprintf("Rejected release (%s) — blocklisted & re-searching (%d/%d)", blockReason, ord.BlocklistRetryCount, maxBlocklistRetries)
+						}
 						historyEvents = append(historyEvents, automateHistoryPending{"import_blocked_retry", ord.ListID, ord.Title, ord.Year, ord.TMDBID, histDetail})
 						trace.Warn(histDetail, fmt.Sprintf("queueId=%d radarrMovieId=%d", qi.ID, radMov.ID))
 						if !isRadarrMovieCommandActive(cmds, radMov.ID) {
@@ -822,7 +850,6 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 						}
 						continue
 					}
-					_ = a.removeRadarrQueueItemBlocklist(ctx, trace, radarrCfg, qi.ID)
 					markRemovedFromRadarr(ord, radMov, false, fmt.Sprintf("import blocked (%s) after %d blocklist retries", blockReason, ord.BlocklistRetryCount))
 					continue
 				}

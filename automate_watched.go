@@ -11,7 +11,18 @@ import (
 
 // --- Catalog Event Integration & Household Watched Cleanup Engine ---
 
-// NotifyAutomateCatalogEvent wakes active order monitoring and watched deletion checks when Silo
+func (a *App) scheduleDebouncedWatchedSweep(delay time.Duration) {
+	a.watchedDebounceMu.Lock()
+	defer a.watchedDebounceMu.Unlock()
+	if a.watchedDebounceTimer != nil {
+		a.watchedDebounceTimer.Stop()
+	}
+	a.watchedDebounceTimer = time.AfterFunc(delay, func() {
+		a.wakeWatchedMonitor()
+	})
+}
+
+// NotifyAutomateCatalogEvent wakes active order monitoring and schedules a debounced watched check when Silo
 // emits catalog.library.changed, catalog.item.changed, or scan.completed.
 func (a *App) NotifyAutomateCatalogEvent(eventType string) {
 	a.invalidateSiloMovieLookupCache()
@@ -23,10 +34,10 @@ func (a *App) NotifyAutomateCatalogEvent(eventType string) {
 	}
 	a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Received Silo %s event; waking order monitor", strings.TrimSpace(eventType)), "")
 	a.wakeOrderMonitor()
-	a.wakeWatchedMonitor()
+	a.scheduleDebouncedWatchedSweep(15 * time.Second)
 }
 
-// HandleSiloSessionStopped reacts immediately to Silo session.stopped events.
+// HandleSiloSessionStopped reacts to Silo session.stopped events (3s debounce to coalesce bursts).
 func (a *App) HandleSiloSessionStopped(hist *events.PlaybackHistoryEntry) {
 	a.mu.RLock()
 	anyDeleteWatched := false
@@ -43,7 +54,7 @@ func (a *App) HandleSiloSessionStopped(hist *events.PlaybackHistoryEntry) {
 	}
 	completed := hist != nil && hist.Completed
 	a.writeLog("INFO", "AUTOMATE", "Received Silo session.stopped event; scheduling watched sweep", fmt.Sprintf("completed=%v", completed))
-	a.wakeWatchedMonitor()
+	a.scheduleDebouncedWatchedSweep(3 * time.Second)
 }
 
 func (a *App) StartAutomateWatchedMonitor() {
@@ -119,6 +130,18 @@ func selectTargetProfilesForMode(mode, selectedProfileID string, profiles []Silo
 }
 
 func (a *App) evaluateContentWatchedDetailed(ctx context.Context, trace *RunTrace, mode, selectedProfileID, contentID string, profiles []SiloProfileRef) (watched bool, watchedAt time.Time, err error) {
+	return a.evaluateContentWatchedDetailedWithBulk(ctx, trace, mode, selectedProfileID, contentID, profiles, nil, time.Time{}, false)
+}
+
+func (a *App) evaluateContentWatchedDetailedWithBulk(
+	ctx context.Context,
+	trace *RunTrace,
+	mode, selectedProfileID, contentID string,
+	profiles []SiloProfileRef,
+	bulkPlayback map[string]map[string]time.Time,
+	refDelivAt time.Time,
+	hasDelivAt bool,
+) (watched bool, watchedAt time.Time, err error) {
 	sameProfs, extProfs := selectTargetProfilesForMode(mode, selectedProfileID, profiles)
 	if len(sameProfs)+len(extProfs) == 0 {
 		return false, time.Time{}, nil
@@ -126,17 +149,34 @@ func (a *App) evaluateContentWatchedDetailed(ctx context.Context, trace *RunTrac
 
 	var extPlayback map[string]time.Time
 	if len(extProfs) > 0 {
-		pb, pbErr := a.FetchAdminCompletedPlaybackForItem(ctx, trace, contentID)
-		if pbErr != nil {
-			return false, time.Time{}, pbErr
+		if bulkPlayback != nil {
+			extPlayback = bulkPlayback[contentID]
+		} else {
+			pb, pbErr := a.FetchAdminCompletedPlaybackForItem(ctx, trace, contentID)
+			if pbErr != nil {
+				return false, time.Time{}, pbErr
+			}
+			extPlayback = pb
 		}
-		extPlayback = pb
+	}
+	bulkForItem := map[string]time.Time(nil)
+	if bulkPlayback != nil {
+		bulkForItem = bulkPlayback[contentID]
+	}
+
+	checkSameProfile := func(pid string) (bool, time.Time, error) {
+		if ts, ok := bulkForItem[pid]; ok {
+			if !hasDelivAt || (!ts.IsZero() && ts.After(refDelivAt)) {
+				return true, ts, nil
+			}
+		}
+		return a.FetchProfileCatalogItemWatched(ctx, trace, pid, contentID)
 	}
 
 	if mode == AutomateWatchedModeAllProfiles {
 		var maxTS time.Time
 		for _, p := range sameProfs {
-			w, ts, wErr := a.FetchProfileCatalogItemWatched(ctx, trace, p.ProfileID, contentID)
+			w, ts, wErr := checkSameProfile(p.ProfileID)
 			if wErr != nil {
 				return false, time.Time{}, wErr
 			}
@@ -162,7 +202,7 @@ func (a *App) evaluateContentWatchedDetailed(ctx context.Context, trace *RunTrac
 	anyWatched := false
 	var latestTS time.Time
 	for _, p := range sameProfs {
-		w, ts, wErr := a.FetchProfileCatalogItemWatched(ctx, trace, p.ProfileID, contentID)
+		w, ts, wErr := checkSameProfile(p.ProfileID)
 		if wErr != nil {
 			return false, time.Time{}, wErr
 		}
@@ -248,10 +288,18 @@ func (a *App) snapshotOrderDeliveryBaseline(ctx context.Context, trace *RunTrace
 // against global AutomateWatched & Keep/Expire settings, manages baseline snapshot protection,
 // grace-period countdowns, unwatch reverts, and safely deletes eligible nexus-automate titles.
 func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error {
+	a.watchedRunMu.Lock()
+	defer a.watchedRunMu.Unlock()
+
 	now := a.nowUTC()
 	trig := strings.TrimSpace(trigger)
 	if trig == "" {
 		trig = "sweep"
+	}
+
+	if rem, cd := a.serviceCooldownRemaining("silo"); cd {
+		a.writeLog("DEBUG", "AUTOMATE", fmt.Sprintf("Watched sweep deferred — Silo cooldown active (%ds remaining)", int(rem.Seconds())), "")
+		return nil
 	}
 
 	a.mu.RLock()
@@ -260,6 +308,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 	radarrCfg := a.state.Radarr
 	tzLoc := resolveDateTimeLocation(a.effectiveTimezoneLocked())
 	hasSilo := strings.TrimSpace(a.state.SiloAPIKey) != ""
+	hasMDBList := strings.TrimSpace(a.state.MDBListAPIKey) != ""
 	profiles := append([]SiloProfileRef(nil), a.cachedSiloProfiles...)
 	ordersSnap := append([]AutomateOrderRecord(nil), a.state.AutomateOrders...)
 	metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
@@ -268,12 +317,26 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 	}
 	listNames := make(map[int]string, len(a.state.Rules))
 	deleteWatchedLists := make(map[int]bool, len(a.state.Rules))
+	type protectRuleRef struct {
+		listID int
+		title  string
+		meta   MDBListMeta
+		rule   ListSyncRule
+	}
+	var protectRules []protectRuleRef
 	for lid, r := range a.state.Rules {
 		if r != nil {
 			n, _, _ := resolveAutomateRuleTitle(r, metaMap)
 			listNames[lid] = n
 			if r.AutomateEnabled && r.AutomateDeleteWatched {
 				deleteWatchedLists[lid] = true
+			} else if r.AutomateEnabled && !r.AutomateDeleteWatched {
+				protectRules = append(protectRules, protectRuleRef{
+					listID: lid,
+					title:  n,
+					meta:   metaMap[lid],
+					rule:   *r,
+				})
 			}
 		}
 	}
@@ -297,6 +360,37 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 
 	trace := a.StartRunTrace("AUTOMATE", "watched_sweep_"+trig, false)
 
+	// Ensure multi-list Keep-Wins membership is populated for active Automate lists that forbid watched deletion.
+	protectMembership := make(map[int]map[int]bool, len(protectRules))
+	for _, pr := range protectRules {
+		if set, ok := a.getListTMDBSet(pr.listID); ok {
+			protectMembership[pr.listID] = set
+			continue
+		}
+		if hasMDBList && pr.meta.ID != 0 {
+			if entries, _, fErr := a.fetchMDBListItemsForMetaSorted(ctx, pr.meta, pr.rule.MaxItems, pr.rule.SortOrder, "watched_keep_check"); fErr == nil {
+				a.recordListTMDBEntries(pr.listID, entries)
+				if set, ok := a.getListTMDBSet(pr.listID); ok {
+					protectMembership[pr.listID] = set
+				}
+			}
+		}
+	}
+	findProtectingListName := func(tmdbID, ownerListID int) (string, bool) {
+		if tmdbID <= 0 || len(protectRules) == 0 {
+			return "", false
+		}
+		for _, pr := range protectRules {
+			if pr.listID == ownerListID {
+				continue
+			}
+			if set := protectMembership[pr.listID]; set != nil && set[tmdbID] {
+				return pr.title, true
+			}
+		}
+		return "", false
+	}
+
 	if len(profiles) == 0 {
 		fetched, pErr := a.FetchAllSiloProfiles(ctx, trace)
 		if pErr != nil {
@@ -308,6 +402,11 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		a.mu.Lock()
 		a.cachedSiloProfiles = append([]SiloProfileRef(nil), profiles...)
 		a.mu.Unlock()
+	}
+
+	var bulkPlayback map[string]map[string]time.Time
+	if pb, pbErr := a.FetchAdminCompletedPlaybackBulk(ctx, trace); pbErr == nil {
+		bulkPlayback = pb
 	}
 
 	var siloLookup siloMovieCatalogLookup
@@ -325,6 +424,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 	changed := false
 	var historyEvents []automateHistoryPending
 	deletedLists := make(map[int]bool)
+	var expiredTMDBs []int
 	nowStr := now.UTC().Format(time.RFC3339)
 
 	radarrLoaded := false
@@ -339,6 +439,10 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		}
 		radarrLoaded = true
 		if !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
+			return false
+		}
+		if rem, cd := a.serviceCooldownRemaining("radarr"); cd {
+			trace.Warn("Watched cleanup deferred Radarr delete due to active server cooldown", fmt.Sprintf("%ds", int(rem.Seconds())))
 			return false
 		}
 		_, nexusTagID, radarrTagErr = a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
@@ -363,6 +467,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 	}
 
 	debugSim := a.isDebugSimulateEnabled()
+	profileQueryCount := 0
 	for i := range ordersSnap {
 		ord := &ordersSnap[i]
 		if !debugSim && isSimulatedOrderRecord(*ord) {
@@ -382,6 +487,51 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		label := formatMovieTitleYear(ord.Title, ord.Year)
 		isLabSim := ord.FailureReason == "lab_sim_watched"
 
+		refDelivAt, hasDelivAt := resolveOrderDeliveredTime(*ord)
+		if !hasDelivAt {
+			if ot, ok := parseFlexTime(ord.OrderedAt); ok {
+				refDelivAt = ot.UTC()
+				hasDelivAt = true
+			}
+		}
+
+		// Multi-List Overlap Keep-Wins Protection: never delete if another active enabled Automate list containing
+		// this movie has Remove Watched disabled.
+		if protListName, protected := findProtectingListName(ord.TMDBID, ord.ListID); protected && !isLabSim {
+			protDetail := fmt.Sprintf("Protected — active on %q with Remove watched disabled", protListName)
+			if isPendingDel || ord.StatusDetail != protDetail {
+				if isPendingDel {
+					if strings.HasPrefix(ord.SiloContentID, "local-") {
+						ord.Status = AutomateOrderStatusCompleteUnmatched
+					} else {
+						ord.Status = AutomateOrderStatusComplete
+					}
+					ord.WatchedSatisfiedAt = ""
+					ord.DeleteEligibleAt = ""
+				}
+				ord.StatusDetail = protDetail
+				ord.UpdatedAt = nowStr
+				changed = true
+				historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, protDetail})
+				trace.Step(fmt.Sprintf("Multi-list Keep-Wins protected %s", label), protDetail)
+			}
+			continue
+		}
+
+		// For Auto-expire-only orders (Remove watched OFF), skip Silo per-item lookups until unwatched_expire_days elapses.
+		if isComp && !wantDeleteWatched && wantUnwatchedExpire && hasDelivAt && !isLabSim {
+			expireAt := refDelivAt.Add(time.Duration(autoCfg.UnwatchedExpireDays) * 24 * time.Hour)
+			if autoCfg.MinKeepDays > 0 {
+				minKeepUntil := refDelivAt.Add(time.Duration(autoCfg.MinKeepDays) * 24 * time.Hour)
+				if minKeepUntil.After(expireAt) {
+					expireAt = minKeepUntil
+				}
+			}
+			if now.UTC().Before(expireAt) {
+				continue
+			}
+		}
+
 		if strings.TrimSpace(ord.SiloContentID) == "" && !isLabSim {
 			ensureLookup()
 			if ci, found := findMovieInSiloLookup(siloLookup, ord.TMDBID, ord.IMDBID, ord.Title, ord.Year); found {
@@ -393,7 +543,15 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		watched := isLabSim
 		var watchedAt time.Time
 		if !isLabSim && strings.TrimSpace(ord.SiloContentID) != "" {
-			w, wAt, wErr := a.evaluateContentWatchedDetailed(ctx, trace, watchedCfg.Mode, watchedCfg.SelectedProfileID, ord.SiloContentID, profiles)
+			if profileQueryCount > 2 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+			w, wAt, wErr := a.evaluateContentWatchedDetailedWithBulk(ctx, trace, watchedCfg.Mode, watchedCfg.SelectedProfileID, ord.SiloContentID, profiles, bulkPlayback, refDelivAt, hasDelivAt)
+			profileQueryCount++
 			if wErr != nil {
 				trace.Warn(fmt.Sprintf("Watched evaluation failed for %s", label), wErr.Error())
 				continue
@@ -406,14 +564,6 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			ord.BaselineWatched = false
 			ord.BaselineWatchedAt = ""
 			changed = true
-		}
-
-		refDelivAt, hasDelivAt := resolveOrderDeliveredTime(*ord)
-		if !hasDelivAt {
-			if ot, ok := parseFlexTime(ord.OrderedAt); ok {
-				refDelivAt = ot.UTC()
-				hasDelivAt = true
-			}
 		}
 
 		if isComp && wantDeleteWatched && watched && !isNewPostDeliveryWatch(ord, watched, watchedAt) {
@@ -598,6 +748,9 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			ord.UpdatedAt = nowStr
 			changed = true
 			deletedLists[ord.ListID] = true
+			if ord.TMDBID > 0 {
+				expiredTMDBs = append(expiredTMDBs, ord.TMDBID)
+			}
 			if !ord.Simulated {
 				freed := radMov.SizeOnDisk
 				if freed <= 0 {
@@ -609,7 +762,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 					a.mu.Unlock()
 				}
 			}
-			historyEvents = append(historyEvents, automateHistoryPending{"expired", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+			historyEvents = append(historyEvents, automateHistoryPending{"expired", ord.ListID, ord.Title, ord.Year, ord.TMDBID, fmt.Sprintf("Auto-expired — unwatched for %d days", autoCfg.UnwatchedExpireDays)})
 			trace.Step(fmt.Sprintf("Keep & Expire deleted unwatched %s from Radarr (%dd)", label, autoCfg.UnwatchedExpireDays), fmt.Sprintf("list=#%d radarrMovieId=%d", ord.ListID, radMov.ID))
 		}
 	}
@@ -617,6 +770,9 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 	if changed {
 		a.mu.Lock()
 		a.state.AutomateOrders = ordersSnap
+		for _, tid := range expiredTMDBs {
+			a.setTMDBUnavailableCooldownLocked(tid, now, automateUnavailableCooldownDur)
+		}
 		for _, he := range historyEvents {
 			a.appendAutomateHistoryLocked(now, he.Kind, he.ListID, listNames[he.ListID], he.Title, he.Year, he.TMDBID, he.Detail, false)
 		}

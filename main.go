@@ -31,13 +31,13 @@ var embeddedChangelog string
 
 const (
 	pluginID         = "community.nexus"
-	pluginVersion    = "1.5.0-beta.8"
+	pluginVersion    = "1.5.0-beta.9"
 	mdblistBase      = "https://api.mdblist.com"
 	logRetention     = 14 * 24 * time.Hour
 	logRetentionDays = 14
 	maxLogFileBytes  = 2 * 1024 * 1024
 	maxDailyLogBytes = 25 * 1024 * 1024
-	logRingCapacity  = 2500
+	logRingCapacity  = 10000
 	eventDebounce    = 15 * time.Second
 )
 

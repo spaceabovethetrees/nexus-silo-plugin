@@ -97,7 +97,7 @@ const (
 	MaxAutomateDailyLimit          = 10
 	DefaultGlobalDailyLimit        = 10
 	MinGlobalDailyLimit            = 1
-	MaxGlobalDailyLimit            = 25
+	MaxGlobalDailyLimit            = 100
 	DefaultMinFreeDiskGB           = 100
 	DefaultSettleMinutes           = 25
 	MinSettleMinutes               = 15
@@ -167,14 +167,15 @@ type ArrRootFolder struct {
 
 // ArrServerConfig stores Radarr or Sonarr connection and default rule configuration.
 type ArrServerConfig struct {
-	Enabled                 bool   `json:"enabled"`
-	URL                     string `json:"url"`
-	AllowInsecureSSL        bool   `json:"allow_insecure_ssl"`
-	APIKey                  string `json:"api_key,omitempty"`
-	DefaultQualityProfileID int    `json:"default_quality_profile_id"`
-	DefaultRootFolder       string `json:"default_root_folder"`
-	GlobalDailyMovieLimit   int    `json:"global_daily_movie_limit,omitempty"`
-	GlobalDailyShowLimit    int    `json:"global_daily_show_limit,omitempty"`
+	Enabled                 bool                       `json:"enabled"`
+	URL                     string                     `json:"url"`
+	AllowInsecureSSL        bool                       `json:"allow_insecure_ssl"`
+	APIKey                  string                     `json:"api_key,omitempty"`
+	DefaultQualityProfileID int                        `json:"default_quality_profile_id"`
+	DefaultRootFolder       string                     `json:"default_root_folder"`
+	GlobalDailyMovieLimit   int                        `json:"global_daily_movie_limit,omitempty"`
+	GlobalDailyShowLimit    int                        `json:"global_daily_show_limit,omitempty"`
+	ProfileBuilder          *RadarrProfileBuildRequest `json:"profile_builder,omitempty"`
 }
 
 // ArrServerProbeResult stores read-only discovery metadata from Radarr or Sonarr.
@@ -182,6 +183,8 @@ type ArrServerProbeResult struct {
 	Connected       bool                `json:"connected"`
 	Version         string              `json:"version,omitempty"`
 	AppName         string              `json:"app_name,omitempty"`
+	UpdateAvailable bool                `json:"update_available,omitempty"`
+	LatestVersion   string              `json:"latest_version,omitempty"`
 	IndexedCount    int                 `json:"indexed_count"`
 	HasNexusTag     bool                `json:"has_nexus_tag"`
 	RootFolders     []ArrRootFolder     `json:"root_folders,omitempty"`
@@ -193,15 +196,16 @@ type ArrServerProbeResult struct {
 
 // ArrServerPublicConfig exposes Radarr/Sonarr config to the UI without leaking the raw API key.
 type ArrServerPublicConfig struct {
-	Enabled                 bool                  `json:"enabled"`
-	URL                     string                `json:"url"`
-	AllowInsecureSSL        bool                  `json:"allow_insecure_ssl"`
-	HasAPIKey               bool                  `json:"has_api_key"`
-	DefaultQualityProfileID int                   `json:"default_quality_profile_id"`
-	DefaultRootFolder       string                `json:"default_root_folder"`
-	GlobalDailyMovieLimit   int                   `json:"global_daily_movie_limit,omitempty"`
-	GlobalDailyShowLimit    int                   `json:"global_daily_show_limit,omitempty"`
-	Probe                   *ArrServerProbeResult `json:"probe,omitempty"`
+	Enabled                 bool                       `json:"enabled"`
+	URL                     string                     `json:"url"`
+	AllowInsecureSSL        bool                       `json:"allow_insecure_ssl"`
+	HasAPIKey               bool                       `json:"has_api_key"`
+	DefaultQualityProfileID int                        `json:"default_quality_profile_id"`
+	DefaultRootFolder       string                     `json:"default_root_folder"`
+	GlobalDailyMovieLimit   int                        `json:"global_daily_movie_limit,omitempty"`
+	GlobalDailyShowLimit    int                        `json:"global_daily_show_limit,omitempty"`
+	ProfileBuilder          *RadarrProfileBuildRequest `json:"profile_builder,omitempty"`
+	Probe                   *ArrServerProbeResult      `json:"probe,omitempty"`
 }
 
 // AutomateOrderEntry tracks a live movie/series order placed by Nexus Automate for rolling 24h quota enforcement.
@@ -354,6 +358,31 @@ type AutomatePacerState struct {
 	LastAdaptiveEstimateSec     float64        `json:"last_adaptive_estimate_sec,omitempty"`
 	ActiveEstimatedRemainingSec float64        `json:"active_estimated_remaining_sec,omitempty"`
 	LastActiveWindowDay         string         `json:"last_active_window_day,omitempty"`
+	QuietHoursActiveTracked     *bool          `json:"quiet_hours_active_tracked,omitempty"`
+}
+
+// AutomateJobForecastItem represents a projected upcoming Automate run in the 48h schedule queue.
+type AutomateJobForecastItem struct {
+	ListID               int     `json:"list_id"`
+	AutomateID           int     `json:"automate_id"`
+	ListName             string  `json:"list_name"`
+	ScheduledAt          string  `json:"scheduled_at"`
+	Priority             int     `json:"priority"`
+	CarryOver            bool    `json:"carry_over,omitempty"`
+	EstimatedDownloads   int     `json:"estimated_downloads"`
+	PendingDeletions     int     `json:"pending_deletions,omitempty"`
+	EstimatedDurationSec float64 `json:"estimated_duration_sec,omitempty"`
+	Reason               string  `json:"reason,omitempty"`
+}
+
+// AutomateJobForecast aggregates the next immediate job and 48h dynamic upcoming job queue.
+type AutomateJobForecast struct {
+	GeneratedAt       string                    `json:"generated_at"`
+	TotalDemandPerDay int                       `json:"total_demand_per_day"`
+	GlobalDailyLimit  int                       `json:"global_daily_limit"`
+	FairShareActive   bool                      `json:"fair_share_active"`
+	NextJob           *AutomateJobForecastItem  `json:"next_job,omitempty"`
+	Jobs              []AutomateJobForecastItem `json:"jobs"`
 }
 
 // SiloProfileRef describes a discovered Silo user profile for watched-status cleanup.
@@ -439,6 +468,7 @@ type AutomateListRunResult struct {
 	OrderedCount      int      `json:"ordered_count"`
 	TargetCount       int      `json:"target_count,omitempty"`
 	DeliveredCount    int      `json:"delivered_count,omitempty"`
+	InProgressCount   int      `json:"in_progress_count,omitempty"`
 	DeletedCount      int      `json:"deleted_count,omitempty"`
 	ReplacementsCount int      `json:"replacements_count,omitempty"`
 	UnmatchedCount    int      `json:"unmatched_count,omitempty"`
@@ -456,7 +486,7 @@ type AutomateListRunResult struct {
 	SkipDetail        string   `json:"skip_detail,omitempty"`
 	StartedAt         string   `json:"started_at,omitempty"`
 	EndedAt           string   `json:"ended_at,omitempty"`
-	StatusTone        string   `json:"status_tone,omitempty"` // "success", "warning", "error"
+	StatusTone        string   `json:"status_tone,omitempty"` // "success", "warning", "error", "in_progress"
 	Error             string   `json:"error,omitempty"`
 }
 
@@ -473,11 +503,12 @@ type AutomateRunSummary struct {
 	TotalOrdered      int                     `json:"total_ordered"`
 	TotalSkipped      int                     `json:"total_skipped"`
 	DeliveredCount    int                     `json:"delivered_count,omitempty"`
+	InProgressCount   int                     `json:"in_progress_count,omitempty"`
 	DeletedCount      int                     `json:"deleted_count,omitempty"`
 	ReplacementsCount int                     `json:"replacements_count,omitempty"`
 	UnmatchedCount    int                     `json:"unmatched_count,omitempty"`
 	FailedCount       int                     `json:"failed_count,omitempty"`
-	StatusTone        string                  `json:"status_tone,omitempty"` // "success", "warning", "error"
+	StatusTone        string                  `json:"status_tone,omitempty"` // "success", "warning", "error", "in_progress"
 	SonarrPaused      bool                    `json:"sonarr_paused"`
 	Notice            string                  `json:"notice,omitempty"`
 	ListResults       []AutomateListRunResult `json:"list_results,omitempty"`
@@ -1031,6 +1062,7 @@ type StateResponse struct {
 	AutomateQuietHoursUntil      string                          `json:"automate_quiet_hours_until,omitempty"`
 	LastWatchdogReport           *WatchdogReport                 `json:"last_watchdog_report,omitempty"`
 	AutomateStats                AutomateStatsOverview           `json:"automate_stats"`
+	AutomateJobForecast          *AutomateJobForecast            `json:"automate_job_forecast,omitempty"`
 	LabClockOffsetSec            int64                           `json:"lab_clock_offset_sec,omitempty"`
 	LabVirtualNow                string                          `json:"lab_virtual_now,omitempty"`
 	Job                    JobStatus                   `json:"job"`

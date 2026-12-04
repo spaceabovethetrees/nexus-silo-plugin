@@ -112,10 +112,17 @@ type App struct {
 	orderMonStopCh        chan struct{}
 	orderPollMu           sync.Mutex
 	orderPollInterval     time.Duration
-	pacerStartOnce        sync.Once
-	pacerWakeCh           chan struct{}
-	pacerStopCh           chan struct{}
-	pacerRunMu            sync.Mutex
+	pacerStartOnce         sync.Once
+	pacerWakeCh            chan struct{}
+	pacerStopCh            chan struct{}
+	watchedDebounceMu      sync.Mutex
+	watchedDebounceTimer   *time.Timer
+	serviceCooldownMu      sync.Mutex
+	serviceCooldownUntil   map[string]time.Time
+	serviceCooldownStrikes map[string]int
+	listTMDBMu             sync.RWMutex
+	listTMDBCache          map[int]map[int]bool
+	pacerRunMu             sync.Mutex
 	watchdogStartOnce     sync.Once
 	watchdogWakeCh        chan struct{}
 	watchdogStopCh        chan struct{}

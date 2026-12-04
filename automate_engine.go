@@ -573,6 +573,124 @@ func (a *App) markOrderHistoryOutcomeLocked(listID, tmdbID int, cycleID, outcome
 	}
 }
 
+func (a *App) oldestGlobalRecentAutomateOrderLocked(mediaType string, now time.Time) (time.Time, bool) {
+	if len(a.state.AutomateOrderHistory) == 0 {
+		return time.Time{}, false
+	}
+	debugSim := a.isDebugSimulateEnabledLocked()
+	cutoff := now.UTC().Add(-automateQuotaWindow)
+	wantMovie := mediaType == "" || strings.EqualFold(mediaType, "movie")
+	var oldest time.Time
+	found := false
+	for _, entries := range a.state.AutomateOrderHistory {
+		for _, ent := range entries {
+			if !debugSim && isSimulatedOrderEntry(ent) {
+				continue
+			}
+			if !isEffectiveOrderOutcome(ent.Outcome) {
+				continue
+			}
+			mt := strings.ToLower(strings.TrimSpace(ent.MediaType))
+			isMovie := mt == "" || mt == "movie"
+			if wantMovie != isMovie {
+				continue
+			}
+			ts, err := time.Parse(time.RFC3339, strings.TrimSpace(ent.OrderedAt))
+			if err != nil || ts.UTC().Before(cutoff) {
+				continue
+			}
+			if !found || ts.UTC().Before(oldest) {
+				oldest = ts.UTC()
+				found = true
+			}
+		}
+	}
+	return oldest, found
+}
+
+func (a *App) recentGlobalAutomateOrderTimesLocked(mediaType string, now time.Time) []time.Time {
+	if len(a.state.AutomateOrderHistory) == 0 {
+		return nil
+	}
+	debugSim := a.isDebugSimulateEnabledLocked()
+	cutoff := now.UTC().Add(-automateQuotaWindow)
+	wantMovie := mediaType == "" || strings.EqualFold(mediaType, "movie")
+	var out []time.Time
+	for _, entries := range a.state.AutomateOrderHistory {
+		for _, ent := range entries {
+			if !debugSim && isSimulatedOrderEntry(ent) {
+				continue
+			}
+			if !isEffectiveOrderOutcome(ent.Outcome) {
+				continue
+			}
+			mt := strings.ToLower(strings.TrimSpace(ent.MediaType))
+			isMovie := mt == "" || mt == "movie"
+			if wantMovie != isMovie {
+				continue
+			}
+			ts, err := time.Parse(time.RFC3339, strings.TrimSpace(ent.OrderedAt))
+			if err == nil && !ts.UTC().Before(cutoff) {
+				out = append(out, ts.UTC())
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out
+}
+
+func (a *App) recentListAutomateOrderTimesLocked(listID int, now time.Time) []time.Time {
+	entries := a.state.AutomateOrderHistory[listID]
+	if len(entries) == 0 {
+		return nil
+	}
+	debugSim := a.isDebugSimulateEnabledLocked()
+	cutoff := now.UTC().Add(-automateQuotaWindow)
+	var out []time.Time
+	for _, ent := range entries {
+		if !debugSim && isSimulatedOrderEntry(ent) {
+			continue
+		}
+		if !isEffectiveOrderOutcome(ent.Outcome) {
+			continue
+		}
+		ts, err := time.Parse(time.RFC3339, strings.TrimSpace(ent.OrderedAt))
+		if err == nil && !ts.UTC().Before(cutoff) {
+			out = append(out, ts.UTC())
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out
+}
+
+func (a *App) recordListTMDBEntries(listID int, entries []mdblistEntry) {
+	if listID == 0 {
+		return
+	}
+	set := make(map[int]bool, len(entries))
+	for _, ent := range entries {
+		if id := extractEntryTMDBID(ent); id > 0 {
+			set[id] = true
+		}
+	}
+	a.listTMDBMu.Lock()
+	if a.listTMDBCache == nil {
+		a.listTMDBCache = make(map[int]map[int]bool)
+	}
+	a.listTMDBCache[listID] = set
+	a.listTMDBMu.Unlock()
+}
+
+func (a *App) getListTMDBSet(listID int) (map[int]bool, bool) {
+	a.listTMDBMu.RLock()
+	defer a.listTMDBMu.RUnlock()
+	if a.listTMDBCache == nil {
+		return nil, false
+	}
+	set, ok := a.listTMDBCache[listID]
+	return set, ok
+}
+
 func (a *App) oldestRecentAutomateOrderLocked(listID int, now time.Time) (time.Time, bool) {
 	entries := a.state.AutomateOrderHistory[listID]
 	if len(entries) == 0 {
@@ -968,9 +1086,12 @@ func isSimulatedRunSummary(s AutomateRunSummary) bool {
 	return s.Simulated || s.DryRun || strings.HasPrefix(strings.ToLower(strings.TrimSpace(s.Trigger)), "lab_")
 }
 
-func computeStatusTone(hasErr bool, warnings int, delivered int, ordered int, dryRun bool, notice string) string {
+func computeStatusTone(hasErr bool, warnings int, delivered int, ordered int, inProgress int, dryRun bool, notice string) string {
 	if hasErr {
 		return "error"
+	}
+	if inProgress > 0 && !dryRun {
+		return "in_progress"
 	}
 	if warnings > 0 || (strings.TrimSpace(notice) != "" && ordered == 0 && !dryRun) {
 		return "warning"
@@ -994,6 +1115,7 @@ func (a *App) recomputeAutomateRunSummaryStatsLocked(s *AutomateRunSummary) {
 
 	type orderStats struct {
 		delivered    int
+		inProgress   int
 		deleted      int
 		replacements int
 		unmatched    int
@@ -1007,6 +1129,9 @@ func (a *App) recomputeAutomateRunSummaryStatsLocked(s *AutomateRunSummary) {
 				continue
 			}
 			st := byList[ord.ListID]
+			if isAutomateOrderActiveStatus(ord.Status) {
+				st.inProgress++
+			}
 			switch strings.ToLower(strings.TrimSpace(ord.Status)) {
 			case AutomateOrderStatusComplete:
 				st.delivered++
@@ -1033,6 +1158,7 @@ func (a *App) recomputeAutomateRunSummaryStatsLocked(s *AutomateRunSummary) {
 	}
 
 	totalDelivered := 0
+	totalInProgress := 0
 	totalDeleted := 0
 	totalRep := 0
 	totalUnmatched := 0
@@ -1056,6 +1182,7 @@ func (a *App) recomputeAutomateRunSummaryStatsLocked(s *AutomateRunSummary) {
 			if st.delivered > lr.DeliveredCount {
 				lr.DeliveredCount = st.delivered
 			}
+			lr.InProgressCount = st.inProgress
 			if st.deleted > lr.DeletedCount {
 				lr.DeletedCount = st.deleted
 			}
@@ -1071,15 +1198,18 @@ func (a *App) recomputeAutomateRunSummaryStatsLocked(s *AutomateRunSummary) {
 			if st.latestAt != "" && st.latestAt > lr.EndedAt {
 				lr.EndedAt = st.latestAt
 			}
+		} else {
+			lr.InProgressCount = 0
 		}
 		lrHasErr := strings.TrimSpace(lr.Error) != ""
 		if lrHasErr {
 			anyListErr = true
 		}
-		lr.StatusTone = computeStatusTone(lrHasErr, lr.ReplacementsCount+lr.UnmatchedCount+lr.FailedCount, lr.DeliveredCount, lr.OrderedCount, s.DryRun, "")
+		lr.StatusTone = computeStatusTone(lrHasErr, lr.ReplacementsCount+lr.UnmatchedCount+lr.FailedCount, lr.DeliveredCount, lr.OrderedCount, lr.InProgressCount, s.DryRun, "")
 		totalOrdered += lr.OrderedCount
 		totalSkipped += lr.SkippedInSilo + lr.SkippedInArr + lr.SkippedQuota + lr.SkippedSonarr + lr.SkippedInvalid + lr.SkippedUnreleased
 		totalDelivered += lr.DeliveredCount
+		totalInProgress += lr.InProgressCount
 		totalDeleted += lr.DeletedCount
 		totalRep += lr.ReplacementsCount
 		totalUnmatched += lr.UnmatchedCount
@@ -1096,6 +1226,7 @@ func (a *App) recomputeAutomateRunSummaryStatsLocked(s *AutomateRunSummary) {
 	if totalDelivered > s.DeliveredCount {
 		s.DeliveredCount = totalDelivered
 	}
+	s.InProgressCount = totalInProgress
 	if totalDeleted > s.DeletedCount {
 		s.DeletedCount = totalDeleted
 	}
@@ -1110,7 +1241,7 @@ func (a *App) recomputeAutomateRunSummaryStatsLocked(s *AutomateRunSummary) {
 	}
 
 	hasErr := strings.TrimSpace(s.Error) != "" || anyListErr || (s.FailedCount > 0 && s.DeliveredCount == 0 && s.TotalOrdered == 0)
-	s.StatusTone = computeStatusTone(hasErr, s.ReplacementsCount+s.UnmatchedCount+s.FailedCount, s.DeliveredCount, s.TotalOrdered, s.DryRun, s.Notice)
+	s.StatusTone = computeStatusTone(hasErr, s.ReplacementsCount+s.UnmatchedCount+s.FailedCount, s.DeliveredCount, s.TotalOrdered, s.InProgressCount, s.DryRun, s.Notice)
 }
 
 func (a *App) recordAutomateRunSummaryLocked(s AutomateRunSummary, addToRecent bool) {
@@ -1815,9 +1946,21 @@ func (a *App) executeAutomateListPass(
 		return res
 	}
 
+	if !dryRun {
+		if rem, cd := a.serviceCooldownRemaining("radarr"); cd {
+			res.SkipReason = "cooldown"
+			res.SkipDetail = fmt.Sprintf("Radarr cooldown active (%ds remaining)", int(rem.Seconds()))
+			return res
+		}
+	}
 	if minFreeDiskGB > 0 && !dryRun {
 		diskOK, freeBytes, matchedPath, diskErr := a.checkRadarrDiskSpace(ctx, trace, radarrCfg, effRootFolder, minFreeDiskGB)
 		if diskErr != nil {
+			if isTransientContainerRestartErr(0, diskErr) {
+				res.SkipReason = "cooldown"
+				res.SkipDetail = "Radarr temporarily unreachable/restarting; deferring pass"
+				return res
+			}
 			trace.Warn("Radarr disk space check failed cleanly; continuing", diskErr.Error())
 		} else if !diskOK {
 			freeGB := freeBytes / (1024 * 1024 * 1024)
@@ -2173,6 +2316,20 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 
 	if summary.TotalOrdered == 0 && len(summary.ListResults) > 0 {
 		summary.Notice = summarizeZeroOrderedReason(summary.ListResults)
+	}
+
+	if strings.EqualFold(trig, "manual") {
+		detailMsg := fmt.Sprintf("Manual run completed — ordered %d title(s) across %d list(s)", summary.TotalOrdered, len(summary.ListResults))
+		if summary.TotalOrdered == 0 {
+			if strings.TrimSpace(summary.Notice) != "" {
+				detailMsg = fmt.Sprintf("Manual run completed — %s", summary.Notice)
+			} else {
+				detailMsg = "Manual run completed — 0 new titles (all rules & quotas satisfied)"
+			}
+		}
+		a.mu.Lock()
+		a.appendAutomateHistoryLocked(now, "run", 0, "Manual Run", "", 0, 0, detailMsg, dryRun)
+		a.mu.Unlock()
 	}
 
 	saveSummary(summary, true)

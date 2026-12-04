@@ -394,13 +394,23 @@ async function loadState(captureInitialOrder = false, opts = {}) {
     safeUiCall("renderAutomateTabLive", () => {
       renderAutomateDryRunCard();
       updateAutomateLabTabVisibility();
-      if (activeAutomateSubTab === "lists") {
+      if (activeAutomateSubTab === "overview") {
+        if (opts.refreshArrConfig && typeof populateOverviewUI === "function") {
+          populateOverviewUI();
+        } else if (typeof renderAutomateOverviewForecast === "function") {
+          renderAutomateOverviewForecast();
+        }
+      } else if (activeAutomateSubTab === "jobs") {
+        if (typeof renderAutomateJobsTab === "function") {
+          renderAutomateJobsTab();
+        }
+      } else if (activeAutomateSubTab === "lists") {
         patchAutomateListsLiveUI();
       } else if (activeAutomateSubTab === "history") {
         renderAutomateHistoryTab();
       } else if (activeAutomateSubTab === "lab") {
         renderAutomateLabTab();
-      } else if (opts.refreshArrConfig) {
+      } else if (activeAutomateSubTab === "servers" && opts.refreshArrConfig) {
         populateArrConfigUI();
       }
     });
@@ -999,7 +1009,7 @@ function hasActiveAutomatePollingWork() {
   const activeOrders = orders.some(o => (debugSim || !o.simulated) && ["ordered", "searching", "downloading", "importing", "indexing"].includes(String(o.status || "").toLowerCase()));
   const jobAuto = Boolean(state?.job?.running && state?.job?.kind === "automate");
   if (activeOrders || jobAuto) return true;
-  if (isMasterAutomateTabOpen() && (state?.automate_has_active_orders || activeAutomateSubTab === "history" || activeAutomateSubTab === "lab")) {
+  if (isMasterAutomateTabOpen() && (state?.automate_has_active_orders || activeAutomateSubTab === "jobs" || activeAutomateSubTab === "history" || activeAutomateSubTab === "lab")) {
     return true;
   }
   return false;
@@ -1285,13 +1295,23 @@ function renderFrontStatusSection() {
     }).slice(0, 5);
 
     let runsHTML = "";
+    const allOrders = Array.isArray(state?.automate_orders) ? state.automate_orders : [];
+    const activeStatuses = new Set(["ordered", "searching", "downloading", "importing", "indexing"]);
     if (visibleRuns.length === 0) {
       runsHTML = `<div class="front-automate-empty">${escapeHtml(t("statusAutomateNone"))}</div>`;
     } else {
       runsHTML = `<div class="front-automate-runs-list">${visibleRuns.map(run => {
-        const tone = (run.status_tone === "error" || run.status_tone === "warning" || run.status_tone === "success")
-          ? run.status_tone
-          : (run.error ? "error" : ((Number(run.replacements_count || 0) + Number(run.unmatched_count || 0) + Number(run.failed_count || 0)) > 0 ? "warning" : "success"));
+        const activeForRun = run.run_id
+          ? allOrders.filter(o => o && (o.cycle_id === run.run_id || o.run_id === run.run_id) && activeStatuses.has(String(o.status || "").toLowerCase())).length
+          : 0;
+        const inProgressCnt = Math.max(Number(run.in_progress_count || 0), activeForRun);
+        const rawTone = String(run.status_tone || "");
+        let tone = (rawTone === "error" || rawTone === "warning" || rawTone === "in_progress" || rawTone === "success")
+          ? rawTone
+          : (run.error ? "error" : (inProgressCnt > 0 ? "in_progress" : ((Number(run.replacements_count || 0) + Number(run.unmatched_count || 0) + Number(run.failed_count || 0)) > 0 ? "warning" : "success")));
+        if (inProgressCnt > 0 && tone === "success") {
+          tone = "in_progress";
+        }
         const timeRange = formatFrontRunTimeRange(run.started_at || run.timestamp, run.ended_at || run.timestamp);
 
         const listResults = Array.isArray(run.list_results) ? run.list_results : [];
@@ -1323,6 +1343,8 @@ function renderFrontStatusSection() {
           outcomeText = run.error;
         } else if (tone === "error") {
           outcomeText = t("statusAutomateOutcomeFailed");
+        } else if (tone === "in_progress") {
+          outcomeText = t("statusAutomateOutcomeInProgress", { done: deliveredCnt, total: orderedCnt });
         } else if (tone === "warning") {
           outcomeText = run.notice || t("statusAutomateOutcomeWarnings");
         }
@@ -1903,7 +1925,9 @@ function render() {
 
   const filtered = regularLists.filter(l => {
     const isEnabled = !!(rules[l.id] && rules[l.id].enabled);
+    const isAutomateEnabled = !!(rules[l.id] && rules[l.id].automate_enabled);
     if (statusF === "active" && !isEnabled) return false;
+    if (statusF === "automate_active" && !isAutomateEnabled) return false;
     if (statusF === "inactive" && isEnabled) return false;
     if (activeTab === "liked" && l.category !== "liked") return false;
     if (activeTab === "external" && l.category !== "external") return false;
