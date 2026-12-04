@@ -89,7 +89,11 @@ func (f *FlexBool) UnmarshalJSON(data []byte) error {
 // WatchlistListID is the reserved sentinel ID used for the user's personal MDBList Watchlist.
 const WatchlistListID = -1
 
+// NexusTalkListID is the reserved sentinel ID used for the pinned Nexus Talk Silo collection.
+const NexusTalkListID = -2
+
 const (
+	MaxNexusTalkPresets = 10
 	MaxAutomateLists               = 15
 	DefaultScheduleIntervalMinutes = 60
 	DefaultAutomateDailyLimit      = 3
@@ -277,10 +281,21 @@ type AutomateOrderRecord struct {
 	QualityTier         string  `json:"quality_tier,omitempty"`
 	WatchedSatisfiedAt  string  `json:"watched_satisfied_at,omitempty"`
 	DeleteEligibleAt    string  `json:"delete_eligible_at,omitempty"`
-	Simulated           bool    `json:"simulated,omitempty"`
-	OrderedAt           string  `json:"ordered_at"`
-	UpdatedAt           string  `json:"updated_at"`
-	CompletedAt         string  `json:"completed_at,omitempty"`
+	Simulated                  bool    `json:"simulated,omitempty"`
+	NexusTalkRequest           bool    `json:"nexus_talk_request,omitempty"`
+	NexusTalkChatID            int64   `json:"nexus_talk_chat_id,omitempty"`
+	NexusTalkPresetID          string  `json:"nexus_talk_preset_id,omitempty"`
+	NexusTalkPresetName        string  `json:"nexus_talk_preset_name,omitempty"`
+	NexusTalkRequestedQuality  string  `json:"nexus_talk_requested_quality,omitempty"`
+	NexusTalkLastStage         string  `json:"nexus_talk_last_stage,omitempty"`
+	NexusTalkDownloadStartedAt string  `json:"nexus_talk_download_started_at,omitempty"`
+	NexusTalkETASent           bool    `json:"nexus_talk_eta_sent,omitempty"`
+	NexusTalkFallbackNotified  bool    `json:"nexus_talk_fallback_notified,omitempty"`
+	NexusTalkMessageID         int64   `json:"nexus_talk_message_id,omitempty"`
+	ProtectedKeep              bool    `json:"protected_keep,omitempty"`
+	OrderedAt                  string  `json:"ordered_at"`
+	UpdatedAt                  string  `json:"updated_at"`
+	CompletedAt                string  `json:"completed_at,omitempty"`
 }
 
 // AutomateQualityTierTiming stores compact EMA delivery metrics for a quality tier.
@@ -941,6 +956,169 @@ type PluginState struct {
 	LastFullSync            string                      `json:"last_full_sync"`
 	LastSyncTrigger         string                      `json:"last_sync_trigger"` // "manual", "scheduled", or "event"
 	LastRefreshAt           string                      `json:"last_refresh_at"`
+	Telegram                TelegramConfig              `json:"telegram,omitempty"`
+	NexusTalk               NexusTalkConfig             `json:"nexus_talk,omitempty"`
+}
+
+// TelegramAuthorizedChat represents a paired 1-on-1 private chat or closed household group chat.
+type TelegramAuthorizedChat struct {
+	ChatID     int64  `json:"chat_id"`
+	Type       string `json:"type"` // "private", "group", "supergroup"
+	Title      string `json:"title,omitempty"`
+	Username   string `json:"username,omitempty"`
+	FirstName  string `json:"first_name,omitempty"`
+	PairedAt   string `json:"paired_at"`
+	BotIsAdmin bool   `json:"bot_is_admin,omitempty"`
+}
+
+// TelegramConfig persists Telegram Bot connection, pairing, and 2-way verification state.
+type TelegramConfig struct {
+	BotToken          string                   `json:"bot_token,omitempty"`
+	BotID             int64                    `json:"bot_id,omitempty"`
+	BotUsername       string                   `json:"bot_username,omitempty"`
+	BotName           string                   `json:"bot_name,omitempty"`
+	ConnectedAt       string                   `json:"connected_at,omitempty"`
+	LastUpdateID      int64                    `json:"last_update_id,omitempty"`
+	PairingCode       string                   `json:"pairing_code,omitempty"`
+	PairingExpiresAt  string                   `json:"pairing_expires_at,omitempty"`
+	AuthorizedChats   []TelegramAuthorizedChat `json:"authorized_chats,omitempty"`
+	TwoWayVerified    bool                     `json:"two_way_verified"`
+	TwoWayVerifiedAt  string                   `json:"two_way_verified_at,omitempty"`
+	LastTestSentAt    string                   `json:"last_test_sent_at,omitempty"`
+	LastError         string                   `json:"last_error,omitempty"`
+	MenuConfiguredAt  string                   `json:"menu_configured_at,omitempty"`
+}
+
+// TelegramPublicState exposes Telegram bot state to the UI without leaking the raw bot token.
+type TelegramPublicState struct {
+	Configured       bool                     `json:"configured"`
+	HasBotToken      bool                     `json:"has_bot_token"`
+	BotID            int64                    `json:"bot_id,omitempty"`
+	BotUsername      string                   `json:"bot_username,omitempty"`
+	BotName          string                   `json:"bot_name,omitempty"`
+	ConnectedAt      string                   `json:"connected_at,omitempty"`
+	PairingCode      string                   `json:"pairing_code,omitempty"`
+	PairingExpiresAt string                   `json:"pairing_expires_at,omitempty"`
+	DeepLink         string                   `json:"deep_link,omitempty"`
+	AuthorizedChats  []TelegramAuthorizedChat `json:"authorized_chats"`
+	TwoWayVerified   bool                     `json:"two_way_verified"`
+	TwoWayVerifiedAt string                   `json:"two_way_verified_at,omitempty"`
+	LastTestSentAt   string                   `json:"last_test_sent_at,omitempty"`
+	LastError        string                   `json:"last_error,omitempty"`
+	PollerRunning    bool                     `json:"poller_running"`
+}
+
+// NexusTalkPreset stores a named download preset (up to 10) for Nexus Talk.
+// Optional Sonarr fields are reserved for seamless future TV show support.
+type NexusTalkPreset struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Order             int    `json:"order,omitempty"`
+	RootFolder        string `json:"root_folder"`
+	ProfileMode       string `json:"profile_mode"` // "existing" or "custom"
+	RadarrProfileID   int    `json:"radarr_profile_id,omitempty"`
+	RadarrProfileName string `json:"radarr_profile_name,omitempty"`
+	MinQuality        string `json:"min_quality,omitempty"`
+	MaxQuality        string `json:"max_quality,omitempty"`
+	AllowUpgrades     bool   `json:"allow_upgrades,omitempty"`
+	CopyFromProfileID int    `json:"copy_from_profile_id,omitempty"`
+	SonarrProfileID   int    `json:"sonarr_profile_id,omitempty"`
+	SonarrRootFolder  string `json:"sonarr_root_folder,omitempty"`
+}
+
+// TelegramNotificationPrefs controls Telegram delivery, Quiet Hours, and silent notification modes.
+type TelegramNotificationPrefs struct {
+	NotifyNewDownload     *bool `json:"notify_new_download,omitempty"`
+	NotifyFailed          *bool `json:"notify_failed,omitempty"`
+	NotifyDeletionWarning *bool `json:"notify_deletion_warning,omitempty"`
+	NotifyDailySummary    *bool `json:"notify_daily_summary,omitempty"`
+	RespectQuietHours     *bool `json:"respect_quiet_hours,omitempty"`
+	SilentStatusUpdates   *bool `json:"silent_status_updates,omitempty"`
+	SilentAllMessages     *bool `json:"silent_all_messages,omitempty"`
+}
+
+// NexusTalkItem tracks a title ordered via Nexus Talk for the pinned Silo collection & sofa control.
+type NexusTalkItem struct {
+	TMDBID             int    `json:"tmdb_id"`
+	IMDBID             string `json:"imdb_id,omitempty"`
+	MediaType          string `json:"media_type"` // "movie" (or future "tv")
+	Title              string `json:"title"`
+	Year               int    `json:"year,omitempty"`
+	PosterURL          string `json:"poster_url,omitempty"`
+	ProviderID         string `json:"provider_id,omitempty"`
+	ProviderName       string `json:"provider_name,omitempty"`
+	PresetID           string `json:"preset_id,omitempty"`
+	PresetName         string `json:"preset_name,omitempty"`
+	Status             string `json:"status,omitempty"`
+	ProtectedKeep      bool   `json:"protected_keep,omitempty"`
+	RequestedAt        string `json:"requested_at"`
+	DeliveredAt        string `json:"delivered_at,omitempty"`
+	TelegramMessageID  int64  `json:"telegram_message_id,omitempty"`
+	TelegramChatID     int64  `json:"telegram_chat_id,omitempty"`
+	RadarrMovieID      int    `json:"radarr_movie_id,omitempty"`
+	SiloContentID      string `json:"silo_content_id,omitempty"`
+}
+
+// NexusTalkPendingRequest tracks a link/search card awaiting user action (/download, /justdownload, /watchlist, or preset pick).
+type NexusTalkPendingRequest struct {
+	ID                string           `json:"id"`
+	ChatID            int64            `json:"chat_id"`
+	CardMessageID     int64            `json:"card_message_id,omitempty"`
+	PromptMessageID   int64            `json:"prompt_message_id,omitempty"`
+	Step              string           `json:"step"` // "choose_action" or "choose_preset"
+	ProviderID        string           `json:"provider_id,omitempty"`
+	ProviderName      string           `json:"provider_name,omitempty"`
+	CanonicalURL      string           `json:"canonical_url,omitempty"`
+	MediaType         string           `json:"media_type"` // "movie" or "tv"
+	TMDBID            int              `json:"tmdb_id,omitempty"`
+	IMDBID            string           `json:"imdb_id,omitempty"`
+	Title             string           `json:"title"`
+	Year              int              `json:"year,omitempty"`
+	PosterURL         string           `json:"poster_url,omitempty"`
+	Rating            float64          `json:"rating,omitempty"`
+	Runtime           int              `json:"runtime,omitempty"`
+	InSilo            bool             `json:"in_silo,omitempty"`
+	InRadarr          bool             `json:"in_radarr,omitempty"`
+	CreatedAt         string           `json:"created_at"`
+}
+
+// NexusTalkConfig stores Nexus Talk presets, notification preferences, requested items, and message mappings.
+type NexusTalkConfig struct {
+	Presets              []NexusTalkPreset           `json:"presets,omitempty"`
+	DefaultPresetID      string                      `json:"default_preset_id,omitempty"`
+	Notifications        TelegramNotificationPrefs   `json:"notifications,omitempty"`
+	Items                []NexusTalkItem             `json:"items,omitempty"`
+	PendingRequests      []NexusTalkPendingRequest   `json:"pending_requests,omitempty"`
+	MessageTMDBMap       map[string]int              `json:"message_tmdb_map,omitempty"` // "<chat_id>:<message_id>" -> tmdb_id
+	LastDailySummaryDate string                      `json:"last_daily_summary_date,omitempty"`
+}
+
+// NexusTalkNotificationsView exposes concrete bool values of notification settings to the UI.
+type NexusTalkNotificationsView struct {
+	NotifyNewDownload     bool `json:"notify_new_download"`
+	NotifyFailed          bool `json:"notify_failed"`
+	NotifyDeletionWarning bool `json:"notify_deletion_warning"`
+	NotifyDailySummary    bool `json:"notify_daily_summary"`
+	RespectQuietHours     bool `json:"respect_quiet_hours"`
+	SilentStatusUpdates   bool `json:"silent_status_updates"`
+	SilentAllMessages     bool `json:"silent_all_messages"`
+}
+
+// NexusTalkPublicConfig exposes Nexus Talk configuration to the UI.
+type NexusTalkPublicConfig struct {
+	Presets         []NexusTalkPreset          `json:"presets"`
+	MaxPresets      int                        `json:"max_presets"`
+	DefaultPresetID string                     `json:"default_preset_id"`
+	Notifications   NexusTalkNotificationsView `json:"notifications"`
+	ItemCount       int                        `json:"item_count"`
+}
+
+// ShareProviderInfo describes an active ShareProvider in ShareProviderRegistry.
+type ShareProviderInfo struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Domains     []string `json:"domains"`
+	Description string   `json:"description,omitempty"`
 }
 
 // SiloLibrary represents a configured media library in Silo Server.
@@ -1071,6 +1249,10 @@ type StateResponse struct {
 	LastRefreshAt          string                      `json:"last_refresh_at"`
 	SiloPublicURL          string                      `json:"silo_public_url"`
 	HostLanguage           string                      `json:"host_language"`
+	Telegram               TelegramPublicState         `json:"telegram"`
+	NexusTalk              NexusTalkPublicConfig       `json:"nexus_talk"`
+	ShareProviders         []ShareProviderInfo         `json:"share_providers"`
+	NexusTalkListID        int                         `json:"nexus_talk_list_id"`
 }
 
 // JobStatus exposes current background job progress to the Admin UI.

@@ -424,6 +424,7 @@
           <button type="button" id="masterTabPoster" class="master-nav-item active" onclick="switchMasterTab('poster')">Poster Designer</button>
           <button type="button" id="masterTabProviders" class="master-nav-item" onclick="switchMasterTab('providers')">Providers</button>
           <button type="button" id="masterTabAutomate" class="master-nav-item" onclick="switchMasterTab('automate')">Automate</button>
+          <button type="button" id="masterTabNexusTalk" class="master-nav-item" onclick="switchMasterTab('nexustalk')">Nexus Talk</button>
           <button type="button" id="masterTabScheduler" class="master-nav-item" onclick="switchMasterTab('scheduler')">Scheduler</button>
           <div class="master-nav-divider" role="separator"></div>
           <button type="button" id="masterTabStatus" class="master-nav-item" onclick="switchMasterTab('status')">Status</button>
@@ -900,15 +901,93 @@
             <div class="automate-panel-header">
               <div class="master-panel-head">
                 <h3 id="providersPanelTitle">Providers</h3>
-                <p id="providersPanelSub" class="master-panel-sub">Configure external metadata and backdrop providers for Nexus.</p>
+                <p id="providersPanelSub" class="master-panel-sub">Configure Telegram communication, metadata, and backdrop providers for Nexus.</p>
               </div>
               <div id="providersSubNav" class="automate-subnav" role="tablist">
-                <button type="button" id="providerSubTabTmdb" class="automate-subtab active" role="tab" aria-selected="true" data-provider-tab="tmdb" onclick="switchProviderSubTab('tmdb')">TMDb</button>
+                <button type="button" id="providerSubTabTelegram" class="automate-subtab active" role="tab" aria-selected="true" data-provider-tab="telegram" onclick="switchProviderSubTab('telegram')">Telegram</button>
+                <button type="button" id="providerSubTabTmdb" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="tmdb" onclick="switchProviderSubTab('tmdb')">TMDb</button>
                 <button type="button" id="providerSubTabMdblist" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="mdblist" onclick="switchProviderSubTab('mdblist')">MDBList</button>
               </div>
             </div>
 
-            <div id="providerPaneTmdb" class="provider-subpane" data-provider-pane="tmdb" role="tabpanel">
+            <div id="providerPaneTelegram" class="provider-subpane" data-provider-pane="telegram" role="tabpanel">
+              <div class="provider-subpane-head">
+                <div class="tg-head-row">
+                  <div>
+                    <h4 id="tgPanelTitle" class="general-card-title">Telegram Bot (Nexus Talk)</h4>
+                    <p id="tgPanelSub" class="master-panel-sub">Connect a dedicated Telegram bot you own in @BotFather for 2-way link sharing, live download progress, and sofa control.</p>
+                  </div>
+                  <div class="tg-head-badges">
+                    <span id="tgConnBadge" class="badge">Not connected</span>
+                    <span id="tgTwoWayBadge" class="badge hidden">Not verified</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="studio-section tmdb-card tg-guide-card">
+                <div class="tg-guide-head">
+                  <div>
+                    <div id="tgGuideTitle" class="tmdb-card-title">1. Create your dedicated Nexus bot in @BotFather</div>
+                    <div id="tgGuideDesc" class="tmdb-card-desc">Your bot username must include <strong>nexus</strong> (e.g. <code>@home_nexus_bot</code>) so existing general-purpose bots are never reused by accident.</div>
+                  </div>
+                  <a id="tgOpenBotFatherLink" class="about-link-btn" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">Open @BotFather ↗</a>
+                </div>
+                <div class="tg-guide-actions">
+                  <button type="button" id="btnTgCopyNewbot" class="sm" onclick="copyTelegramBotFatherCmd('/newbot', this)">Copy /newbot</button>
+                  <button type="button" id="btnTgCopyUserpic" class="sm" onclick="copyTelegramBotFatherCmd('/setuserpic', this)">Copy /setuserpic</button>
+                  <a id="btnTgDownloadLogo" class="about-link-btn" href="api/telegram/logo.png" download="nexus-logo-512.png">Download Nexus Logo (512×512)</a>
+                </div>
+              </div>
+
+              <div class="studio-section tmdb-card">
+                <div class="tg-connect-head">
+                  <div>
+                    <div id="tgTokenTitle" class="tmdb-card-title">2. Connect Bot Token</div>
+                    <div id="tgTokenDesc" class="tmdb-card-desc">Paste the HTTP API token from @BotFather. Nexus automatically sets the bot name, description, and command menu.</div>
+                  </div>
+                </div>
+                <div id="tgConnectForm" class="tg-token-row">
+                  <input type="password" id="tgBotTokenInput" class="full-width" placeholder="123456789:ABCdef..." autocomplete="off" />
+                  <button type="button" id="btnTgConnect" class="sm primary" onclick="connectTelegramBotUI()">Connect Bot</button>
+                </div>
+                <div id="tgConnectedIdentityRow" class="tg-connected-row hidden">
+                  <div class="tg-connected-meta">
+                    <strong id="tgBotUsernameText">@nexus_bot</strong>
+                    <span id="tgBotIdentityNote" class="tmdb-card-desc">Dedicated bot active — Nexus poller running.</span>
+                  </div>
+                  <button type="button" id="btnTgDisconnect" class="sm danger" onclick="disconnectTelegramBotUI()">Disconnect Bot</button>
+                </div>
+                <div id="tgConnectError" class="tg-error-banner hidden"></div>
+              </div>
+
+              <div id="tgPairingSection" class="studio-section tmdb-card hidden">
+                <div class="tg-pair-grid">
+                  <div class="tg-pair-left">
+                    <div id="tgPairTitle" class="tmdb-card-title">3. Pair Chat or Household Group &amp; Verify 2-Way</div>
+                    <p id="tgPairDesc" class="tmdb-card-desc">Scan the QR code or open the deep link in Telegram for 1-on-1 chat, or add the bot to a household group as <strong>Group Admin</strong> and send the 6-digit code.</p>
+                    <div class="tg-pair-code-row">
+                      <span id="tgPairCodeLbl" class="tg-pair-lbl">One-time pairing code:</span>
+                      <code id="tgPairingCodeText" class="tg-pair-code">------</code>
+                      <button type="button" id="btnTgNewPairCode" class="sm" onclick="startTelegramPairingUI()">New Code</button>
+                    </div>
+                    <div class="tg-pair-btn-row">
+                      <a id="tgDeepLinkBtn" class="about-link-btn hidden" href="https://t.me/" target="_blank" rel="noopener noreferrer">Open in Telegram ↗</a>
+                      <button type="button" id="btnTgSendTest" class="sm primary" onclick="sendTelegramTestMessageUI()">Send Test Message</button>
+                    </div>
+                    <p id="tgVerifyHint" class="automate-inline-note">Tap <strong>OK</strong> on the Telegram test card (or reply <code>ok</code>) to turn 2-Way Verified green.</p>
+                    <div id="tgPairedChatsWrap" class="tg-paired-chats">
+                      <div id="tgPairedChatsTitle" class="tg-paired-chats-title">Authorized Chats</div>
+                      <div id="tgPairedChatsList" class="tg-paired-chats-list"></div>
+                    </div>
+                  </div>
+                  <div class="tg-pair-qr-wrap">
+                    <img id="tgPairingQrImg" class="tg-pair-qr" src="" alt="Telegram pairing QR code" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="providerPaneTmdb" class="provider-subpane hidden" data-provider-pane="tmdb" role="tabpanel">
               <div class="provider-subpane-head">
                 <h4 id="tmdbPanelTitle" class="general-card-title">TMDb Background &amp; Ken Burns</h4>
                 <p id="tmdbPanelSub" class="master-panel-sub">Configure HD widescreen backdrops and continuous Ken Burns motion for the main Nexus interface.</p>
@@ -1410,6 +1489,130 @@
             </div>
           </div>
 
+          <div id="masterPanelNexusTalk" class="master-panel master-scroll-panel hidden">
+            <div class="master-panel-head">
+              <div class="nt-panel-title-row">
+                <h3 id="nexusTalkPanelTitle">Nexus Talk</h3>
+                <span id="ntSetupBadge" class="badge">Telegram not connected</span>
+              </div>
+              <p id="nexusTalkPanelSub" class="master-panel-sub">Configure up to 10 Radarr download presets, /justdownload defaults, notification quiet/silent behavior, and supported share providers.</p>
+            </div>
+
+            <div class="studio-section nt-section-card">
+              <div class="nt-section-head">
+                <div>
+                  <h4 id="ntPresetsTitle" class="automate-server-title">Download Presets (up to 10)</h4>
+                  <p id="ntPresetsSub" class="automate-server-sub">Create named presets linked to existing Radarr profiles or auto-managed <code>Nexus Talk - &lt;Name&gt;</code> profiles.</p>
+                </div>
+                <span id="ntPresetCountBadge" class="badge">0 / 10</span>
+              </div>
+
+              <div id="ntPresetsList" class="nt-presets-list"></div>
+
+              <div id="ntPresetEditorCard" class="nt-preset-editor">
+                <div class="nt-editor-head">
+                  <strong id="ntEditorTitle">Add Download Preset</strong>
+                </div>
+                <div class="studio-grid-2">
+                  <div class="field">
+                    <label id="lblNtPresetName" for="ntPresetNameInput">Preset Name</label>
+                    <input type="text" id="ntPresetNameInput" class="full-width" placeholder="e.g. Standard, UHD, Remux" maxlength="40" />
+                  </div>
+                  <div class="field">
+                    <label id="lblNtPresetRoot" for="ntPresetRootSelect">Radarr Root Folder</label>
+                    <select id="ntPresetRootSelect" class="full-width"></select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label id="lblNtPresetMode">Quality Profile Mode</label>
+                  <div class="align-seg seg-inline">
+                    <button type="button" id="ntPresetModeExisting" class="sm active" onclick="setNtPresetMode('existing')">Link Existing Radarr Profile</button>
+                    <button type="button" id="ntPresetModeCustom" class="sm" onclick="setNtPresetMode('custom')">Create &ldquo;Nexus Talk - &lt;Name&gt;&rdquo; Profile</button>
+                  </div>
+                </div>
+                <div id="ntPresetExistingFields" class="field">
+                  <label id="lblNtExistingProfile" for="ntPresetExistingProfileSelect">Radarr Quality Profile</label>
+                  <select id="ntPresetExistingProfileSelect" class="full-width"></select>
+                </div>
+                <div id="ntPresetCustomFields" class="nt-custom-profile-fields hidden">
+                  <div class="studio-grid-3">
+                    <div class="field">
+                      <label id="lblNtCustomMin" for="ntPresetCustomMinSelect">Min Quality</label>
+                      <select id="ntPresetCustomMinSelect" class="full-width"></select>
+                    </div>
+                    <div class="field">
+                      <label id="lblNtCustomMax" for="ntPresetCustomMaxSelect">Max Quality</label>
+                      <select id="ntPresetCustomMaxSelect" class="full-width"></select>
+                    </div>
+                    <div class="field">
+                      <label id="lblNtCopyFrom" for="ntPresetCopyFromSelect">Copy Custom Formats from</label>
+                      <select id="ntPresetCopyFromSelect" class="full-width"></select>
+                    </div>
+                  </div>
+                  <label class="chk-row">
+                    <input type="checkbox" id="ntPresetAllowUpgradesChk" checked />
+                    <span id="lblNtAllowUpgrades">Allow Upgrades</span>
+                  </label>
+                </div>
+                <div class="automate-server-actions">
+                  <button type="button" id="btnNtSavePreset" class="sm primary" onclick="saveNexusTalkPresetUI()">Save Preset</button>
+                  <button type="button" id="btnNtCancelPreset" class="sm hidden" onclick="resetNexusTalkPresetForm()">Cancel Edit</button>
+                  <span id="ntPresetSaveStatus" class="automate-test-detail"></span>
+                </div>
+              </div>
+
+              <div class="nt-justdownload-row">
+                <div class="field">
+                  <label id="lblNtJustDownloadDefault" for="ntJustDownloadDefaultSelect">/justdownload Default Preset</label>
+                  <select id="ntJustDownloadDefaultSelect" class="full-width" onchange="saveNexusTalkDefaultPreset(this.value)"></select>
+                </div>
+                <p id="ntJustDownloadDefaultHint" class="automate-inline-note">Used immediately by <code>/justdownload</code> with zero follow-up prompts.</p>
+              </div>
+            </div>
+
+            <div class="studio-section nt-section-card">
+              <h4 id="ntNotifyTitle" class="automate-server-title">Notifications &amp; Silent Delivery</h4>
+              <p id="ntNotifySub" class="automate-server-sub">100% Nexus-exclusive updates — external non-Nexus Radarr activity is never forwarded.</p>
+
+              <div class="nt-switches-list">
+                <div class="nt-switch-row">
+                  <span id="lblNtNotifyNew">New downloads landed</span>
+                  <button type="button" id="swNtNotifyNew" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleNexusTalkPref('notify_new_download')"></button>
+                </div>
+                <div class="nt-switch-row">
+                  <span id="lblNtNotifyFailed">Failed / replaced downloads</span>
+                  <button type="button" id="swNtNotifyFailed" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleNexusTalkPref('notify_failed')"></button>
+                </div>
+                <div class="nt-switch-row">
+                  <span id="lblNtNotifyDelWarn">Deletion warnings (Watched / Auto-expire)</span>
+                  <button type="button" id="swNtNotifyDelWarn" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleNexusTalkPref('notify_deletion_warning')"></button>
+                </div>
+                <div class="nt-switch-row">
+                  <span id="lblNtNotifyDaily">Daily morning summary</span>
+                  <button type="button" id="swNtNotifyDaily" role="switch" aria-checked="false" class="silo-switch sm" onclick="toggleNexusTalkPref('notify_daily_summary')"></button>
+                </div>
+                <div class="nt-switch-row">
+                  <span id="lblNtRespectQuiet">Pause Telegram notifications during Quiet Hours</span>
+                  <button type="button" id="swNtRespectQuiet" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleNexusTalkPref('respect_quiet_hours')"></button>
+                </div>
+                <div class="nt-switch-row">
+                  <span id="lblNtSilentStatus">Send status updates silently (no sound)</span>
+                  <button type="button" id="swNtSilentStatus" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleNexusTalkPref('silent_status_updates')"></button>
+                </div>
+                <div class="nt-switch-row">
+                  <span id="lblNtSilentAll">Send all messages silently (no sound)</span>
+                  <button type="button" id="swNtSilentAll" role="switch" aria-checked="false" class="silo-switch sm" onclick="toggleNexusTalkPref('silent_all_messages')"></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="studio-section nt-section-card">
+              <h4 id="ntProvidersTitle" class="automate-server-title">Supported Share Providers</h4>
+              <p id="ntProvidersSub" class="automate-server-sub">Currently these sites and apps are supported for requesting titles through Nexus Talk. Additional providers can be added seamlessly.</p>
+              <div id="ntProvidersList" class="nt-providers-grid"></div>
+            </div>
+          </div>
+
           <div id="masterPanelScheduler" class="master-panel master-scroll-panel hidden">
             <div class="master-panel-head">
               <h3 id="schedulerPanelTitle">Scheduler</h3>
@@ -1523,7 +1726,7 @@
             <div class="master-panel-head whatsnew-panel-head">
               <div class="release-notes-title-row">
                 <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.5.0-beta.9</span>
+                <span id="whatsNewVersionBadge" class="badge">v1.6.0-beta.1</span>
               </div>
               <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
@@ -1585,7 +1788,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.5.0-beta.9</span>
+                    <span id="aboutVersionBadge" class="badge">v1.6.0-beta.1</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>
@@ -2000,6 +2203,7 @@
   <script src="./js/discover-backdrop.js"></script>
   <script src="./js/poster-studio.js"></script>
   <script src="./js/automate-ui.js"></script>
+  <script src="./js/nexus-talk-ui.js"></script>
   <script src="./js/settings-logs-init.js"></script>
 </body>
 </html>

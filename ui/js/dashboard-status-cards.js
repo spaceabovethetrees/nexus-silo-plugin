@@ -418,6 +418,12 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   if (activeMasterTab === "status") {
     safeUiCall("renderStatusPanel", () => renderStatusPanel());
   }
+  if (activeMasterTab === "providers" && activeProviderSubTab === "telegram" && typeof populateTelegramSettingsUI === "function") {
+    safeUiCall("populateTelegramSettingsUI", () => populateTelegramSettingsUI());
+  }
+  if (activeMasterTab === "nexustalk" && typeof renderNexusTalkPanel === "function") {
+    safeUiCall("renderNexusTalkPanel", () => renderNexusTalkPanel());
+  }
   if (activeMasterTab === "statistics" && typeof renderStatisticsPanel === "function") {
     safeUiCall("renderStatisticsPanel", () => renderStatisticsPanel());
   }
@@ -1387,7 +1393,7 @@ function renderKPIs() {
   renderFrontStatusSection();
   const lists = state.lists || [];
   const rules = Object.values(state.rules || {});
-  const enabledRules = rules.filter(r => r && r.enabled);
+  const enabledRules = rules.filter(r => r && r.enabled && r.list_id !== NEXUS_TALK_LIST_ID);
 
   document.getElementById("valKpiActive").textContent = `${enabledRules.length} / ${lists.length}`;
   document.getElementById("subKpiActive").textContent = `${enabledRules.length} ${t("kpiActiveSub")}`;
@@ -1864,7 +1870,8 @@ function shouldFullRenderAfterSync(prevSnap) {
 
 function patchVisibleCardsFromState() {
   const rules = state.rules || {};
-  for (const l of (state.lists || [])) {
+  const cards = [{ id: NEXUS_TALK_LIST_ID, items: Number(state?.nexus_talk?.item_count || 0) }, ...(state.lists || [])];
+  for (const l of cards) {
     const card = document.getElementById(`listCard-${l.id}`);
     if (!card) continue;
     const rule = rules[l.id] || getRule(l.id);
@@ -1946,6 +1953,9 @@ function render() {
   });
 
   const cardsHtml = [];
+  if (typeof isNexusTalkCardVisible === "function" && isNexusTalkCardVisible() && typeof renderNexusTalkCard === "function") {
+    cardsHtml.push(renderNexusTalkCard());
+  }
   if (watchlist) {
     cardsHtml.push(renderCard(watchlist));
   }
@@ -2066,7 +2076,16 @@ function saveRule(rule, opts = {}) {
 }
 
 function getRule(listId) {
-  return (state.rules && state.rules[listId]) || {
+  if (state.rules && state.rules[listId]) return state.rules[listId];
+  if (listId === NEXUS_TALK_LIST_ID) {
+    return {
+      list_id: NEXUS_TALK_LIST_ID, enabled: true, custom_title: "Nexus Talk", description: "",
+      library_ids: (state.libraries || []).filter(x => x.type === "movies").map(x => x.id),
+      sort_order: "added_desc", hide_when_empty: false, max_items: 0,
+      poster_text: "Nexus Talk", poster_auto_title: false
+    };
+  }
+  return {
     list_id: listId, enabled: false, custom_title: "", description: "",
     library_ids: (state.libraries || []).map(x => x.id), sort_order: "mdblist_default", hide_when_empty: false, max_items: 0
   };
@@ -2245,6 +2264,7 @@ function isPosterUseDefault(rule) {
 function getEffectiveRuleTitle(listId, rule) {
   const custom = rule && typeof rule.custom_title === "string" ? rule.custom_title.trim() : "";
   if (custom) return custom;
+  if (listId === NEXUS_TALK_LIST_ID) return "Nexus Talk";
   const meta = (state.lists || []).find(x => x.id === listId);
   return meta && meta.name ? meta.name : `List ${listId}`;
 }

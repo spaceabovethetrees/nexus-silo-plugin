@@ -160,6 +160,13 @@ type App struct {
 	credInFlight          chan struct{}
 	credStatuses          []CredentialStatus
 	credCheckedAt         string
+	telegramAPIBase       string
+	telegramCliOnce       sync.Once
+	telegramCli           *http.Client
+	telegramPollMu        sync.Mutex
+	telegramPollStop      chan struct{}
+	telegramPollRunning   bool
+	shareRegistry         *ShareProviderRegistry
 }
 
 // NewApp initializes plugin state, background job worker, and startup log entry.
@@ -195,6 +202,7 @@ func NewApp(logger hclog.Logger) *App {
 		tmdbTVAirCache:        make(map[int]tmdbTVAirEntry),
 		probedEmptyCount:      make(map[string]int),
 		cacheEpoch:            1,
+		shareRegistry:         NewDefaultShareProviderRegistry(nil),
 		state: PluginState{
 			SiloBaseURL:             "http://127.0.0.1:8091",
 			AutoSyncOnEvent:         boolPtr(true),
@@ -213,6 +221,9 @@ func NewApp(logger hclog.Logger) *App {
 	app.StartAutomateWatchedMonitor()
 	if app.hasActiveAutomateOrders() {
 		app.wakeOrderMonitor()
+	}
+	if app.hasTelegramBotToken() {
+		app.StartTelegramPoller()
 	}
 
 	go func() {
@@ -263,6 +274,7 @@ func (a *App) Shutdown() {
 		}
 		a.eventMu.Unlock()
 
+		a.StopTelegramPoller()
 		_ = a.flushStateNow()
 		a.closeLogFile()
 	})
@@ -707,7 +719,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 	seenListIDs := make(map[int]bool, len(a.state.Rules))
 	var rulesToRun []*ListSyncRule
 	for _, r := range a.state.Rules {
-		if r == nil {
+		if r == nil || r.ListID == NexusTalkListID {
 			continue
 		}
 		if singleListID != 0 && r.ListID != singleListID {
@@ -723,6 +735,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		cp := *r
 		rulesToRun = append(rulesToRun, &cp)
 	}
+	shouldSyncNexusTalk := (singleListID == NexusTalkListID) || (singleListID == 0 && (a.isTelegramConfiguredLocked() || len(a.state.NexusTalk.Items) > 0))
 	sort.Slice(rulesToRun, func(i, j int) bool {
 		pi := normalizeAutomatePriority(rulesToRun[i].AutomatePriority)
 		pj := normalizeAutomatePriority(rulesToRun[j].AutomatePriority)
@@ -734,7 +747,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 	a.mu.RUnlock()
 	trace.DebugVar("rules_to_run", len(rulesToRun), "enabled rules selected")
 
-	if singleListID == 0 && len(rulesToRun) == 0 {
+	if singleListID == 0 && len(rulesToRun) == 0 && !shouldSyncNexusTalk {
 		if !dryRun {
 			a.mu.Lock()
 			a.state.LastFullSync = time.Now().UTC().Format(time.RFC3339)
@@ -753,6 +766,10 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 		return fmt.Errorf("failed to read Silo catalog: %w", err)
 	}
 	trace.DebugVar("silo_catalog_items", len(catalog), "indexed Silo media items")
+
+	if shouldSyncNexusTalk {
+		a.syncNexusTalkCollection(ctx, trace, dryRun, catalog, byMgmtKey)
+	}
 
 	for idxRule, rule := range rulesToRun {
 		meta, hasMeta := listMetaMap[rule.ListID]

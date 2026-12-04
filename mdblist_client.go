@@ -111,6 +111,81 @@ func (a *App) mdblistGET(ctx context.Context, endpoint string, query url.Values)
 	return a.mdblistRequest(ctx, http.MethodGet, endpoint, query)
 }
 
+func (a *App) mdblistPOSTJSON(ctx context.Context, endpoint string, payload any) ([]byte, error) {
+	a.mu.RLock()
+	apiKey := a.state.MDBListAPIKey
+	a.mu.RUnlock()
+	if apiKey == "" {
+		return nil, fmt.Errorf("MDBList API key is not configured in plugin settings")
+	}
+	base := a.mdblistBaseURL
+	if base == "" {
+		base = mdblistBase
+	}
+	q := url.Values{}
+	q.Set("apikey", apiKey)
+	rawBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	reqURL := fmt.Sprintf("%s%s?%s", base, endpoint, q.Encode())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(rawBody))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "nexus-silo-plugin/"+pluginVersion)
+
+	resp, err := a.httpCli.Do(req)
+	if err != nil {
+		a.writeLog("ERROR", "API", fmt.Sprintf("MDBList POST failed: %s", endpoint), err.Error())
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	a.updateRateLimitFromHeaders(resp.Header)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		retryAfter := parseRetryAfterDuration(resp.Header.Get("Retry-After"))
+		a.setRateLimitBackoff(retryAfter)
+		return nil, fmt.Errorf("MDBList HTTP 429: %s", string(body))
+	}
+	if resp.StatusCode >= 400 {
+		a.writeLog("ERROR", "API", fmt.Sprintf("MDBList POST HTTP %d on %s", resp.StatusCode, endpoint), string(body))
+		return nil, fmt.Errorf("MDBList HTTP %d: %s", resp.StatusCode, string(body))
+	}
+	a.clearRateLimitBackoff()
+	return body, nil
+}
+
+// AddToMDBListWatchlist adds a movie or show to the user's MDBList Watchlist via POST /watchlist/items/add.
+func (a *App) AddToMDBListWatchlist(ctx context.Context, mediaType string, tmdbID int, imdbID string) error {
+	item := make(map[string]any)
+	if tmdbID > 0 {
+		item["tmdb"] = tmdbID
+	}
+	if cleanIMDB := strings.TrimSpace(imdbID); cleanIMDB != "" {
+		item["imdb"] = cleanIMDB
+	}
+	if len(item) == 0 {
+		return fmt.Errorf("missing TMDB or IMDb ID for MDBList watchlist")
+	}
+	mt := strings.ToLower(strings.TrimSpace(mediaType))
+	key := "movies"
+	if mt == "tv" || mt == "show" || mt == "series" {
+		key = "shows"
+	}
+	payload := map[string]any{
+		key: []map[string]any{item},
+	}
+	_, err := a.mdblistPOSTJSON(ctx, "/watchlist/items/add", payload)
+	return err
+}
+
 func (a *App) updateRateLimitFromHeaders(h http.Header) {
 	limStr := h.Get("X-RateLimit-Limit")
 	remStr := h.Get("X-RateLimit-Remaining")

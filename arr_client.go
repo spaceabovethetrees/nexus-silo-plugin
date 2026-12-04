@@ -596,15 +596,16 @@ type radarrMovieFileRecord struct {
 }
 
 type radarrMovieRecord struct {
-	ID         int                    `json:"id"`
-	Title      string                 `json:"title"`
-	Year       int                    `json:"year"`
-	TMDBID     int                    `json:"tmdbId"`
-	Monitored  bool                   `json:"monitored"`
-	HasFile    bool                   `json:"hasFile"`
-	SizeOnDisk int64                  `json:"sizeOnDisk,omitempty"`
-	MovieFile  *radarrMovieFileRecord `json:"movieFile,omitempty"`
-	Tags       []int                  `json:"tags,omitempty"`
+	ID               int                    `json:"id"`
+	Title            string                 `json:"title"`
+	Year             int                    `json:"year"`
+	TMDBID           int                    `json:"tmdbId"`
+	QualityProfileID int                    `json:"qualityProfileId,omitempty"`
+	Monitored        bool                   `json:"monitored"`
+	HasFile          bool                   `json:"hasFile"`
+	SizeOnDisk       int64                  `json:"sizeOnDisk,omitempty"`
+	MovieFile        *radarrMovieFileRecord `json:"movieFile,omitempty"`
+	Tags             []int                  `json:"tags,omitempty"`
 }
 
 type radarrLookupMovie struct {
@@ -620,6 +621,8 @@ type radarrLookupMovie struct {
 	PhysicalRelease string          `json:"physicalRelease,omitempty"`
 	DigitalRelease  string          `json:"digitalRelease,omitempty"`
 	Overview        string          `json:"overview,omitempty"`
+	Runtime         int             `json:"runtime,omitempty"`
+	Ratings         json.RawMessage `json:"ratings,omitempty"`
 	Images          json.RawMessage `json:"images,omitempty"`
 	RemotePoster    string          `json:"remotePoster,omitempty"`
 }
@@ -833,6 +836,34 @@ func (a *App) lookupRadarrMovieByTMDB(ctx context.Context, trace *RunTrace, cfg 
 		item.TMDBID = tmdbID
 	}
 	return &item, nil
+}
+
+func (a *App) lookupRadarrMoviesByTerm(ctx context.Context, trace *RunTrace, cfg ArrServerConfig, term string) ([]radarrLookupMovie, error) {
+	q := strings.TrimSpace(term)
+	if q == "" {
+		return nil, fmt.Errorf("empty Radarr lookup term")
+	}
+	endpoint := "/api/v3/movie/lookup?term=" + url.QueryEscape(q)
+	raw, err := a.arrRequestJSON(ctx, trace, http.MethodGet, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, endpoint, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, nil
+	}
+	if trimmed[0] == '[' {
+		var list []radarrLookupMovie
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return nil, fmt.Errorf("invalid Radarr lookup array JSON: %v", err)
+		}
+		return list, nil
+	}
+	var item radarrLookupMovie
+	if err := json.Unmarshal(trimmed, &item); err != nil {
+		return nil, fmt.Errorf("invalid Radarr lookup JSON: %v", err)
+	}
+	return []radarrLookupMovie{item}, nil
 }
 
 func (a *App) ensureArrTag(ctx context.Context, trace *RunTrace, serviceName string, cfg ArrServerConfig, label string) (int, error) {
@@ -1202,23 +1233,51 @@ type RadarrProfileBuildRequest struct {
 
 // BuildOrUpdateNexusRadarrProfile constructs or updates the "Nexus Automate" Quality Profile in Radarr.
 func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrProfileBuildRequest) (ArrQualityProfile, error) {
+	trace := a.StartRunTrace("AUTOMATE", "radarr_profile_builder", false)
+	built, err := a.buildOrUpdateNamedRadarrProfile(ctx, trace, "Nexus Automate", 0, req)
+	if err != nil {
+		trace.Finish("Failed building Nexus Automate Radarr profile", err)
+		return ArrQualityProfile{}, err
+	}
+
+	savedCopy := req
+	a.mu.Lock()
+	a.state.Radarr.ProfileBuilder = &savedCopy
+	if req.SetAsDefault && built.ID > 0 {
+		a.state.Radarr.DefaultQualityProfileID = built.ID
+	}
+	a.cacheEpoch++
+	rawState, serErr := a.serializeStateLocked()
+	a.mu.Unlock()
+	if serErr == nil {
+		_ = a.writeSerializedState(rawState)
+	}
+
+	a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Built Radarr quality profile %q (id=%d, min=%s, max=%s, upgrades=%v, copy_from=%d, default=%v)", built.Name, built.ID, req.MinQuality, req.MaxQuality, req.AllowUpgrades, req.CopyFromProfileID, req.SetAsDefault), "")
+	trace.Finish(fmt.Sprintf("Saved Radarr quality profile %q (id=%d)", built.Name, built.ID), nil)
+	return built, nil
+}
+
+// buildOrUpdateNamedRadarrProfile creates or updates a named Radarr Quality Profile using Radarr's schema.
+func (a *App) buildOrUpdateNamedRadarrProfile(ctx context.Context, trace *RunTrace, profileName string, existingProfileID int, req RadarrProfileBuildRequest) (ArrQualityProfile, error) {
 	a.mu.RLock()
 	radarrCfg := a.state.Radarr
 	a.mu.RUnlock()
 
+	targetName := strings.TrimSpace(profileName)
+	if targetName == "" {
+		return ArrQualityProfile{}, fmt.Errorf("profile name is required")
+	}
 	if NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
 		return ArrQualityProfile{}, fmt.Errorf("Radarr URL and API key must be configured")
 	}
-	trace := a.StartRunTrace("AUTOMATE", "radarr_profile_builder", false)
 
 	var schema map[string]any
 	if err := a.arrGetJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, "/api/v3/qualityprofile/schema", &schema); err != nil {
-		trace.Finish("Failed loading Radarr quality profile schema", err)
 		return ArrQualityProfile{}, err
 	}
 	var existingProfiles []map[string]any
 	if err := a.arrGetJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, "/api/v3/qualityprofile", &existingProfiles); err != nil {
-		trace.Finish("Failed loading existing Radarr quality profiles", err)
 		return ArrQualityProfile{}, err
 	}
 	var customFormats []map[string]any
@@ -1226,17 +1285,13 @@ func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrPro
 
 	items, ok := schema["items"].([]any)
 	if !ok || len(items) == 0 {
-		err := fmt.Errorf("Radarr quality profile schema contains no quality items")
-		trace.Finish(err.Error(), err)
-		return ArrQualityProfile{}, err
+		return ArrQualityProfile{}, fmt.Errorf("Radarr quality profile schema contains no quality items")
 	}
 
 	minIdx := matchRadarrQualityItemIndex(items, req.MinQuality)
 	maxIdx := matchRadarrQualityItemIndex(items, req.MaxQuality)
 	if minIdx < 0 || maxIdx < 0 {
-		err := fmt.Errorf("could not find quality min=%q max=%q in Radarr schema", req.MinQuality, req.MaxQuality)
-		trace.Finish(err.Error(), err)
-		return ArrQualityProfile{}, err
+		return ArrQualityProfile{}, fmt.Errorf("could not find quality min=%q max=%q in Radarr schema", req.MinQuality, req.MaxQuality)
 	}
 	loIdx, hiIdx := minIdx, maxIdx
 	if loIdx > hiIdx {
@@ -1259,7 +1314,7 @@ func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrPro
 		}
 		payload[k] = v
 	}
-	payload["name"] = "Nexus Automate"
+	payload["name"] = targetName
 	payload["upgradeAllowed"] = req.AllowUpgrades
 	payload["cutoff"] = cutoffID
 	payload["items"] = items
@@ -1273,9 +1328,7 @@ func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrPro
 			}
 		}
 		if src == nil {
-			err := fmt.Errorf("source Radarr quality profile #%d not found", req.CopyFromProfileID)
-			trace.Finish(err.Error(), err)
-			return ArrQualityProfile{}, err
+			return ArrQualityProfile{}, fmt.Errorf("source Radarr quality profile #%d not found", req.CopyFromProfileID)
 		}
 		for _, field := range []string{"formatItems", "minFormatScore", "cutoffFormatScore", "minUpgradeFormatScore", "language"} {
 			if val, exists := src[field]; exists && val != nil {
@@ -1315,11 +1368,21 @@ func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrPro
 	}
 
 	existingID := 0
-	for _, ep := range existingProfiles {
-		name, _ := ep["name"].(string)
-		if strings.EqualFold(strings.TrimSpace(name), "Nexus Automate") {
-			existingID = jsonNumberToInt(ep["id"])
-			break
+	if existingProfileID > 0 {
+		for _, ep := range existingProfiles {
+			if jsonNumberToInt(ep["id"]) == existingProfileID {
+				existingID = existingProfileID
+				break
+			}
+		}
+	}
+	if existingID == 0 {
+		for _, ep := range existingProfiles {
+			name, _ := ep["name"].(string)
+			if strings.EqualFold(strings.TrimSpace(name), targetName) {
+				existingID = jsonNumberToInt(ep["id"])
+				break
+			}
 		}
 	}
 
@@ -1328,12 +1391,10 @@ func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrPro
 		payload["id"] = existingID
 		ep := fmt.Sprintf("/api/v3/qualityprofile/%d", existingID)
 		if err := a.arrPutJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, ep, payload, &savedObj); err != nil {
-			trace.Finish("Failed updating Nexus Automate Radarr profile", err)
 			return ArrQualityProfile{}, err
 		}
 	} else {
 		if err := a.arrPostJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, "/api/v3/qualityprofile", payload, &savedObj); err != nil {
-			trace.Finish("Failed creating Nexus Automate Radarr profile", err)
 			return ArrQualityProfile{}, err
 		}
 	}
@@ -1344,7 +1405,7 @@ func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrPro
 	}
 	savedName, _ := savedObj["name"].(string)
 	if strings.TrimSpace(savedName) == "" {
-		savedName = "Nexus Automate"
+		savedName = targetName
 	}
 	built := ArrQualityProfile{ID: savedID, Name: savedName}
 
@@ -1357,21 +1418,58 @@ func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrPro
 		a.arrProbeMu.Unlock()
 	}
 
-	savedCopy := req
-	a.mu.Lock()
-	a.state.Radarr.ProfileBuilder = &savedCopy
-	if req.SetAsDefault && savedID > 0 {
-		a.state.Radarr.DefaultQualityProfileID = savedID
-	}
-	a.cacheEpoch++
-	rawState, serErr := a.serializeStateLocked()
-	a.mu.Unlock()
-	if serErr == nil {
-		_ = a.writeSerializedState(rawState)
-	}
-
-	a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Built Radarr quality profile %q (id=%d, min=%s, max=%s, upgrades=%v, copy_from=%d, default=%v)", built.Name, built.ID, req.MinQuality, req.MaxQuality, req.AllowUpgrades, req.CopyFromProfileID, req.SetAsDefault), "")
-	trace.Finish(fmt.Sprintf("Saved Radarr quality profile %q (id=%d)", built.Name, built.ID), nil)
 	return built, nil
+}
+
+// DeleteRadarrQualityProfileIfUnused deletes a custom Radarr quality profile if no movies, rules, or other presets reference it.
+func (a *App) DeleteRadarrQualityProfileIfUnused(ctx context.Context, trace *RunTrace, profileID int, excludePresetID string) (bool, string, error) {
+	if profileID <= 0 {
+		return false, "", nil
+	}
+	a.mu.RLock()
+	radarrCfg := a.state.Radarr
+	if radarrCfg.DefaultQualityProfileID == profileID {
+		a.mu.RUnlock()
+		return false, "used as default Radarr profile", nil
+	}
+	for _, r := range a.state.Rules {
+		if r != nil && r.AutomateQualityProfileID == profileID {
+			a.mu.RUnlock()
+			return false, fmt.Sprintf("used by Automate list #%d", r.ListID), nil
+		}
+	}
+	for _, p := range a.state.NexusTalk.Presets {
+		if p.ID != excludePresetID && p.RadarrProfileID == profileID {
+			a.mu.RUnlock()
+			return false, fmt.Sprintf("used by preset %q", p.Name), nil
+		}
+	}
+	a.mu.RUnlock()
+
+	if NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
+		return false, "Radarr is not configured", nil
+	}
+	movies, err := a.fetchRadarrMoviesAll(ctx, trace, radarrCfg)
+	if err != nil {
+		return false, "", err
+	}
+	for _, m := range movies {
+		if m.QualityProfileID == profileID {
+			return false, fmt.Sprintf("used by movie %q in Radarr", m.Title), nil
+		}
+	}
+	ep := fmt.Sprintf("/api/v3/qualityprofile/%d", profileID)
+	if err := a.arrDelete(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, ep); err != nil {
+		return false, "", err
+	}
+	var refreshedProfiles []ArrQualityProfile
+	if err := a.arrGetJSON(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, "/api/v3/qualityprofile", &refreshedProfiles); err == nil {
+		a.arrProbeMu.Lock()
+		if a.radarrProbe != nil {
+			a.radarrProbe.QualityProfiles = refreshedProfiles
+		}
+		a.arrProbeMu.Unlock()
+	}
+	return true, "", nil
 }
 

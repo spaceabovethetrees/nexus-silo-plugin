@@ -473,6 +473,10 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		if !debugSim && isSimulatedOrderRecord(*ord) {
 			continue
 		}
+		// Permanently exempt Nexus Talk requests and Keep-protected titles from Watched Cleanup and Auto-expire.
+		if ord.NexusTalkRequest || ord.ListID == NexusTalkListID || ord.ProtectedKeep {
+			continue
+		}
 		isComp := isAutomateOrderCompleteStatus(ord.Status)
 		isPendingDel := strings.EqualFold(ord.Status, AutomateOrderStatusPendingDelete)
 		if !isComp && !isPendingDel {
@@ -604,6 +608,13 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 					a.mu.Unlock()
 				}
 				historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+				a.mu.RLock()
+				notifyDelWarn := a.state.NexusTalk.Notifications.NotifyDeletionWarning == nil || *a.state.NexusTalk.Notifications.NotifyDeletionWarning
+				hasTG := strings.TrimSpace(a.state.Telegram.BotToken) != ""
+				a.mu.RUnlock()
+				if notifyDelWarn && hasTG && !ord.Simulated && !isLabSim {
+					go a.sendTelegramToChatOrAll(context.Background(), 0, nexusTalkText("en", "notify_deletion_warning", escapeTelegramHTML(label), escapeTelegramHTML(ord.StatusDetail)), false, true, nil)
+				}
 			}
 
 			delAt, hasDelAt := parseFlexTime(ord.DeleteEligibleAt)

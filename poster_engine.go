@@ -586,6 +586,9 @@ func resolveRuleCollectionTitle(rule *ListSyncRule, meta MDBListMeta, hasMeta bo
 		if t := strings.TrimSpace(rule.CustomTitle); t != "" {
 			return t
 		}
+		if rule.ListID == NexusTalkListID {
+			return "Nexus Talk"
+		}
 	}
 	if hasMeta {
 		if t := strings.TrimSpace(meta.Name); t != "" {
@@ -1822,6 +1825,43 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 		urls = append(urls, u)
 	}
 
+	if listID == NexusTalkListID {
+		a.mu.RLock()
+		items := append([]NexusTalkItem(nil), a.state.NexusTalk.Items...)
+		cachedLists := append([]MDBListMeta(nil), a.state.CachedLists...)
+		a.mu.RUnlock()
+		for _, it := range items {
+			addURL(it.PosterURL)
+		}
+		if a.tmdbAPIKey() != "" && len(items) > 0 {
+			var entries []mdblistEntry
+			for i := 0; i < len(items) && i < 16; i++ {
+				if items[i].TMDBID > 0 {
+					entries = append(entries, mdblistEntry{TMDBID: items[i].TMDBID, MediaType: "movie"})
+				}
+			}
+			if len(entries) > 0 {
+				tMap := a.resolveBatchTMDBTextlessPosters(ctx, entries, 16)
+				for _, entry := range entries {
+					if tu := tMap["movie:"+strconv.Itoa(entry.TMDBID)]; tu != "" {
+						addURL(tu)
+					}
+				}
+			}
+		}
+		if len(urls) == 0 {
+			for _, cl := range cachedLists {
+				for _, p := range cl.PreviewPosters {
+					addURL(p)
+				}
+			}
+		}
+		if shuffle && len(urls) > 1 {
+			shuffleStringSlice(urls)
+		}
+		return urls
+	}
+
 	if listID == 0 {
 		a.mu.RLock()
 		cachedLists := append([]MDBListMeta(nil), a.state.CachedLists...)
@@ -2015,6 +2055,12 @@ func (a *App) collectListArtworkURLs(ctx context.Context, listID int, meta MDBLi
 }
 
 func (a *App) pickRandomListArtworkURL(ctx context.Context, listID int, meta MDBListMeta, hasMeta bool, colID string) string {
+	if listID == NexusTalkListID {
+		if urls := a.collectListArtworkURLs(ctx, NexusTalkListID, meta, hasMeta, colID, true); len(urls) > 0 {
+			return urls[0]
+		}
+		return ""
+	}
 	if !hasMeta {
 		meta = MDBListMeta{ID: listID}
 	}

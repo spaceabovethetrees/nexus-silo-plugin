@@ -378,6 +378,9 @@ func (a *App) loadState() {
 		a.state.Sonarr.URL = u
 		migrated = true
 	}
+	if a.normalizeNexusTalkStateLocked() {
+		migrated = true
+	}
 	if migrated && err == nil {
 		_ = a.saveStateLocked()
 	}

@@ -32,6 +32,10 @@ func (a *App) registerStudioTMDBRoutes(mux *http.ServeMux) {
 			masterRule := ListSyncRule{Enabled: true, PosterUseDefault: boolPtr(true)}
 			spec = a.preparePosterSpec(r.Context(), 0, &masterRule, MDBListMeta{Name: "Nexus Collection"}, true, master, autoSyncLib, false)
 		} else {
+			if listID == NexusTalkListID && !hasMeta {
+				meta = MDBListMeta{ID: NexusTalkListID, Name: "Nexus Talk", Category: "nexus_talk"}
+				hasMeta = true
+			}
 			spec = a.preparePosterSpec(r.Context(), listID, rule, meta, hasMeta, master, autoSyncLib, true)
 		}
 
@@ -134,6 +138,9 @@ func (a *App) registerStudioTMDBRoutes(mux *http.ServeMux) {
 			hasMeta = true
 			tempRule.PosterText = txt
 			tempRule.PosterAutoTitle = boolPtr(false)
+		} else if body.ListID == NexusTalkListID && !hasMeta {
+			meta = MDBListMeta{ID: NexusTalkListID, Name: "Nexus Talk", Category: "nexus_talk"}
+			hasMeta = true
 		}
 
 		spec := a.preparePosterSpec(r.Context(), body.ListID, &tempRule, meta, hasMeta, master, autoSyncLib, false)

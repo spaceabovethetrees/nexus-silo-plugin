@@ -172,7 +172,7 @@ async function loadWhatsNewSection() {
 }
 
 
-const CORE_LOG_MODULES = ["SYNC", "AUTOMATE", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG"];
+const CORE_LOG_MODULES = ["SYNC", "AUTOMATE", "TELEGRAM", "NEXUS_TALK", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG"];
 
 function populateLogModuleFilter() {
   const msel = document.getElementById("logModuleFilter");
@@ -487,6 +487,7 @@ function applyMasterSettingsTranslations() {
   setTextById("masterTabPoster", t("masterTabPoster"));
   setTextById("masterTabProviders", t("masterTabProviders"));
   setTextById("masterTabAutomate", t("masterTabAutomate"));
+  setTextById("masterTabNexusTalk", t("masterTabNexusTalk"));
   setTextById("masterTabScheduler", t("masterTabScheduler"));
   setTextById("masterTabStatus", t("masterTabStatus"));
   setTextById("masterTabStatistics", t("masterTabStatistics"));
@@ -547,8 +548,65 @@ function applyMasterSettingsTranslations() {
 
   setTextById("providersPanelTitle", t("providersPanelTitle"));
   setTextById("providersPanelSub", t("providersPanelSub"));
+  setTextById("providerSubTabTelegram", t("providerTabTelegram"));
   setTextById("providerSubTabTmdb", t("providerTabTmdb"));
   setTextById("providerSubTabMdblist", t("providerTabMdblist"));
+  setTextById("tgPanelTitle", t("tgPanelTitle"));
+  setTextById("tgPanelSub", t("tgPanelSub"));
+  setTextById("tgGuideTitle", t("tgGuideTitle"));
+  const tgGuideDesc = document.getElementById("tgGuideDesc");
+  if (tgGuideDesc) tgGuideDesc.innerHTML = t("tgGuideDesc");
+  setTextById("tgOpenBotFatherLink", `${t("tgOpenBotFatherBtn")} ↗`);
+  setTextById("btnTgCopyNewbot", t("tgCopyNewbotBtn"));
+  setTextById("btnTgCopyUserpic", t("tgCopyUserpicBtn"));
+  setTextById("btnTgDownloadLogo", t("tgDownloadLogoBtn"));
+  setTextById("tgTokenTitle", t("tgTokenTitle"));
+  setTextById("tgTokenDesc", t("tgTokenDesc"));
+  setTextById("btnTgConnect", t("tgConnectBtn"));
+  setTextById("btnTgDisconnect", t("tgDisconnectBtn"));
+  setTextById("tgBotIdentityNote", t("tgBotIdentityNote"));
+  setTextById("tgPairTitle", t("tgPairTitle"));
+  const tgPairDesc = document.getElementById("tgPairDesc");
+  if (tgPairDesc) tgPairDesc.innerHTML = t("tgPairDesc");
+  setTextById("tgPairCodeLbl", t("tgPairCodeLbl"));
+  setTextById("btnTgNewPairCode", t("tgNewCodeBtn"));
+  setTextById("tgDeepLinkBtn", `${t("tgOpenInTelegramBtn")} ↗`);
+  setTextById("btnTgSendTest", t("tgSendTestBtn"));
+  const tgVerifyHint = document.getElementById("tgVerifyHint");
+  if (tgVerifyHint) tgVerifyHint.innerHTML = t("tgVerifyHint");
+  setTextById("tgPairedChatsTitle", t("tgPairedChatsTitle"));
+
+  setTextById("nexusTalkPanelTitle", t("ntPanelTitle"));
+  setTextById("nexusTalkPanelSub", t("ntPanelSub"));
+  setTextById("ntPresetsTitle", t("ntPresetsTitle"));
+  const ntPresetsSub = document.getElementById("ntPresetsSub");
+  if (ntPresetsSub) ntPresetsSub.innerHTML = t("ntPresetsSub");
+  setTextById("lblNtPresetName", t("ntPresetNameLbl"));
+  setTextById("lblNtPresetRoot", t("ntPresetRootLbl"));
+  setTextById("lblNtPresetMode", t("ntPresetModeLbl"));
+  setTextById("ntPresetModeExisting", t("ntModeExistingBtn"));
+  setTextById("ntPresetModeCustom", t("ntModeCustomBtn"));
+  setTextById("lblNtExistingProfile", t("ntExistingProfileLbl"));
+  setTextById("lblNtCustomMin", t("radarrProfileMinLbl"));
+  setTextById("lblNtCustomMax", t("radarrProfileMaxLbl"));
+  setTextById("lblNtCopyFrom", t("radarrProfileCopyFromLbl"));
+  setTextById("lblNtAllowUpgrades", t("radarrProfileAllowUpgradesLbl"));
+  setTextById("btnNtSavePreset", t("ntSavePresetBtn"));
+  setTextById("btnNtCancelPreset", t("ntCancelEditBtn"));
+  setTextById("lblNtJustDownloadDefault", t("ntJustDownloadDefaultLbl"));
+  const ntJdHint = document.getElementById("ntJustDownloadDefaultHint");
+  if (ntJdHint) ntJdHint.innerHTML = t("ntJustDownloadDefaultHint");
+  setTextById("ntNotifyTitle", t("ntNotifyTitle"));
+  setTextById("ntNotifySub", t("ntNotifySub"));
+  setTextById("lblNtNotifyNew", t("ntNotifyNewLbl"));
+  setTextById("lblNtNotifyFailed", t("ntNotifyFailedLbl"));
+  setTextById("lblNtNotifyDelWarn", t("ntNotifyDelWarnLbl"));
+  setTextById("lblNtNotifyDaily", t("ntNotifyDailyLbl"));
+  setTextById("lblNtRespectQuiet", t("ntRespectQuietLbl"));
+  setTextById("lblNtSilentStatus", t("ntSilentStatusLbl"));
+  setTextById("lblNtSilentAll", t("ntSilentAllLbl"));
+  setTextById("ntProvidersTitle", t("ntProvidersTitle"));
+  setTextById("ntProvidersSub", t("ntProvidersSub"));
   setTextById("mdblistPanelTitle", t("mdblistPanelTitle"));
   setTextById("mdblistPanelSub", t("mdblistPanelSub"));
   setTextById("mdblistAccountTitle", t("mdblistAccountTitle"));
@@ -736,6 +794,8 @@ function applyMasterSettingsTranslations() {
   renderUiBackdropControls();
   populateTMDBSettingsUI();
   populateMDBListSettingsUI();
+  if (typeof populateTelegramSettingsUI === "function") populateTelegramSettingsUI();
+  if (typeof renderNexusTalkPanel === "function") renderNexusTalkPanel();
   renderStatusPanel();
   if (typeof applyAutomateSetupTranslations === "function") applyAutomateSetupTranslations();
 }
@@ -743,7 +803,7 @@ function applyMasterSettingsTranslations() {
 function switchProviderSubTab(tab) {
   const buttons = Array.from(document.querySelectorAll("#providersSubNav [data-provider-tab]"));
   const validTabs = buttons.map(b => b.getAttribute("data-provider-tab")).filter(Boolean);
-  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "tmdb");
+  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "telegram");
   activeProviderSubTab = next;
   for (const btn of buttons) {
     const isAct = btn.getAttribute("data-provider-tab") === next;
@@ -755,14 +815,19 @@ function switchProviderSubTab(tab) {
     const isAct = pane.getAttribute("data-provider-pane") === next;
     pane.classList.toggle("hidden", !isAct);
   }
-  if (next === "tmdb") {
-    populateTMDBSettingsUI();
-  } else if (next === "mdblist") {
-    populateMDBListSettingsUI();
+  if (next === "telegram") {
+    if (typeof populateTelegramSettingsUI === "function") populateTelegramSettingsUI();
+  } else {
+    if (typeof stopTelegramVerifyPoller === "function") stopTelegramVerifyPoller();
+    if (next === "tmdb") {
+      populateTMDBSettingsUI();
+    } else if (next === "mdblist") {
+      populateMDBListSettingsUI();
+    }
   }
 }
 
-const VALID_MASTER_TABS = ["general", "datetime", "uilanguage", "poster", "providers", "automate", "scheduler", "status", "statistics", "logs", "whatsnew", "github", "about"];
+const VALID_MASTER_TABS = ["general", "datetime", "uilanguage", "poster", "providers", "automate", "nexustalk", "scheduler", "status", "statistics", "logs", "whatsnew", "github", "about"];
 
 function normalizeMasterTab(tab) {
   const normalizedTab = tab === "tmdb" ? "providers" : tab;
@@ -784,6 +849,7 @@ function switchMasterTab(tab) {
     poster: ["masterTabPoster", "masterPanelPoster"],
     providers: ["masterTabProviders", "masterPanelProviders"],
     automate: ["masterTabAutomate", "masterPanelAutomate"],
+    nexustalk: ["masterTabNexusTalk", "masterPanelNexusTalk"],
     scheduler: ["masterTabScheduler", "masterPanelScheduler"],
     status: ["masterTabStatus", "masterPanelStatus"],
     statistics: ["masterTabStatistics", "masterPanelStatistics"],
@@ -800,7 +866,14 @@ function switchMasterTab(tab) {
   if (valid === "general") renderGeneralPanel();
   if (valid === "datetime") populateDateTimeSettingsUI();
   if (valid === "uilanguage") renderUiBackdropControls();
-  if (valid === "providers") switchProviderSubTab(activeProviderSubTab);
+  if (valid === "providers") {
+    switchProviderSubTab(activeProviderSubTab);
+  } else if (typeof stopTelegramVerifyPoller === "function") {
+    stopTelegramVerifyPoller();
+  }
+  if (valid === "nexustalk" && typeof renderNexusTalkPanel === "function") {
+    renderNexusTalkPanel();
+  }
   if (valid === "automate") {
     renderAutomatePanel();
     startAutomateLiveTimers();
@@ -996,7 +1069,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.5.0-beta.9").trim();
+  const rawVer = String(state.plugin_version || "1.6.0-beta.1").trim();
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const mdbLink = document.getElementById("aboutMdblistAckLink");
@@ -1314,6 +1387,7 @@ function closeMasterSettingsModal() {
     persistTMDBSettings(getEffectiveTMDBSettings());
   }
   stopAutomateLiveTimers();
+  if (typeof stopTelegramVerifyPoller === "function") stopTelegramVerifyPoller();
   closeEmojiPickerPopover();
   closeArtworkSearchPopover("master");
   const modal = document.getElementById("masterSettingsModal");

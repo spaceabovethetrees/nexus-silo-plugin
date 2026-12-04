@@ -68,6 +68,7 @@ var (
 		"ui/js/discover-backdrop.js",
 		"ui/js/poster-studio.js",
 		"ui/js/automate-ui.js",
+		"ui/js/nexus-talk-ui.js",
 		"ui/js/settings-logs-init.js",
 	}
 )
@@ -354,6 +355,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			LastRefreshAt:                a.state.LastRefreshAt,
 			SiloPublicURL:                pubURL,
 			HostLanguage:                 a.cachedLang,
+			Telegram:                     a.buildTelegramPublicStateLocked(),
+			NexusTalk:                    a.buildNexusTalkPublicConfigLocked(),
+			ShareProviders:               a.ensureShareRegistry().ListProviderInfo(),
+			NexusTalkListID:              NexusTalkListID,
 		}
 		a.mu.RUnlock()
 
@@ -685,6 +690,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 
 	a.registerAutomateRoutes(mux)
+	a.registerTelegramRoutes(mux)
 
 	mux.HandleFunc("POST /api/lists/preview-posters", func(w http.ResponseWriter, r *http.Request) {
 		listID, err := strconv.Atoi(r.URL.Query().Get("list_id"))
@@ -754,6 +760,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		listID, err := strconv.Atoi(r.URL.Query().Get("list_id"))
 		if err != nil || listID == 0 {
 			http.Error(w, "invalid list_id", http.StatusBadRequest)
+			return
+		}
+		if listID == NexusTalkListID {
+			http.Error(w, "cannot delete pinned Nexus Talk collection", http.StatusBadRequest)
 			return
 		}
 		if err := a.DeleteSiloCollection(r.Context(), listID); err != nil {

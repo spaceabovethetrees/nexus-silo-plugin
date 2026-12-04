@@ -19,11 +19,12 @@ import (
 )
 
 var (
-	secretMaskRe    = regexp.MustCompile(`(?i)(api_key=|apikey=|access_token=|token=|secret=|password=|x-api-key\s*[:=]\s*|authorization\s*[:=]\s*bearer\s+|bearer\s+)([^\s&;"'<>\]}]+)`)
-	secretJSONField = regexp.MustCompile(`(?i)("(?:[a-z0-9_]*api_?key|access_token|token|secret|password|auth_token)"\s*:\s*")([^"]*)(")`)
-	hostMaskRe      = regexp.MustCompile(`https?://[A-Za-z0-9._-]+(?::\d+)?`)
-	ipv4MaskRe      = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`)
-	dailyLogNameRe  = regexp.MustCompile(`^nexus-(\d{4}-\d{2}-\d{2})\.jsonl$`)
+	secretMaskRe       = regexp.MustCompile(`(?i)(api_key=|apikey=|access_token=|token=|secret=|password=|x-api-key\s*[:=]\s*|authorization\s*[:=]\s*bearer\s+|bearer\s+)([^\s&;"'<>\]}]+)`)
+	secretJSONField    = regexp.MustCompile(`(?i)("(?:[a-z0-9_]*api_?key|access_token|bot_token|token|secret|password|auth_token)"\s*:\s*")([^"]*)(")`)
+	telegramTokenRe    = regexp.MustCompile(`(?:bot)?\b\d{6,14}:[A-Za-z0-9_-]{25,}\b`)
+	hostMaskRe         = regexp.MustCompile(`https?://[A-Za-z0-9._-]+(?::\d+)?`)
+	ipv4MaskRe         = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`)
+	dailyLogNameRe     = regexp.MustCompile(`^nexus-(\d{4}-\d{2}-\d{2})\.jsonl$`)
 )
 
 func maskSecrets(s string) string {
@@ -32,6 +33,7 @@ func maskSecrets(s string) string {
 	}
 	out := secretJSONField.ReplaceAllString(s, "${1}[REDACTED]${3}")
 	out = secretMaskRe.ReplaceAllString(out, "${1}[REDACTED]")
+	out = telegramTokenRe.ReplaceAllString(out, "[REDACTED_BOT_TOKEN]")
 	return out
 }
 
@@ -95,6 +97,7 @@ func (a *App) activeSecrets() []string {
 		strings.TrimSpace(a.state.TMDBAPIKey),
 		strings.TrimSpace(a.state.Radarr.APIKey),
 		strings.TrimSpace(a.state.Sonarr.APIKey),
+		strings.TrimSpace(a.state.Telegram.BotToken),
 	}
 	a.mu.RUnlock()
 

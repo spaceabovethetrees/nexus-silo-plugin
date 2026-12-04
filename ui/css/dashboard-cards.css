@@ -1276,3 +1276,15 @@ html.light .badge.likes {
   font-size: 11.5px;
   color: var(--muted-foreground);
 }
+
+.pinned-nexustalk {
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.badge.nexustalk-badge {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #7dd3fc;
+  font-weight: 700;
+}
+

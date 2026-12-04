@@ -527,6 +527,11 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	nowStr := now.UTC().Format(time.RFC3339)
 	profilesLoaded := len(profiles) > 0
 	var deliveredOrders []AutomateOrderRecord
+	var tgNotifyQueue []struct {
+		ord  AutomateOrderRecord
+		kind string
+		arg  string
+	}
 
 	finalizeDeliveredOrder := func(ord *AutomateOrderRecord, ci siloCatalogItem, isUnmatched bool, radMov *radarrMovieRecord, note string) {
 		label := formatMovieTitleYear(ord.Title, ord.Year)
@@ -613,6 +618,13 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, compHist})
 			trace.Step(fmt.Sprintf("Order complete: %s (list #%d, tmdb=%d)", label, ord.ListID, ord.TMDBID), note)
 		}
+		if !ord.Simulated {
+			tgNotifyQueue = append(tgNotifyQueue, struct {
+				ord  AutomateOrderRecord
+				kind string
+				arg  string
+			}{*ord, "delivered", note})
+		}
 	}
 
 	markRemovedFromRadarr := func(ord *AutomateOrderRecord, radMov radarrMovieRecord, isUnavailable bool, reason string) bool {
@@ -688,6 +700,17 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			fillUpRequests[ord.ListID] = automateFillUpRequest{ListID: ord.ListID, CycleID: ord.CycleID, FailedTMDBID: ord.TMDBID}
 		}
 		trace.Warn(msg, fmt.Sprintf("list=#%d tmdb=%d radarrMovieId=%d", ord.ListID, ord.TMDBID, radMov.ID))
+		if !ord.Simulated {
+			tgKind := "failed"
+			if isUnavailable {
+				tgKind = "unavailable"
+			}
+			tgNotifyQueue = append(tgNotifyQueue, struct {
+				ord  AutomateOrderRecord
+				kind string
+				arg  string
+			}{*ord, tgKind, reason})
+		}
 		return true
 	}
 
@@ -841,6 +864,14 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 						}
 						historyEvents = append(historyEvents, automateHistoryPending{"import_blocked_retry", ord.ListID, ord.Title, ord.Year, ord.TMDBID, histDetail})
 						trace.Warn(histDetail, fmt.Sprintf("queueId=%d radarrMovieId=%d", qi.ID, radMov.ID))
+						if ord.NexusTalkRequest && !ord.NexusTalkFallbackNotified {
+							ord.NexusTalkFallbackNotified = true
+							tgNotifyQueue = append(tgNotifyQueue, struct {
+								ord  AutomateOrderRecord
+								kind string
+								arg  string
+							}{*ord, "fallback", "alternative release"})
+						}
 						if !isRadarrMovieCommandActive(cmds, radMov.ID) {
 							if sErr := a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, radMov.ID); sErr != nil {
 								trace.Warn(fmt.Sprintf("Failed follow-up MoviesSearch after blocklist for %s", label), sErr.Error())
@@ -966,6 +997,21 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					ord.StatusDetail = newDetail
 					ord.UpdatedAt = nowStr
 					changed = true
+				}
+				if ord.NexusTalkRequest && !ord.NexusTalkETASent {
+					if strings.TrimSpace(ord.NexusTalkDownloadStartedAt) == "" {
+						ord.NexusTalkDownloadStartedAt = nowStr
+						changed = true
+					}
+					if dlStart, ok := parseFlexTime(ord.NexusTalkDownloadStartedAt); ok && now.UTC().Sub(dlStart) >= 50*time.Second {
+						ordCopy := *ord
+						a.notifyNexusTalkOrderProgress(ctx, &ordCopy, now, "downloading", "")
+						if ordCopy.NexusTalkETASent {
+							ord.NexusTalkETASent = true
+							ord.NexusTalkLastStage = ordCopy.NexusTalkLastStage
+							changed = true
+						}
+					}
 				}
 				continue
 			}
@@ -1177,6 +1223,10 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	}
 	for _, req := range fillUpRequests {
 		go a.triggerAutomateFillUp(context.Background(), req.ListID, req.CycleID, req.FailedTMDBID)
+	}
+	for _, n := range tgNotifyQueue {
+		item := n
+		go a.notifyNexusTalkOrderProgress(context.Background(), &item.ord, now, item.kind, item.arg)
 	}
 
 	trace.Finish("Order monitor poll complete", nil)

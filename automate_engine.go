@@ -405,7 +405,7 @@ func isAutomateUnmonitorCompleted(r *ListSyncRule) bool {
 func (a *App) countAutomateEnabledLocked(excludeListID int) int {
 	count := 0
 	for _, r := range a.state.Rules {
-		if r != nil && r.AutomateEnabled && r.ListID != excludeListID {
+		if r != nil && r.ListID != NexusTalkListID && r.AutomateEnabled && r.ListID != excludeListID {
 			count++
 		}
 	}
@@ -413,6 +413,11 @@ func (a *App) countAutomateEnabledLocked(excludeListID int) int {
 }
 
 func (a *App) applyAutomateRuleFieldsLocked(existing *ListSyncRule, incoming *ListSyncRule) error {
+	if incoming != nil && incoming.ListID == NexusTalkListID {
+		incoming.AutomateEnabled = false
+		incoming.AutomateID = 0
+		return nil
+	}
 	// Permanent AutomateID is immutable once assigned, even if Automate is later turned off.
 	if existing != nil && existing.AutomateID > 0 {
 		incoming.AutomateID = existing.AutomateID
