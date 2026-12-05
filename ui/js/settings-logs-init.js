@@ -269,9 +269,6 @@ function renderLogs() {
     const durBadge = typeof e.duration_ms === "number" && e.duration_ms > 0
       ? `<span class="log-dur-badge">${e.duration_ms}ms</span>`
       : "";
-    const dryBadge = e.dry_run
-      ? `<span class="log-dry-badge">${escapeHtml(t("logDryRunBadge"))}</span>`
-      : "";
     const metaLine = e.meta && Object.keys(e.meta).length > 0
       ? `<span class="log-meta-line">${escapeHtml(JSON.stringify(e.meta))}</span>`
       : "";
@@ -284,7 +281,6 @@ function renderLogs() {
           ${stepBadge}
           ${runBadge}
           ${durBadge}
-          ${dryBadge}
         </div>
         <div class="log-msg">${escapeHtml(e.message)}${e.details ? `<span class="log-det">${escapeHtml(e.details)}</span>` : ""}${metaLine}</div>
       </div>
@@ -311,8 +307,7 @@ function exportLogs(fmt) {
       const runPart = e.run_id ? ` [run=${e.run_id}]` : "";
       const stepPart = e.step ? ` [step=${e.step}]` : "";
       const durPart = e.duration_ms > 0 ? ` [${e.duration_ms}ms]` : "";
-      const dryPart = e.dry_run ? " [DRY-RUN]" : "";
-      return `${e.timestamp} [${e.level}] [${mod}]${runPart}${stepPart}${durPart}${dryPart} ${e.message}${e.details ? " | " + e.details : ""}`;
+      return `${e.timestamp} [${e.level}] [${mod}]${runPart}${stepPart}${durPart} ${e.message}${e.details ? " | " + e.details : ""}`;
     }).join("\n");
   }
   const blob = new Blob([content], { type: mime });
@@ -477,20 +472,18 @@ function refreshAllVisibleTimestamps() {
   if (activeAutomateSubTab === "overview" && typeof renderAutomateOverviewForecast === "function") renderAutomateOverviewForecast();
   if (activeAutomateSubTab === "jobs" && typeof renderAutomateJobsTab === "function") renderAutomateJobsTab();
   if (activeAutomateSubTab === "history") renderAutomateHistoryTab();
-  if (activeAutomateSubTab === "lab") renderAutomateLabTab();
+  if (activeMasterTab === "nexustalk" && activeNexusTalkSubTab === "history" && typeof renderNexusTalkHistoryTab === "function") renderNexusTalkHistoryTab();
+  if (activeMasterTab === "scheduler" && activeSchedulerSubTab === "statistics" && typeof renderStatisticsPanel === "function") renderStatisticsPanel(false);
 }
 
 function applyMasterSettingsTranslations() {
   setTextById("masterTabGeneral", t("masterTabGeneral"));
-  setTextById("masterTabDateTime", t("masterTabDateTime"));
-  setTextById("masterTabUiLanguage", t("masterTabUiLanguage"));
+  setTextById("masterTabInterface", t("masterTabInterface"));
   setTextById("masterTabPoster", t("masterTabPoster"));
   setTextById("masterTabProviders", t("masterTabProviders"));
   setTextById("masterTabAutomate", t("masterTabAutomate"));
   setTextById("masterTabNexusTalk", t("masterTabNexusTalk"));
   setTextById("masterTabScheduler", t("masterTabScheduler"));
-  setTextById("masterTabStatus", t("masterTabStatus"));
-  setTextById("masterTabStatistics", t("masterTabStatistics"));
   setTextById("masterTabLogs", t("masterTabLogs"));
   setTextById("masterTabWhatsNew", t("masterTabWhatsNew"));
   setTextById("masterTabGithub", t("masterTabGithub"));
@@ -498,8 +491,6 @@ function applyMasterSettingsTranslations() {
 
   setTextById("generalPanelTitle", t("generalPanelTitle"));
   setTextById("generalPanelSub", t("generalPanelSub"));
-  setTextById("generalDebugSimulateTitle", t("generalDebugSimulateTitle"));
-  setTextById("generalDebugSimulateDesc", t("generalDebugSimulateDesc"));
   setTextById("generalSyncActiveTitle", t("generalSyncActiveTitle"));
   setTextById("generalSyncActiveDesc", t("generalSyncActiveDesc"));
   setTextById("btnSyncAll", t("generalSyncNowBtn"));
@@ -510,11 +501,9 @@ function applyMasterSettingsTranslations() {
   setTextById("generalAutoEventDesc", t("generalAutoSyncDesc"));
   setTextById("generalDebugTitle", t("generalDebugTitle"));
   setTextById("generalDebugDesc", t("generalDebugDesc"));
-  setTextById("generalDryRunTitle", t("generalDryRunTitle"));
-  setTextById("generalDryRunDesc", t("generalDryRunDesc"));
 
-  setTextById("dateTimePanelTitle", t("dateTimePanelTitle"));
-  setTextById("dateTimePanelSub", t("dateTimePanelSub"));
+  setTextById("interfacePanelTitle", t("interfacePanelTitle"));
+  setTextById("interfacePanelSub", t("interfacePanelSub"));
   setTextById("dtPreviewTitle", t("dtPreviewTitle"));
   setTextById("dtPreviewShortLbl", t("dtPreviewShortLbl"));
   setTextById("dtPreviewLongLbl", t("dtPreviewLongLbl"));
@@ -532,8 +521,6 @@ function applyMasterSettingsTranslations() {
   setTextById("dtShowRelativeDesc", t("dtRelativeDesc"));
   setTextById("dtTimezoneNote", t("dtTimezoneNote"));
 
-  setTextById("uiLangPanelTitle", t("uiLangPanelTitle"));
-  setTextById("uiLangPanelSub", t("uiLangPanelSub"));
   setTextById("lblUiLanguageSelect", t("uiLangSelectLbl"));
   setTextById("uiLangInstantHint", t("uiLangInstantHint"));
   setTextById("uiBackdropTitle", t("uiBackdropTitle"));
@@ -548,6 +535,7 @@ function applyMasterSettingsTranslations() {
 
   setTextById("providersPanelTitle", t("providersPanelTitle"));
   setTextById("providersPanelSub", t("providersPanelSub"));
+  setTextById("providerSubTabStatus", t("masterTabStatus"));
   setTextById("providerSubTabTelegram", t("providerTabTelegram"));
   setTextById("providerSubTabTmdb", t("providerTabTmdb"));
   setTextById("providerSubTabMdblist", t("providerTabMdblist"));
@@ -584,6 +572,13 @@ function applyMasterSettingsTranslations() {
   setTextById("ntSubTabPresets", t("ntTabPresets"));
   setTextById("ntSubTabNotifications", t("ntTabNotifications"));
   setTextById("ntSubTabProviders", t("ntTabProviders"));
+  setTextById("ntSubTabHistory", t("automateSubTabHistory"));
+  setTextById("ntHistFilterAll", t("automateHistFilterAll"));
+  setTextById("ntHistFilterOrders", t("ntHistFilterOrders"));
+  setTextById("ntHistFilterDeliveries", t("ntHistFilterDeliveries"));
+  setTextById("ntHistFilterKeepDelete", t("ntHistFilterKeepDelete"));
+  setTextById("ntHistFilterCommands", t("ntHistFilterCommands"));
+  setTextById("btnNtRefreshHistory", t("automateRefreshBtn"));
   setTextById("ntPresetsTitle", t("ntPresetsTitle"));
   const ntPresetsSub = document.getElementById("ntPresetsSub");
   if (ntPresetsSub) ntPresetsSub.innerHTML = t("ntPresetsSub");
@@ -643,7 +638,6 @@ function applyMasterSettingsTranslations() {
   setTextById("automateSubTabLists", t("automateSubTabLists"));
   setTextById("automateSubTabServers", t("automateSubTabServers"));
   setTextById("automateSubTabHistory", t("automateSubTabHistory"));
-  setTextById("automateSubTabLab", t("automateSubTabLab"));
   setTextById("overviewCapacityTitle", t("overviewCapacityTitle"));
   setTextById("overviewCapacitySub", t("overviewCapacitySub"));
   setTextById("btnCapPresetLight", t("overviewPresetLight"));
@@ -655,8 +649,6 @@ function applyMasterSettingsTranslations() {
   setTextById("overviewLifecycleTitle", t("overviewLifecycleTitle"));
   setTextById("automateJobsQueueTitle", t("automateJobsQueueTitle"));
   setTextById("automateJobsQueueSub", t("automateJobsQueueSub"));
-  setTextById("automateDryRunTitle", t("automateDryRunTitle"));
-  setTextById("automateDryRunDesc", t("automateDryRunDesc"));
   setTextById("automateSonarrPausedNote", t("automateSonarrPausedNote"));
   setTextById("automateListsEmptyText", t("automateListsEmptyText"));
   const tagBanner = document.getElementById("automateTagNotice");
@@ -720,36 +712,14 @@ function applyMasterSettingsTranslations() {
   setTextById("histFilterDownloads", t("automateHistFilterDownloads"));
   setTextById("histFilterCleanup", t("automateHistFilterCleanup"));
   setTextById("histFilterSystem", t("automateHistFilterSystem"));
-  setTextById("histFilterLab", t("automateHistFilterLab"));
   setTextById("btnRefreshHistory", t("automateRefreshBtn"));
 
-  setTextById("labClockTitle", t("automateLabClockTitle"));
-  setTextById("labClockDesc", t("automateLabClockDesc"));
-  setTextById("btnLabClockReset", t("automateLabClockResetBtn"));
-  setTextById("labSimTitle", t("automateLabSimTitle"));
-  setTextById("lblLabSimList", t("automateLabSimListLbl"));
-  setTextById("btnLabRunWatchdog", t("automateLabRunWatchdogBtn"));
-  setTextById("btnLabClearSimulated", t("automateLabClearSimulatedBtn"));
-  setTextById("labCleanupTitle", t("automateLabCleanupTitle"));
-  setTextById("labCleanupDesc", t("automateLabCleanupDesc"));
-  setTextById("btnLabDeleteList", t("automateLabDeleteListBtn"));
-  setTextById("btnLabDeleteAll", t("automateLabDeleteAllBtn"));
-  setTextById("labLogsTitle", t("automateLabLogsTitle"));
-  setTextById("btnLabRefreshLogs", t("automateRefreshBtn"));
   setTextById("candidatePreviewTitle", t("automatePreviewTitle"));
-  setTextById("statsPanelTitle", t("statsPanelTitle"));
-  setTextById("statsPanelSub", t("statsPanelSub"));
-
-  setTextById("lblDisableGlobalQuota", t("automateDisableGlobalQuotaLbl"));
-  setTextById("descDisableGlobalQuota", t("automateDisableGlobalQuotaDesc"));
-  setTextById("betaDeleteTitle", t("automateDeleteTaggedBtn"));
-  setTextById("btnBetaDeleteCancel", t("cancelBtn"));
-  setTextById("betaDeleteAreYouSure", t("automateBetaAreYouSure"));
-  setTextById("betaDeleteStep2Desc", t("automateBetaDeleteStep2Desc"));
-  setTextById("btnBetaDeleteConfirm", t("automateBetaConfirmBtn"));
 
   setTextById("schedulerPanelTitle", t("schedulerPanelTitle"));
   setTextById("schedulerPanelSub", t("schedulerPanelSub"));
+  setTextById("schedulerSubTabConfig", t("schedulerTabConfig"));
+  setTextById("schedulerSubTabStatistics", t("masterTabStatistics"));
   setTextById("schedulerTakeoverText", t("schedulerTakeoverBanner"));
   setTextById("schedulerCardTitle", t("schedulerCardTitle"));
   setTextById("schedulerCardDesc", t("schedulerCardDesc"));
@@ -757,9 +727,9 @@ function applyMasterSettingsTranslations() {
   setTextById("lblSchedulerNextRun", t("schedulerNextRunLbl"));
   setTextById("lblSchedulerLastRun", t("schedulerLastRunLbl"));
   setTextById("btnSchedulerSyncNow", t("schedulerSyncNowBtn"));
+  setTextById("btnExportAudit24h", t("statsExportAudit24h"));
+  setTextById("btnExportAudit48h", t("statsExportAudit48h"));
 
-  setTextById("statusPanelTitle", t("statusPanelTitle"));
-  setTextById("statusPanelSub", t("statusPanelSub"));
   setTextById("statusRequiredHeading", t("statusRequiredHeading"));
   setTextById("statusOptionalHeading", t("statusOptionalHeading"));
 
@@ -809,7 +779,7 @@ function applyMasterSettingsTranslations() {
 function switchProviderSubTab(tab) {
   const buttons = Array.from(document.querySelectorAll("#providersSubNav [data-provider-tab]"));
   const validTabs = buttons.map(b => b.getAttribute("data-provider-tab")).filter(Boolean);
-  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "telegram");
+  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "status");
   activeProviderSubTab = next;
   for (const btn of buttons) {
     const isAct = btn.getAttribute("data-provider-tab") === next;
@@ -821,7 +791,10 @@ function switchProviderSubTab(tab) {
     const isAct = pane.getAttribute("data-provider-pane") === next;
     pane.classList.toggle("hidden", !isAct);
   }
-  if (next === "telegram") {
+  if (next === "status") {
+    if (typeof stopTelegramVerifyPoller === "function") stopTelegramVerifyPoller();
+    renderStatusPanel();
+  } else if (next === "telegram") {
     if (typeof populateTelegramSettingsUI === "function") populateTelegramSettingsUI();
   } else {
     if (typeof stopTelegramVerifyPoller === "function") stopTelegramVerifyPoller();
@@ -833,14 +806,42 @@ function switchProviderSubTab(tab) {
   }
 }
 
-const VALID_MASTER_TABS = ["general", "datetime", "uilanguage", "poster", "providers", "automate", "nexustalk", "scheduler", "status", "statistics", "logs", "whatsnew", "github", "about"];
+function switchSchedulerSubTab(tab) {
+  const buttons = Array.from(document.querySelectorAll("#schedulerSubNav [data-scheduler-tab]"));
+  const validTabs = buttons.map(b => b.getAttribute("data-scheduler-tab")).filter(Boolean);
+  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "config");
+  activeSchedulerSubTab = next;
+  for (const btn of buttons) {
+    const isAct = btn.getAttribute("data-scheduler-tab") === next;
+    btn.classList.toggle("active", isAct);
+    btn.setAttribute("aria-selected", String(isAct));
+  }
+  const panes = Array.from(document.querySelectorAll("#masterPanelScheduler [data-scheduler-pane]"));
+  for (const pane of panes) {
+    const isAct = pane.getAttribute("data-scheduler-pane") === next;
+    pane.classList.toggle("hidden", !isAct);
+  }
+  if (next === "config") {
+    renderSchedulerPanel();
+  } else if (next === "statistics" && typeof renderStatisticsPanel === "function") {
+    renderStatisticsPanel(true);
+  }
+}
+
+const VALID_MASTER_TABS = ["general", "interface", "providers", "scheduler", "automate", "nexustalk", "poster", "logs", "github", "whatsnew", "about"];
 
 function normalizeMasterTab(tab) {
-  const normalizedTab = tab === "tmdb" ? "providers" : tab;
-  return VALID_MASTER_TABS.includes(normalizedTab) ? normalizedTab : null;
+  if (tab === "datetime" || tab === "uilanguage") return "interface";
+  if (tab === "tmdb" || tab === "status") return "providers";
+  if (tab === "statistics") return "scheduler";
+  return VALID_MASTER_TABS.includes(tab) ? tab : null;
 }
 
 function switchMasterTab(tab) {
+  if (tab === "status") activeProviderSubTab = "status";
+  if (tab === "tmdb") activeProviderSubTab = "tmdb";
+  if (tab === "statistics") activeSchedulerSubTab = "statistics";
+
   const valid = normalizeMasterTab(tab) || "general";
   activeMasterTab = valid;
   try {
@@ -850,18 +851,15 @@ function switchMasterTab(tab) {
 
   const tabMap = {
     general: ["masterTabGeneral", "masterPanelGeneral"],
-    datetime: ["masterTabDateTime", "masterPanelDateTime"],
-    uilanguage: ["masterTabUiLanguage", "masterPanelUiLanguage"],
-    poster: ["masterTabPoster", "masterPanelPoster"],
+    interface: ["masterTabInterface", "masterPanelInterface"],
     providers: ["masterTabProviders", "masterPanelProviders"],
+    scheduler: ["masterTabScheduler", "masterPanelScheduler"],
     automate: ["masterTabAutomate", "masterPanelAutomate"],
     nexustalk: ["masterTabNexusTalk", "masterPanelNexusTalk"],
-    scheduler: ["masterTabScheduler", "masterPanelScheduler"],
-    status: ["masterTabStatus", "masterPanelStatus"],
-    statistics: ["masterTabStatistics", "masterPanelStatistics"],
+    poster: ["masterTabPoster", "masterPanelPoster"],
     logs: ["masterTabLogs", "masterPanelLogs"],
-    whatsnew: ["masterTabWhatsNew", "masterPanelWhatsNew"],
     github: ["masterTabGithub", "masterPanelGithub"],
+    whatsnew: ["masterTabWhatsNew", "masterPanelWhatsNew"],
     about: ["masterTabAbout", "masterPanelAbout"]
   };
   for (const [key, [btnId, panelId]] of Object.entries(tabMap)) {
@@ -870,15 +868,17 @@ function switchMasterTab(tab) {
     document.getElementById(panelId)?.classList.toggle("hidden", !isAct);
   }
   if (valid === "general") renderGeneralPanel();
-  if (valid === "datetime") populateDateTimeSettingsUI();
-  if (valid === "uilanguage") renderUiBackdropControls();
+  if (valid === "interface") {
+    populateDateTimeSettingsUI();
+    renderUiBackdropControls();
+  }
   if (valid === "providers") {
     switchProviderSubTab(activeProviderSubTab);
   } else if (typeof stopTelegramVerifyPoller === "function") {
     stopTelegramVerifyPoller();
   }
-  if (valid === "nexustalk" && typeof renderNexusTalkPanel === "function") {
-    renderNexusTalkPanel();
+  if (valid === "scheduler") {
+    switchSchedulerSubTab(activeSchedulerSubTab);
   }
   if (valid === "automate") {
     renderAutomatePanel();
@@ -886,9 +886,9 @@ function switchMasterTab(tab) {
   } else {
     stopAutomateLiveTimers();
   }
-  if (valid === "scheduler") renderSchedulerPanel();
-  if (valid === "status") renderStatusPanel();
-  if (valid === "statistics" && typeof renderStatisticsPanel === "function") renderStatisticsPanel();
+  if (valid === "nexustalk" && typeof renderNexusTalkPanel === "function") {
+    renderNexusTalkPanel();
+  }
   if (valid === "logs") {
     renderLogsHeaderDebugSwitch();
     updateLogRunFilterChip();
@@ -1075,9 +1075,12 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.6.0-beta.4").trim();
+  const rawVer = String(state.plugin_version || "1.6.0-beta.5").trim();
+  const verTxt = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const badge = document.getElementById("aboutVersionBadge");
-  if (badge) badge.textContent = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
+  if (badge) badge.textContent = verTxt;
+  const wnBadge = document.getElementById("whatsNewVersionBadge");
+  if (wnBadge) wnBadge.textContent = verTxt;
   const mdbLink = document.getElementById("aboutMdblistAckLink");
   if (mdbLink) {
     mdbLink.href = formatExternalMDBListHref("https://mdblist.com");
@@ -1317,12 +1320,21 @@ function syncModalOpenBodyClass() {
   document.body.classList.toggle("modal-open", Boolean(m1 || m2 || m3 || m4));
 }
 
-function openMasterSettingsModal(initialTab = null) {
+function openMasterSettingsModal(initialTab = null, initialSubTab = null) {
   if (isFreeTierAccount()) {
     openFreeTierSettingsModal();
     return;
   }
-  let targetTab = normalizeMasterTab(initialTab);
+  if (initialTab === "scheduler" && initialSubTab) {
+    activeSchedulerSubTab = initialSubTab;
+  } else if (initialTab === "providers" && initialSubTab) {
+    activeProviderSubTab = initialSubTab;
+  } else if (initialTab === "automate" && initialSubTab) {
+    activeAutomateSubTab = initialSubTab;
+  } else if (initialTab === "nexustalk" && initialSubTab) {
+    activeNexusTalkSubTab = initialSubTab;
+  }
+  let targetTab = initialTab;
   if (!targetTab) {
     let savedTab = null;
     try {

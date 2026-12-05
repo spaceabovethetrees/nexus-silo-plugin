@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -213,9 +214,8 @@ func (a *App) computeListEngagementScoreLocked(rule *ListSyncRule, now time.Time
 		return 0, 0
 	}
 	listID := rule.ListID
-	debugSim := a.isDebugSimulateEnabledLocked()
 	for _, ord := range a.state.AutomateOrders {
-		if ord.ListID != listID || (!debugSim && isSimulatedOrderRecord(ord)) {
+		if ord.ListID != listID {
 			continue
 		}
 		if strings.EqualFold(ord.Status, AutomateOrderStatusPendingDelete) {
@@ -255,13 +255,9 @@ func (a *App) computeListEngagementScoreLocked(rule *ListSyncRule, now time.Time
 }
 
 func (a *App) findSoonestPendingWatchedCleanupLocked(now time.Time) (time.Time, bool) {
-	debugSim := a.isDebugSimulateEnabledLocked()
 	var soonest time.Time
 	found := false
 	for _, ord := range a.state.AutomateOrders {
-		if !debugSim && isSimulatedOrderRecord(ord) {
-			continue
-		}
 		if !strings.EqualFold(ord.Status, AutomateOrderStatusPendingDelete) {
 			continue
 		}
@@ -324,10 +320,8 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	a.mu.Lock()
 	cfg := normalizeAutomateGlobalConfig(a.state.AutomateConfig)
 	radarrCfg := a.state.Radarr
-	disableGlobalQuota := a.isDisableGlobalQuotaLocked()
-	dryRun := a.isAutomateDryRunLocked()
 
-	if dryRun || !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
+	if !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
 		a.mu.Unlock()
 		return
 	}
@@ -344,17 +338,39 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		if qhActive {
 			_, _, endUTC := computeQuietHoursBoundsInTZ(now, cfg, tzName)
 			endTxt := endUTC.In(loc).Format("15:04")
-			a.appendAutomateHistoryLocked(now, "quiet_hours", 0, "Quiet Hours", "", 0, 0, fmt.Sprintf("Quiet Hours active — Automate paused until %s", endTxt), false)
+			qhMsg := fmt.Sprintf("Quiet Hours active — Automate paused until %s", endTxt)
+			a.appendAutomateHistoryLocked(now, "quiet_hours", 0, "Quiet Hours", "", 0, 0, qhMsg)
+			if a.eventStore != nil {
+				a.eventStore.RecordEvent(LedgerEvent{
+					DedupeKey:   fmt.Sprintf("quiet_hours:enter:%s", now.UTC().Format("2006-01-02T15")),
+					Module:      "nexus_automate",
+					Provider:    "radarr",
+					MediaType:   "movie",
+					Category:    "quiet_hours",
+					Severity:    "info",
+					Summary:     qhMsg,
+					TimestampMs: now.UTC().UnixMilli(),
+				})
+			}
 		} else if prevTracked {
-			a.appendAutomateHistoryLocked(now, "quiet_hours", 0, "Quiet Hours", "", 0, 0, "Quiet Hours ended — Automate resumed", false)
+			resMsg := "Quiet Hours ended — Automate resumed"
+			a.appendAutomateHistoryLocked(now, "quiet_hours", 0, "Quiet Hours", "", 0, 0, resMsg)
+			if a.eventStore != nil {
+				a.eventStore.RecordEvent(LedgerEvent{
+					DedupeKey:   fmt.Sprintf("quiet_hours:exit:%s", now.UTC().Format("2006-01-02T15")),
+					Module:      "nexus_automate",
+					Provider:    "radarr",
+					MediaType:   "movie",
+					Category:    "quiet_hours",
+					Severity:    "info",
+					Summary:     resMsg,
+					TimestampMs: now.UTC().UnixMilli(),
+				})
+			}
 		}
-		_ = a.saveStateLocked()
 	}
 
 	if qhActive {
-		if len(promotedCarry) > 0 {
-			_ = a.saveStateLocked()
-		}
 		a.mu.Unlock()
 		return
 	}
@@ -370,26 +386,20 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		pacer.ListStartedAt = ""
 		pacer.SettleDeadlineAt = ""
 		pacer.ActiveEstimatedRemainingSec = 0
-		_ = a.saveStateLocked()
 	}
 
 	if nextPass, okNext := parseFlexTime(pacer.NextListEligibleAt); okNext && now.Before(nextPass) {
-		if len(promotedCarry) > 0 {
-			_ = a.saveStateLocked()
-		}
 		a.mu.Unlock()
 		return
 	}
 
 	if rem, cd := a.serviceCooldownRemaining("radarr"); cd {
 		pacer.NextListEligibleAt = now.UTC().Add(rem).Format(time.RFC3339)
-		_ = a.saveStateLocked()
 		a.mu.Unlock()
 		return
 	}
 	if rem, cd := a.serviceCooldownRemaining("silo"); cd {
 		pacer.NextListEligibleAt = now.UTC().Add(rem).Format(time.RFC3339)
-		_ = a.saveStateLocked()
 		a.mu.Unlock()
 		return
 	}
@@ -403,7 +413,7 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	if globalRemaining < 0 {
 		globalRemaining = 0
 	}
-	if !disableGlobalQuota && globalRemaining <= 0 {
+	if globalRemaining <= 0 {
 		// Mark unserved active lists with remaining list quota as PendingCarryOver for priority on unlock.
 		for _, r := range a.state.Rules {
 			if r != nil && r.AutomateEnabled && r.AutomateConfigured && !a.state.AutomateListExhausted[r.ListID] {
@@ -426,8 +436,20 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		}
 		nextUnlock = advancePastQuietHoursInTZ(nextUnlock, cfg, tzName)
 		pacer.NextListEligibleAt = nextUnlock.UTC().Format(time.RFC3339)
-		_ = a.saveStateLocked()
 		a.mu.Unlock()
+		if a.eventStore != nil {
+			a.eventStore.RecordEvent(LedgerEvent{
+				DedupeKey:   fmt.Sprintf("quota_stop:global:%s", now.UTC().Format("2006-01-02T15")),
+				Module:      "nexus_automate",
+				Provider:    "radarr",
+				MediaType:   "movie",
+				Category:    "quota",
+				Severity:    "info",
+				Summary:     fmt.Sprintf("Global daily quota exhausted (%d/%d); next unlock %s", globalUsed, globalLimit, nextUnlock.In(loc).Format("15:04")),
+				TimestampMs: now.UTC().UnixMilli(),
+				StatsDelta:  &LedgerStatsDelta{QuotaStopCount: 1},
+			})
+		}
 		return
 	}
 
@@ -482,7 +504,7 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 			continue
 		}
 		totalDemand += needed
-		if !disableGlobalQuota && globalRemaining < needed {
+		if globalRemaining < needed {
 			needed = globalRemaining
 		}
 		if needed <= 0 || a.hasActiveOrdersForListLocked(r.ListID) {
@@ -511,7 +533,6 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 			nextUnlock := advancePastQuietHoursInTZ(now.UTC().Add(30*time.Minute), cfg, tzName)
 			pacer.NextListEligibleAt = nextUnlock.UTC().Format(time.RFC3339)
 		}
-		_ = a.saveStateLocked()
 		a.mu.Unlock()
 		return
 	}
@@ -566,9 +587,21 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 			if !foundFit {
 				nextOpen := nextQuietStart.Add(time.Duration(cfg.DurationHours) * time.Hour)
 				pacer.NextListEligibleAt = nextOpen.UTC().Format(time.RFC3339)
-				_ = a.saveStateLocked()
 				a.mu.Unlock()
 				a.writeLog("DEBUG", "AUTOMATE", fmt.Sprintf("Quiet Hours cut-off guard deferred %d list(s) as carry-over until %s", len(heldForQuiet), nextOpen.In(loc).Format("15:04")), strings.Join(heldForQuiet, "; "))
+				if a.eventStore != nil {
+					a.eventStore.RecordEvent(LedgerEvent{
+						DedupeKey:   fmt.Sprintf("pacer_pause:quiet_cutoff:%s", now.UTC().Format("2006-01-02T15")),
+						Module:      "nexus_automate",
+						Provider:    "radarr",
+						MediaType:   "movie",
+						Category:    "pacer",
+						Severity:    "info",
+						Summary:     fmt.Sprintf("Pacer held %d heavy list(s) for post-Quiet Hours carry-over until %s", len(heldForQuiet), nextOpen.In(loc).Format("15:04")),
+						TimestampMs: now.UTC().UnixMilli(),
+						StatsDelta:  &LedgerStatsDelta{PacerPauseCount: 1},
+					})
+				}
 				return
 			}
 		}
@@ -579,7 +612,7 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	// Fair-share quota guard: when active demand across multiple ready lists exceeds globalRemaining,
 	// allocate a weighted per-pass slice so lower-priority lists also receive turns cleanly.
 	passMaxOrders := 0
-	if !disableGlobalQuota && len(ready) > 1 && totalDemand > globalRemaining && globalRemaining > 0 {
+	if len(ready) > 1 && totalDemand > globalRemaining && globalRemaining > 0 {
 		totalWeight := 0
 		for _, cand := range ready {
 			totalWeight += normalizeAutomatePriority(cand.rule.AutomatePriority)
@@ -609,9 +642,23 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		untilCleanup := soonestCleanupAt.Sub(now)
 		if untilCleanup > 0 && untilCleanup < 60*time.Minute && untilCleanup.Seconds() < chosen.estJobSec {
 			pacer.NextListEligibleAt = soonestCleanupAt.UTC().Format(time.RFC3339)
-			_ = a.saveStateLocked()
 			a.mu.Unlock()
 			a.writeLog("DEBUG", "AUTOMATE", fmt.Sprintf("Pausing list #%d (%s, est=%s) until watched cleanup opens in %s", chosen.rule.ListID, chosen.title, formatCompactDurationSeconds(chosen.estJobSec), formatCompactDurationSeconds(untilCleanup.Seconds())), "")
+			if a.eventStore != nil {
+				a.eventStore.RecordEvent(LedgerEvent{
+					DedupeKey:   fmt.Sprintf("pacer_pause:cleanup:%d:%s", chosen.rule.ListID, now.UTC().Format("2006-01-02T15")),
+					Module:      "nexus_automate",
+					Provider:    "radarr",
+					MediaType:   "movie",
+					Category:    "pacer",
+					Severity:    "info",
+					ListID:      chosen.rule.ListID,
+					ListName:    chosen.title,
+					Summary:     fmt.Sprintf("Paused list #%d until watched cleanup opens", chosen.rule.ListID),
+					TimestampMs: now.UTC().UnixMilli(),
+					StatsDelta:  &LedgerStatsDelta{PacerPauseCount: 1},
+				})
+			}
 			return
 		}
 	}
@@ -643,7 +690,6 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	}
 	pacer.ActiveCycleReplacements[strconv.Itoa(chosen.rule.ListID)] = 0
 	a.cacheEpoch++
-	_ = a.saveStateLocked()
 	a.mu.Unlock()
 
 	if len(promotedCarry) > 0 {
@@ -677,7 +723,7 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	// If global quota is now completely exhausted, surface the exact oldest-order 24h unlock timestamp instead of a short gap.
 	postGlobalCap := normalizeGlobalDailyLimit(a.state.Radarr.GlobalDailyMovieLimit)
 	postGlobalUsed := a.countGlobalRecentAutomateOrdersLocked("movie", afterNow)
-	if !a.isDisableGlobalQuotaLocked() && postGlobalUsed >= postGlobalCap {
+	if postGlobalUsed >= postGlobalCap {
 		if oldestGlobal, okOld := a.oldestGlobalRecentAutomateOrderLocked("movie", afterNow); okOld {
 			candUnlock := advancePastQuietHoursInTZ(oldestGlobal.Add(automateQuotaWindow), cfg, tzNameAfter)
 			if candUnlock.After(afterNow.UTC()) {
@@ -693,7 +739,7 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	}
 	if runErr == nil && res.Error == "" {
 		if res.OrderedCount > 0 {
-			a.appendAutomateHistoryLocked(afterNow, "job", chosen.rule.ListID, chosen.title, "", 0, 0, fmt.Sprintf("Scheduled job placed %d order(s)", res.OrderedCount), false)
+			a.appendAutomateHistoryLocked(afterNow, "job", chosen.rule.ListID, chosen.title, "", 0, 0, fmt.Sprintf("Scheduled job placed %d order(s)", res.OrderedCount))
 		}
 		if r := a.state.Rules[chosen.rule.ListID]; r != nil && (a.CountEffectiveOrdersLocked(r.ListID, afterNow) >= normalizeListDailyLimit(r.AutomateDailyLimit) || a.state.AutomateListExhausted[r.ListID]) {
 			delete(a.state.PendingCarryOver, chosen.rule.ListID)
@@ -706,14 +752,13 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		a.state.AutomatePacer.ActiveEstimatedRemainingSec = 0
 	}
 	a.cacheEpoch++
-	_ = a.saveStateLocked()
 	a.mu.Unlock()
 }
 
 // --- 15-Minute Background Watchdog ---
 
-// StartAutomateWatchdog runs self-healing reconciliation 15s after startup and every 15 minutes 24/7
-// (including during Quiet Hours so in-flight downloads, locks, and Radarr orphans never stall).
+// StartAutomateWatchdog runs self-healing reconciliation 15s after startup and every 5 minutes 24/7
+// (including during Quiet Hours so in-flight downloads, locks, tag discovery, and Radarr orphans never stall).
 func (a *App) StartAutomateWatchdog() {
 	a.ensureLifecycleInit()
 	a.watchdogStartOnce.Do(func() {
@@ -744,7 +789,7 @@ func (a *App) runWatchdogLoop(stopCh <-chan struct{}) {
 	_, _ = a.RunAutomateWatchdog(ctx, "startup")
 	cancel()
 
-	ticker := time.NewTicker(15 * time.Minute)
+	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 
 	for {
@@ -776,7 +821,7 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 		Trigger:   trig,
 	}
 
-	trace := a.StartRunTrace("WATCHDOG", trig, false)
+	trace := a.StartBufferedRunTrace("WATCHDOG", trig)
 
 	// 1. Reconcile any active orders (resumes stalled/cold-rebooted downloads & indexing).
 	a.mu.RLock()
@@ -817,14 +862,22 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 		trace.Step(clearedLockMsg, "")
 	}
 
-	// 3. Reconcile Radarr: delete strictly tagged nexus-automate movies with !hasFile and no active queue/search/order.
+	// 3. Reconcile Radarr: delete strictly Nexus-tagged ('nexus-automate' or 'nexus-talk') movies with !hasFile and no active queue/search/order.
 	if _, cd := a.serviceCooldownRemaining("radarr"); !cd && radarrCfg.Enabled && NormalizeArrURL(radarrCfg.URL) != "" && strings.TrimSpace(radarrCfg.APIKey) != "" {
-		_, nexusTagID, tagErr := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
-		if tagErr == nil && nexusTagID > 0 {
+		tagsInfo, tagErr := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
+		if tagErr == nil && (tagsInfo.AutomateID > 0 || tagsInfo.TalkID > 0) {
 			movies, movErr := a.fetchRadarrMoviesAll(ctx, trace, radarrCfg)
 			queueItems, qErr := a.fetchRadarrQueue(ctx, trace, radarrCfg)
 			cmds, cmdErr := a.fetchRadarrCommands(ctx, trace, radarrCfg)
 			if movErr == nil && qErr == nil && cmdErr == nil {
+				tagRep := a.reconcileManagedArrTagsWithSnapshot(ctx, trace, tagsInfo, movies, queueItems)
+				report.AdoptedCount += tagRep.AdoptedCount
+				report.ReleasedCount += tagRep.ReleasedCount
+				for _, act := range tagRep.Actions {
+					report.Actions = append(report.Actions, act)
+					trace.Step(act, "")
+				}
+
 				queuedMovieIDs := make(map[int]bool, len(queueItems))
 				for _, qi := range queueItems {
 					if qi.MovieID > 0 && isRadarrQueueActiveDownload(qi) {
@@ -844,7 +897,8 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 					}
 				}
 				for _, m := range movies {
-					if !hasArrTag(m.Tags, nexusTagID) || m.HasFile {
+					managed, ownerTag := tagsInfo.HasAnyManagedTag(m.Tags)
+					if !managed || m.HasFile {
 						continue
 					}
 					if queuedMovieIDs[m.ID] || isRadarrMovieCommandActive(cmds, m.ID) || activeRadarrIDs[m.ID] || activeTMDBIDs[m.TMDBID] {
@@ -857,11 +911,34 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 					}
 					report.OrphansDeleted++
 					label := formatMovieTitleYear(m.Title, m.Year)
-					msg := fmt.Sprintf("Deleted orphaned %s movie: %s", AutomateTagLabel, label)
+					msg := fmt.Sprintf("Deleted orphaned %s movie: %s", ownerTag, label)
 					report.Actions = append(report.Actions, msg)
-					trace.Step(msg, fmt.Sprintf("radarrMovieId=%d tmdb=%d", m.ID, m.TMDBID))
+					trace.Step(msg, fmt.Sprintf("radarrMovieId=%d tmdb=%d owner=%s", m.ID, m.TMDBID, ownerTag))
+					if a.eventStore != nil {
+						mod := "nexus_automate"
+						lid := 0
+						if ownerTag == NexusTalkTagLabel {
+							mod = "nexus_talk"
+							lid = NexusTalkListID
+						}
+						a.eventStore.RecordEvent(LedgerEvent{
+							Module:      mod,
+							Provider:    "radarr",
+							MediaType:   "movie",
+							Category:    "watchdog",
+							Severity:    "warn",
+							ListID:      lid,
+							ListName:    "Watchdog",
+							TMDBID:      m.TMDBID,
+							Title:       m.Title,
+							Year:        m.Year,
+							Summary:     fmt.Sprintf("Deleted orphaned %s Radarr movie (no file/queue/order)", ownerTag),
+							TimestampMs: now.UTC().UnixMilli(),
+							StatsDelta:  &LedgerStatsDelta{WatchdogCount: 1},
+						})
+					}
 					a.mu.Lock()
-					a.appendAutomateHistoryLocked(now, "watchdog", 0, "Watchdog", m.Title, m.Year, m.TMDBID, fmt.Sprintf("Deleted orphaned %s Radarr movie (no file/queue/order)", AutomateTagLabel), false)
+					a.appendAutomateHistoryLocked(now, "watchdog", 0, "Watchdog", m.Title, m.Year, m.TMDBID, fmt.Sprintf("Deleted orphaned %s Radarr movie (no file/queue/order)", ownerTag))
 					a.mu.Unlock()
 				}
 			}
@@ -874,11 +951,372 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 	cp := report
 	a.state.LastWatchdogReport = &cp
 	a.cacheEpoch++
-	_ = a.saveStateLocked()
 	a.mu.Unlock()
 
-	trace.Finish(fmt.Sprintf("Watchdog pass completed (reconciled=%d orphans_deleted=%d locks_cleared=%d)", report.ReconciledCount, report.OrphansDeleted, report.LocksCleared), nil)
+	if wdRaw, err := json.Marshal(cp); err == nil {
+		a.setRuntimeKVAsync("last_watchdog_report", string(wdRaw))
+	}
+	if a.eventStore != nil {
+		finMs := time.Now().UTC().UnixMilli()
+		status := "success"
+		tone := "ok"
+		if report.OrphansDeleted > 0 || report.LocksCleared > 0 || report.ReconciledCount > 0 || report.AdoptedCount > 0 || report.ReleasedCount > 0 {
+			trace.Promote()
+		}
+		a.eventStore.EnqueueRunFinish(LedgerRun{
+			RunID:        trace.RunID(),
+			Module:       "nexus_automate",
+			Provider:     "radarr",
+			MediaType:    "movie",
+			Trigger:      "watchdog_" + trig,
+			Status:       status,
+			StatusTone:   tone,
+			DeletedCount: report.OrphansDeleted,
+			Summary:      fmt.Sprintf("Watchdog pass (reconciled=%d, adopted=%d, released=%d, orphans_deleted=%d, locks_cleared=%d)", report.ReconciledCount, report.AdoptedCount, report.ReleasedCount, report.OrphansDeleted, report.LocksCleared),
+			StartedAt:    now.UTC().UnixMilli(),
+			FinishedAt:   finMs,
+			DurationMs:   finMs - now.UTC().UnixMilli(),
+		})
+		if report.OrphansDeleted > 0 || report.LocksCleared > 0 {
+			a.eventStore.RecordEvent(LedgerEvent{
+				DedupeKey:   fmt.Sprintf("watchdog_summary:%s", trace.RunID()),
+				RunID:       trace.RunID(),
+				Module:      "system",
+				Provider:    "radarr",
+				MediaType:   "movie",
+				Category:    "watchdog",
+				Severity:    "info",
+				Summary:     fmt.Sprintf("Watchdog repairs (reconciled=%d, orphans_deleted=%d, locks_cleared=%d)", report.ReconciledCount, report.OrphansDeleted, report.LocksCleared),
+				TimestampMs: finMs,
+				StatsDelta:  &LedgerStatsDelta{WatchdogCount: 1},
+			})
+		}
+	}
+
+	trace.Finish(fmt.Sprintf("Watchdog pass completed (reconciled=%d adopted=%d released=%d orphans_deleted=%d locks_cleared=%d)", report.ReconciledCount, report.AdoptedCount, report.ReleasedCount, report.OrphansDeleted, report.LocksCleared), nil)
 	return report, nil
+}
+
+// ReconcileManagedArrTags discovers pre-existing or manually tagged Nexus movies in Radarr
+// (and future Sonarr when enabled) and releases ownership when tags are manually removed.
+func (a *App) ReconcileManagedArrTags(ctx context.Context, trace *RunTrace) (TagReconcileReport, error) {
+	var out TagReconcileReport
+	if a.eventStore == nil {
+		return out, nil
+	}
+	a.mu.RLock()
+	radarrCfg := a.state.Radarr
+	sonarrCfg := a.state.Sonarr
+	a.mu.RUnlock()
+
+	if _, cd := a.serviceCooldownRemaining("radarr"); !cd && radarrCfg.Enabled && NormalizeArrURL(radarrCfg.URL) != "" && strings.TrimSpace(radarrCfg.APIKey) != "" {
+		tagsInfo, tagErr := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
+		if tagErr != nil {
+			return out, tagErr
+		}
+		if tagsInfo.AutomateID > 0 || tagsInfo.TalkID > 0 {
+			movies, movErr := a.fetchRadarrMoviesAll(ctx, trace, radarrCfg)
+			if movErr != nil {
+				return out, movErr
+			}
+			queueItems, _ := a.fetchRadarrQueue(ctx, trace, radarrCfg)
+			out = a.reconcileManagedArrTagsWithSnapshot(ctx, trace, tagsInfo, movies, queueItems)
+		} else {
+			// Neither nexus tag exists in Radarr yet; release any lingering Radarr orders cleanly.
+			out = a.reconcileManagedArrTagsWithSnapshot(ctx, trace, tagsInfo, nil, nil)
+		}
+	}
+	// Reserved for Sonarr v1.7.0+ (const automateSonarrExecutionEnabled remains false in v1.6.0-beta.5).
+	if automateSonarrExecutionEnabled && sonarrCfg.Enabled && NormalizeArrURL(sonarrCfg.URL) != "" && strings.TrimSpace(sonarrCfg.APIKey) != "" {
+		_ = sonarrCfg
+	}
+	return out, nil
+}
+
+func (a *App) maybeReconcileManagedTagsOnDemand(ctx context.Context) {
+	const cooldown = 15 * time.Second
+	now := time.Now()
+	a.tagReconcileMu.Lock()
+	if !a.tagReconcileLastAt.IsZero() && now.Sub(a.tagReconcileLastAt) < cooldown {
+		a.tagReconcileMu.Unlock()
+		return
+	}
+	a.tagReconcileLastAt = now
+	a.tagReconcileMu.Unlock()
+
+	rCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	_, _ = a.ReconcileManagedArrTags(rCtx, nil)
+	if a.eventStore != nil {
+		_ = a.eventStore.Flush(rCtx)
+	}
+}
+
+func (a *App) reconcileManagedArrTagsWithSnapshot(ctx context.Context, trace *RunTrace, tagsInfo NexusArrTags, movies []radarrMovieRecord, queueItems []radarrQueueRecord) TagReconcileReport {
+	var report TagReconcileReport
+	if a.eventStore == nil {
+		return report
+	}
+	report.Checked = true
+	now := a.nowUTC()
+	nowMs := now.UnixMilli()
+	nowStr := now.Format(time.RFC3339)
+
+	existing, err := a.eventStore.ListManagedOrdersByProvider(ctx, "radarr")
+	if err != nil {
+		return report
+	}
+
+	movByID := make(map[int]radarrMovieRecord, len(movies))
+	movByTMDB := make(map[int]radarrMovieRecord, len(movies))
+	for _, m := range movies {
+		movByID[m.ID] = m
+		if m.TMDBID > 0 {
+			movByTMDB[m.TMDBID] = m
+		}
+	}
+	queueByMovieID := make(map[int]radarrQueueRecord, len(queueItems))
+	for _, qi := range queueItems {
+		if qi.MovieID > 0 {
+			queueByMovieID[qi.MovieID] = qi
+		}
+	}
+
+	existingByArr := make(map[int]LedgerOrder, len(existing))
+	existingByTMDB := make(map[int]LedgerOrder, len(existing))
+	releasedIDs := make(map[string]bool)
+	releasedTMDB := make(map[int]bool)
+
+	for _, ord := range existing {
+		if ord.ArrID > 0 {
+			existingByArr[ord.ArrID] = ord
+		}
+		if ord.TMDBID > 0 {
+			existingByTMDB[ord.TMDBID] = ord
+		}
+		m, found := movByID[ord.ArrID]
+		if !found && ord.TMDBID > 0 {
+			m, found = movByTMDB[ord.TMDBID]
+		}
+		if !found {
+			// If movie is no longer in Radarr at all, only leave active pollers/delete transitions to pollActiveAutomateOrders;
+			// if neither tag exists in Radarr at all, don't release unless movie is visibly untagged in Radarr.
+			continue
+		}
+		managed, ownerTag := tagsInfo.HasAnyManagedTag(m.Tags)
+		if !managed {
+			if relErr := a.eventStore.ReleaseOrderOwnership(ctx, ord.OrderID); relErr == nil {
+				report.ReleasedCount++
+				releasedIDs[ord.OrderID] = true
+				if ord.TMDBID > 0 {
+					releasedTMDB[ord.TMDBID] = true
+				}
+				report.Actions = append(report.Actions, fmt.Sprintf("Released Nexus ownership for %s (tag removed in Radarr)", formatMovieTitleYear(ord.Title, ord.Year)))
+			}
+			continue
+		}
+		if ownerTag != ord.OwnerTag {
+			ord.OwnerTag = ownerTag
+			if ownerTag == NexusTalkTagLabel {
+				ord.Module = "nexus_talk"
+				if ord.ListID == 0 {
+					ord.ListID = NexusTalkListID
+				}
+			} else {
+				ord.Module = "nexus_automate"
+			}
+			ord.UpdatedAt = nowMs
+			if a.eventStore.UpsertOrderSync(ctx, ord) == nil {
+				report.ReassignedCount++
+				report.Actions = append(report.Actions, fmt.Sprintf("Reassigned %s ownership to %s", formatMovieTitleYear(ord.Title, ord.Year), ownerTag))
+			}
+		}
+	}
+
+	if len(releasedIDs) > 0 {
+		a.mu.Lock()
+		filtered := a.state.AutomateOrders[:0]
+		for _, ao := range a.state.AutomateOrders {
+			if releasedIDs[ao.ID] || (ao.TMDBID > 0 && releasedTMDB[ao.TMDBID]) {
+				continue
+			}
+			filtered = append(filtered, ao)
+		}
+		a.state.AutomateOrders = filtered
+		a.cacheEpoch++
+		a.mu.Unlock()
+	}
+
+	a.mu.RLock()
+	activeMemTMDB := make(map[int]bool, len(a.state.AutomateOrders))
+	for _, ao := range a.state.AutomateOrders {
+		if ao.TMDBID > 0 && isAutomateOrderActiveStatus(ao.Status) {
+			activeMemTMDB[ao.TMDBID] = true
+		}
+	}
+	a.mu.RUnlock()
+
+	type adoptCandidate struct {
+		movie    radarrMovieRecord
+		ownerTag string
+		inQueue  bool
+		qi       radarrQueueRecord
+	}
+	var candidates []adoptCandidate
+	for _, m := range movies {
+		managed, ownerTag := tagsInfo.HasAnyManagedTag(m.Tags)
+		if !managed {
+			continue
+		}
+		if _, exists := existingByArr[m.ID]; exists {
+			continue
+		}
+		if m.TMDBID > 0 {
+			if _, exists := existingByTMDB[m.TMDBID]; exists {
+				continue
+			}
+			if activeMemTMDB[m.TMDBID] {
+				continue
+			}
+		}
+		qi, hasQ := queueByMovieID[m.ID]
+		tdState := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadState))
+		activeQ := hasQ && (isRadarrQueueActiveDownload(qi) || strings.Contains(tdState, "import"))
+		if !m.HasFile && !activeQ {
+			continue
+		}
+		candidates = append(candidates, adoptCandidate{
+			movie:    m,
+			ownerTag: ownerTag,
+			inQueue:  activeQ,
+			qi:       qi,
+		})
+	}
+
+	var siloLookup siloMovieCatalogLookup
+	if len(candidates) > 0 {
+		siloLookup, _ = a.buildSiloMovieCatalogLookup(ctx, trace)
+	}
+
+	var newMemActive []AutomateOrderRecord
+	for idx, c := range candidates {
+		m := c.movie
+		mod := "nexus_automate"
+		listID := 0
+		listProv := "mdblist"
+		if c.ownerTag == NexusTalkTagLabel {
+			mod = "nexus_talk"
+			listID = NexusTalkListID
+			listProv = "telegram"
+		}
+		var qName, qTier, status, timeLeft, siloID string
+		var sizeBytes, deliveredMs int64
+		var pct float64
+
+		if m.HasFile {
+			status = AutomateOrderStatusComplete
+			pct = 100
+			deliveredMs = nowMs
+			sizeBytes = m.SizeOnDisk
+			if m.MovieFile != nil {
+				if m.MovieFile.Size > 0 {
+					sizeBytes = m.MovieFile.Size
+				}
+				if m.MovieFile.Quality != nil {
+					qName = strings.TrimSpace(m.MovieFile.Quality.Quality.Name)
+				}
+				qTier = classifyQualityTier(qName, m.MovieFile.RelativePath, sizeBytes)
+			} else {
+				qTier = classifyQualityTier("", "", sizeBytes)
+			}
+			if ci, inSilo := findMovieInSiloLookup(siloLookup, m.TMDBID, "", m.Title, m.Year); inSilo {
+				siloID = ci.ContentID
+			}
+		} else if c.inQueue {
+			qi := c.qi
+			tdState := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadState))
+			if strings.Contains(tdState, "import") {
+				status = AutomateOrderStatusImporting
+			} else {
+				status = AutomateOrderStatusDownloading
+			}
+			if qi.Size > 0 {
+				pct = 100.0 * (qi.Size - qi.SizeLeft) / qi.Size
+				if pct < 0 {
+					pct = 0
+				} else if pct > 100 {
+					pct = 100
+				}
+			}
+			sizeBytes = int64(qi.Size)
+			timeLeft = strings.TrimSpace(qi.TimeLeft)
+			if qi.Quality != nil {
+				qName = strings.TrimSpace(qi.Quality.Quality.Name)
+			}
+			qTier = classifyQualityTier(qName, qi.Title, sizeBytes)
+		}
+
+		lo := LedgerOrder{
+			OrderID:      fmt.Sprintf("adopted_radarr_%d_%d_%d", m.ID, nowMs, idx),
+			OwnerTag:     c.ownerTag,
+			Module:       mod,
+			Provider:     "radarr",
+			ListProvider: listProv,
+			MediaType:    "movie",
+			ListID:       listID,
+			TMDBID:       m.TMDBID,
+			Title:        m.Title,
+			Year:         m.Year,
+			ArrID:        m.ID,
+			SiloItemID:   siloID,
+			Status:       status,
+			KeepState:    "none",
+			StatusDetail: fmt.Sprintf("Adopted from Radarr tag (%s)", c.ownerTag),
+			QualityName:  qName,
+			QualityTier:  qTier,
+			SizeBytes:    sizeBytes,
+			ProgressPct:  pct,
+			TimeLeft:     timeLeft,
+			Attempt:      1,
+			OrderedAt:    nowMs,
+			DeliveredAt:  deliveredMs,
+			UpdatedAt:    nowMs,
+		}
+		if err := a.eventStore.UpsertOrderSync(ctx, lo); err == nil {
+			report.AdoptedCount++
+			report.Actions = append(report.Actions, fmt.Sprintf("Adopted %s (%s)", formatMovieTitleYear(m.Title, m.Year), c.ownerTag))
+			if isAutomateOrderActiveStatus(status) {
+				ao := ledgerOrderToAutomateRecord(lo)
+				ao.UpdatedAt = nowStr
+				ao.OrderedAt = nowStr
+				newMemActive = append(newMemActive, ao)
+			}
+		}
+	}
+
+	if len(newMemActive) > 0 {
+		a.mu.Lock()
+		a.state.AutomateOrders = append(a.state.AutomateOrders, newMemActive...)
+		a.cacheEpoch++
+		a.mu.Unlock()
+		a.wakeOrderMonitor()
+	}
+
+	if report.AdoptedCount > 0 || report.ReleasedCount > 0 || report.ReassignedCount > 0 {
+		summary := fmt.Sprintf("Radarr tag discovery reconciled ownership (adopted=%d, released=%d, reassigned=%d)",
+			report.AdoptedCount, report.ReleasedCount, report.ReassignedCount)
+		a.eventStore.RecordEvent(LedgerEvent{
+			Module:      "system",
+			Provider:    "radarr",
+			MediaType:   "movie",
+			Category:    "watchdog",
+			Severity:    "info",
+			Summary:     summary,
+			TimestampMs: nowMs,
+			StatsDelta:  &LedgerStatsDelta{WatchdogCount: 1},
+		})
+	}
+	return report
 }
 
 // buildAutomate48hForecastLocked dynamically projects the upcoming 48 hours of Automate runs
@@ -889,7 +1327,6 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 	tzName := a.effectiveTimezoneLocked()
 	loc := resolveDateTimeLocation(tzName)
 	globalLimit := normalizeGlobalDailyLimit(a.state.Radarr.GlobalDailyMovieLimit)
-	disableGlobalQuota := a.isDisableGlobalQuotaLocked()
 
 	metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
 	for _, cl := range a.state.CachedLists {
@@ -957,7 +1394,7 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 		GeneratedAt:       now.UTC().Format(time.RFC3339),
 		TotalDemandPerDay: totalDemand,
 		GlobalDailyLimit:  globalLimit,
-		FairShareActive:   !disableGlobalQuota && totalDemand > globalLimit && len(simLists) > 1,
+		FairShareActive:   totalDemand > globalLimit && len(simLists) > 1,
 		Jobs:              []AutomateJobForecastItem{},
 	}
 	if len(simLists) == 0 {
@@ -1011,10 +1448,7 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 
 		globalUsedAt, oldestGlobal := countWindow(globalTimes, cursor)
 		globalRem := globalLimit - globalUsedAt
-		if disableGlobalQuota {
-			globalRem = 100
-		}
-		if !disableGlobalQuota && globalRem <= 0 {
+		if globalRem <= 0 {
 			if oldestGlobal.IsZero() {
 				break
 			}
@@ -1066,10 +1500,10 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 
 		sl := &simLists[pickedIdx]
 		estDl := listRem
-		if !disableGlobalQuota && globalRem < estDl {
+		if globalRem < estDl {
 			estDl = globalRem
 		}
-		if !disableGlobalQuota && readyCount > 1 && demandReady > globalRem && globalRem > 0 {
+		if readyCount > 1 && demandReady > globalRem && globalRem > 0 {
 			fair := (globalRem*sl.priority + readyWeight - 1) / readyWeight
 			room := globalRem - (readyCount - 1)
 			if room < 1 {

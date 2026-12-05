@@ -542,15 +542,19 @@ func (a *App) pollTelegramUpdatesOnce(ctx context.Context, timeoutSec int) error
 		}
 		a.processTelegramUpdate(ctx, upd)
 	}
+	var advancedUpdateID int64
 	a.mu.Lock()
 	if maxUpdateID > a.state.Telegram.LastUpdateID {
 		a.state.Telegram.LastUpdateID = maxUpdateID
-		a.markStateDirtyLocked()
+		advancedUpdateID = maxUpdateID
 	}
 	if a.state.Telegram.LastError != "" {
 		a.state.Telegram.LastError = ""
 	}
 	a.mu.Unlock()
+	if advancedUpdateID > 0 {
+		a.setRuntimeKVAsync("telegram_last_update_id", fmt.Sprintf("%d", advancedUpdateID))
+	}
 	return nil
 }
 

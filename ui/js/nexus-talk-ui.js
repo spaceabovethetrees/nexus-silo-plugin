@@ -279,7 +279,7 @@ async function sendTelegramTestMessageUI() {
   }
 }
 
-// --- Settings -> Nexus Talk (Presets, /justdownload Default, Notifications, Providers) ---
+// --- Settings -> Nexus Talk (Presets, /express Default, Notifications, Providers) ---
 
 function setNtPresetMode(mode) {
   ntPresetMode = mode === "custom" ? "custom" : "existing";
@@ -524,8 +524,41 @@ function renderNexusTalkSwitches() {
   }
 }
 
+function setNexusTalkHistoryFilter(filter) {
+  activeNexusTalkHistoryFilter = filter || "all";
+  const btnMap = {
+    all: "ntHistFilterAll",
+    orders: "ntHistFilterOrders",
+    deliveries: "ntHistFilterDeliveries",
+    keep_delete: "ntHistFilterKeepDelete",
+    commands: "ntHistFilterCommands"
+  };
+  for (const [key, id] of Object.entries(btnMap)) {
+    document.getElementById(id)?.classList.toggle("active", activeNexusTalkHistoryFilter === key);
+  }
+  renderNexusTalkHistoryTab(false);
+}
+
+async function refreshNexusTalkHistoryTab() {
+  await renderNexusTalkHistoryTab(true);
+}
+
+async function renderNexusTalkHistoryTab(forceRefresh = false) {
+  if (typeof loadAndRenderLedgerEvents === "function") {
+    await loadAndRenderLedgerEvents({
+      module: "nexus_talk",
+      category: activeNexusTalkHistoryFilter || "all",
+      wrapId: "ntHistoryTableWrap",
+      emptyKey: "ntHistoryEmpty",
+      limit: 100,
+      refresh: Boolean(forceRefresh),
+      showModuleBadge: false
+    });
+  }
+}
+
 function switchNexusTalkSubTab(tab) {
-  const allowed = ["presets", "notifications", "providers"];
+  const allowed = ["presets", "notifications", "providers", "history"];
   const valid = allowed.includes(tab) ? tab : "presets";
   activeNexusTalkSubTab = valid;
   for (const k of allowed) {
@@ -538,6 +571,9 @@ function switchNexusTalkSubTab(tab) {
       btn.setAttribute("aria-selected", String(isAct));
     }
     if (pane) pane.classList.toggle("hidden", !isAct);
+  }
+  if (valid === "history") {
+    renderNexusTalkHistoryTab(false);
   }
 }
 
@@ -580,7 +616,7 @@ function renderNexusTalkPanel() {
               <div class="nt-preset-title-line">
                 <strong>${escapeHtml(p.name)}</strong>
                 <span class="badge">${escapeHtml(modeBadge)}</span>
-                ${isDef ? `<span class="badge ok">/justdownload</span>` : ""}
+                ${isDef ? `<span class="badge ok">/express</span>` : ""}
               </div>
               <div class="nt-preset-meta">${escapeHtml(p.root_folder || state?.radarr?.default_root_folder || "—")}</div>
             </div>

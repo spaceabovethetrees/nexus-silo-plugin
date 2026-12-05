@@ -106,12 +106,14 @@ func (a *App) UpdateInternalSchedule(intervalMinutes int) (SchedulerInfo, error)
 	} else {
 		a.state.NextScheduledSyncAt = computeNextRunAt(now, intervalMinutes)
 	}
+	nextSyncVal := a.state.NextScheduledSyncAt
 	a.cacheEpoch++
 	err := a.saveStateLocked()
 	a.mu.Unlock()
 	if err != nil {
 		return SchedulerInfo{}, err
 	}
+	a.setRuntimeKVAsync("next_scheduled_sync_at", nextSyncVal)
 
 	a.wakeScheduler()
 	if intervalMinutes == 0 {
@@ -251,18 +253,20 @@ func (a *App) runScheduledTickIfDue(ctx context.Context, now time.Time) error {
 	nextRaw := stringsTrim(a.state.NextScheduledSyncAt)
 	due, err := time.Parse(time.RFC3339, nextRaw)
 	if err != nil {
-		a.state.NextScheduledSyncAt = computeNextRunAt(now, effInterval)
-		_ = a.saveStateLocked()
+		nextVal := computeNextRunAt(now, effInterval)
+		a.state.NextScheduledSyncAt = nextVal
 		a.mu.Unlock()
+		a.setRuntimeKVAsync("next_scheduled_sync_at", nextVal)
 		return nil
 	}
 	if now.Before(due) {
 		a.mu.Unlock()
 		return nil
 	}
-	a.state.NextScheduledSyncAt = computeNextRunAt(now, effInterval)
-	_ = a.saveStateLocked()
+	nextVal := computeNextRunAt(now, effInterval)
+	a.state.NextScheduledSyncAt = nextVal
 	a.mu.Unlock()
+	a.setRuntimeKVAsync("next_scheduled_sync_at", nextVal)
 
 	if !a.areRequiredCredentialsValid() {
 		a.writeLog("WARN", "SYNC", "Paused scheduled sync: required credentials are not valid", "")

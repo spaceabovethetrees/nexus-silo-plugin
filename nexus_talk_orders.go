@@ -101,10 +101,10 @@ func (a *App) handleTelegramCallbackQuery(ctx context.Context, cq *TelegramCallb
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
 		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Adding to Watchlist…", false)
 		a.executePendingAction(ctx, chatID, target, "watchlist", "")
-	case "jdl":
+	case "jdl", "exp":
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
-		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Starting quick download…", false)
-		a.executePendingAction(ctx, chatID, target, "justdownload", "")
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Starting express download…", false)
+		a.executePendingAction(ctx, chatID, target, "express", "")
 	case "dl":
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
 		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "", false)
@@ -322,8 +322,11 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 		}
 		a.handleSearchTitleRequest(ctx, chatID, msg.MessageID, cmdArg, "")
 		return
-	case "/download", "/justdownload", "/watchlist":
+	case "/download", "/express", "/justdownload", "/watchlist":
 		act := strings.TrimPrefix(cmdHead, "/")
+		if act == "justdownload" {
+			act = "express"
+		}
 		urls := extractURLsFromMessage(msg)
 		if len(urls) > 0 {
 			a.handleIncomingShareURL(ctx, chatID, msg.MessageID, urls[0], text, act)
@@ -337,20 +340,20 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 			a.executePendingAction(ctx, chatID, pending.ID, act, "")
 			return
 		}
-		if act == "justdownload" {
+		if act == "express" {
 			a.mu.Lock()
 			if a.state.NexusTalk.ChatPromptModes == nil {
 				a.state.NexusTalk.ChatPromptModes = make(map[string]string)
 			}
-			a.state.NexusTalk.ChatPromptModes[chatKey] = "justdownload"
+			a.state.NexusTalk.ChatPromptModes[chatKey] = "express"
 			_ = a.saveStateLocked()
 			a.mu.Unlock()
 			markup := &TelegramInlineKeyboardMarkup{
 				InlineKeyboard: [][]TelegramInlineButton{
-					{{Text: nexusTalkText("en", "btn_cancel"), CallbackData: "nt:prompt_cancel:justdownload"}},
+					{{Text: nexusTalkText("en", "btn_cancel"), CallbackData: "nt:prompt_cancel:express"}},
 				},
 			}
-			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "prompt_justdownload"), false, false, markup)
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "prompt_express"), false, false, markup)
 			return
 		}
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "err_no_pending"), false, false, nil)
@@ -362,7 +365,7 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 		}
 	}
 
-	// Check interactive follow-up mode from bare /search or /justdownload.
+	// Check interactive follow-up mode from bare /search or /express.
 	a.mu.Lock()
 	promptMode := ""
 	if a.state.NexusTalk.ChatPromptModes != nil {
@@ -381,12 +384,12 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 		a.handleSearchTitleRequest(ctx, chatID, msg.MessageID, strings.TrimSpace(text), "")
 		return
 	}
-	if promptMode == "justdownload" {
+	if promptMode == "express" || promptMode == "justdownload" {
 		if urls := extractURLsFromMessage(msg); len(urls) > 0 {
-			a.handleIncomingShareURL(ctx, chatID, msg.MessageID, urls[0], text, "justdownload")
+			a.handleIncomingShareURL(ctx, chatID, msg.MessageID, urls[0], text, "express")
 			return
 		}
-		a.handleSearchTitleRequest(ctx, chatID, msg.MessageID, strings.TrimSpace(text), "justdownload")
+		a.handleSearchTitleRequest(ctx, chatID, msg.MessageID, strings.TrimSpace(text), "express")
 		return
 	}
 
@@ -555,7 +558,7 @@ func (a *App) enrichResolvedMediaRef(ctx context.Context, ref *ResolvedMediaRef)
 	a.mu.RUnlock()
 
 	if req.MediaType == "movie" && NormalizeArrURL(radarrCfg.URL) != "" && strings.TrimSpace(radarrCfg.APIKey) != "" {
-		trace := a.StartRunTrace("NEXUS_TALK", "radarr_lookup", false)
+		trace := a.StartRunTrace("NEXUS_TALK", "radarr_lookup")
 		var lm *radarrLookupMovie
 		if req.TMDBID > 0 {
 			if res, err := a.lookupRadarrMovieByTMDB(ctx, trace, radarrCfg, req.TMDBID); err == nil && res != nil {
@@ -614,6 +617,7 @@ func (a *App) enrichResolvedMediaRef(ctx context.Context, ref *ResolvedMediaRef)
 					req.InRadarr = true
 					if existing.HasFile {
 						req.InSilo = true
+						req.ExistingQuality = formatExistingRadarrQuality(existing)
 					}
 				}
 			}
@@ -655,7 +659,11 @@ func (a *App) sendMediaPreviewCard(ctx context.Context, chatID, replyMsgID int64
 		lines = append(lines, strings.Join(metaParts, " · "))
 	}
 	if req.InSilo {
-		lines = append(lines, nexusTalkText("en", "preview_in_silo"))
+		if strings.TrimSpace(req.ExistingQuality) != "" {
+			lines = append(lines, nexusTalkText("en", "preview_in_silo_quality", escapeTelegramHTML(req.ExistingQuality)))
+		} else {
+			lines = append(lines, nexusTalkText("en", "preview_in_silo"))
+		}
 	} else if req.InRadarr {
 		lines = append(lines, nexusTalkText("en", "preview_in_radarr"))
 	}
@@ -668,7 +676,7 @@ func (a *App) sendMediaPreviewCard(ctx context.Context, chatID, replyMsgID int64
 	if req.MediaType != "tv" || automateSonarrExecutionEnabled {
 		row = append(row,
 			TelegramInlineButton{Text: nexusTalkText("en", "btn_download"), CallbackData: "nt:dl:" + req.ID},
-			TelegramInlineButton{Text: nexusTalkText("en", "btn_justdownload"), CallbackData: "nt:jdl:" + req.ID},
+			TelegramInlineButton{Text: nexusTalkText("en", "btn_express"), CallbackData: "nt:exp:" + req.ID},
 		)
 	}
 	row = append(row, TelegramInlineButton{Text: nexusTalkText("en", "btn_watchlist"), CallbackData: "nt:wl:" + req.ID})
@@ -731,14 +739,30 @@ func (a *App) executePendingAction(ctx context.Context, chatID int64, reqID, act
 		a.writeLog("INFO", "NEXUS_TALK", fmt.Sprintf("Added %s to MDBList Watchlist via Telegram", label), "")
 		return
 
-	case "justdownload":
+	case "express", "justdownload":
 		a.mu.Lock()
 		a.removePendingRequestLocked(req.ID)
 		profileID, rootFolder, chosenPreset, err := a.resolveJustDownloadTargetLocked()
-		_ = a.saveStateLocked()
 		a.mu.Unlock()
 		if err != nil {
 			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "err_radarr_disabled"), false, false, nil)
+			if a.eventStore != nil {
+				a.eventStore.RecordEvent(LedgerEvent{
+					Module:      "nexus_talk",
+					Provider:    "telegram",
+					MediaType:   "movie",
+					Category:    "rejected",
+					Severity:    "warn",
+					ListID:      NexusTalkListID,
+					ListName:    "Nexus Talk",
+					TMDBID:      req.TMDBID,
+					Title:       req.Title,
+					Year:        req.Year,
+					Summary:     "Rejected /express: Radarr disabled or unconfigured",
+					TimestampMs: time.Now().UTC().UnixMilli(),
+					StatsDelta:  &LedgerStatsDelta{WarningsCount: 1},
+				})
+			}
 			return
 		}
 		a.executeNexusTalkMovieOrder(ctx, chatID, *req, profileID, rootFolder, chosenPreset)
@@ -838,12 +862,15 @@ func (a *App) executeNexusTalkMovieOrder(ctx context.Context, chatID int64, req 
 
 	label := formatMovieTitleYear(req.Title, req.Year)
 	if req.InSilo {
-		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_already_silo", escapeTelegramHTML(label)), false, false, nil)
-		a.upsertNexusTalkItem(req, preset, AutomateOrderStatusComplete, 0)
+		if strings.TrimSpace(req.ExistingQuality) != "" {
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_already_silo_quality", escapeTelegramHTML(label), escapeTelegramHTML(req.ExistingQuality)), false, false, nil)
+		} else {
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_already_silo", escapeTelegramHTML(label)), false, false, nil)
+		}
 		return
 	}
 
-	trace := a.StartRunTrace("NEXUS_TALK", "order_movie", false)
+	trace := a.StartRunTrace("NEXUS_TALK", "order_movie")
 	if req.TMDBID <= 0 {
 		trace.Finish("Missing TMDB ID for Nexus Talk order", fmt.Errorf("missing tmdb_id"))
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "err_lookup_failed", escapeTelegramHTML(label)), false, false, nil)
@@ -853,9 +880,13 @@ func (a *App) executeNexusTalkMovieOrder(ctx context.Context, chatID int64, req 
 	radarrIdx, _ := a.fetchRadarrMovieIndex(ctx, trace, radarrCfg)
 	if existing, ok := radarrIdx[req.TMDBID]; ok {
 		if existing.HasFile {
-			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_already_silo", escapeTelegramHTML(label)), false, false, nil)
-			a.upsertNexusTalkItem(req, preset, AutomateOrderStatusComplete, existing.ID)
-			trace.Finish("Movie already has file in Radarr", nil)
+			qStr := formatExistingRadarrQuality(existing)
+			if qStr != "" {
+				_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_already_silo_quality", escapeTelegramHTML(label), escapeTelegramHTML(qStr)), false, false, nil)
+			} else {
+				_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_already_silo", escapeTelegramHTML(label)), false, false, nil)
+			}
+			trace.Finish("Movie already has file in Radarr (read-only owned library item)", nil)
 			return
 		}
 		_ = a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, existing.ID)
@@ -873,9 +904,9 @@ func (a *App) executeNexusTalkMovieOrder(ctx context.Context, chatID int64, req 
 		return
 	}
 
-	tagID, tagErr := a.ensureArrTag(ctx, trace, "Radarr", radarrCfg, AutomateTagLabel)
+	tagID, tagErr := a.ensureArrTag(ctx, trace, "Radarr", radarrCfg, NexusTalkTagLabel)
 	if tagErr != nil {
-		trace.Finish("Failed ensuring nexus-automate tag", tagErr)
+		trace.Finish("Failed ensuring nexus-talk tag", tagErr)
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "err_lookup_failed", escapeTelegramHTML(tagErr.Error())), false, false, nil)
 		return
 	}
@@ -930,6 +961,36 @@ func (a *App) executeNexusTalkMovieOrder(ctx context.Context, chatID int64, req 
 	trace.Finish(fmt.Sprintf("Ordered %s via Nexus Talk", label), nil)
 }
 
+func formatExistingRadarrQuality(m radarrMovieRecord) string {
+	if m.MovieFile == nil || m.MovieFile.Quality == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(m.MovieFile.Quality.Quality.Name)
+	if raw == "" {
+		return ""
+	}
+	low := strings.ToLower(raw)
+	res := ""
+	switch {
+	case strings.Contains(low, "2160"):
+		res = "2160p"
+	case strings.Contains(low, "1080"):
+		res = "1080p"
+	case strings.Contains(low, "720"):
+		res = "720p"
+	case strings.Contains(low, "480"):
+		res = "480p"
+	}
+	switch {
+	case strings.Contains(low, "remux") && res != "":
+		return res + " REMUX"
+	case (strings.Contains(low, "webdl") || strings.Contains(low, "webrip") || strings.Contains(low, "web-dl") || strings.Contains(low, "web")) && res != "":
+		return res + " WEB"
+	default:
+		return raw
+	}
+}
+
 func (a *App) recordNexusTalkOrderLifecycle(chatID int64, req NexusTalkPendingRequest, preset *NexusTalkPreset, radarrMovieID int) {
 	now := a.nowUTC()
 	nowStr := now.Format(time.RFC3339)
@@ -943,12 +1004,12 @@ func (a *App) recordNexusTalkOrderLifecycle(chatID int64, req NexusTalkPendingRe
 		}
 	}
 
-	a.mu.Lock()
-	a.ensureNexusTalkRuleLocked()
-	a.recordAutomateOrderLifecycleLocked(AutomateOrderRecord{
+	cycleID := "nexustalk-" + newNexusTalkShortID("ord")
+	rec := AutomateOrderRecord{
 		ListID:                    NexusTalkListID,
 		AutomateID:                0,
-		CycleID:                   "nexustalk-" + newNexusTalkShortID("ord"),
+		CycleID:                   cycleID,
+		OwnerTag:                  NexusTalkTagLabel,
 		MediaType:                 "movie",
 		Title:                     req.Title,
 		Year:                      req.Year,
@@ -966,12 +1027,62 @@ func (a *App) recordNexusTalkOrderLifecycle(chatID int64, req NexusTalkPendingRe
 		NexusTalkPresetName:       presetName,
 		NexusTalkRequestedQuality: reqQual,
 		NexusTalkLastStage:        AutomateOrderStatusSearching,
-	}, now)
+	}
+
+	a.mu.Lock()
+	a.ensureNexusTalkRuleLocked()
+	a.recordAutomateOrderLifecycleLocked(rec, now)
+	if len(a.state.AutomateOrders) > 0 {
+		rec = a.state.AutomateOrders[len(a.state.AutomateOrders)-1]
+	}
+	a.recordAutomateStatEventLocked(now, NexusTalkListID, AutomateStatCounters{OrderedCount: 1})
 	a.upsertNexusTalkItemLocked(req, preset, AutomateOrderStatusSearching, radarrMovieID, nowStr)
-	a.appendAutomateHistoryLocked(now, "ordered", NexusTalkListID, "Nexus Talk", req.Title, req.Year, req.TMDBID, fmt.Sprintf("Requested via Nexus Talk (%s)", presetName), false)
+	detail := fmt.Sprintf("Requested via Nexus Talk (%s)", presetName)
+	a.appendAutomateHistoryLocked(now, "ordered", NexusTalkListID, "Nexus Talk", req.Title, req.Year, req.TMDBID, detail)
 	a.cacheEpoch++
 	_ = a.saveStateLocked()
 	a.mu.Unlock()
+
+	if a.eventStore != nil {
+		lo := orderToLedgerOrder(rec, cycleID)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = a.eventStore.StartRunSync(ctx, LedgerRun{
+			RunID:        cycleID,
+			Module:       "nexus_talk",
+			Provider:     "radarr",
+			MediaType:    "movie",
+			Trigger:      "telegram",
+			Status:       "success",
+			StatusTone:   "ok",
+			ListID:       NexusTalkListID,
+			ListName:     "Nexus Talk",
+			TotalLists:   1,
+			OrderedCount: 1,
+			Summary:      detail,
+			StartedAt:    now.UTC().UnixMilli(),
+			FinishedAt:   now.UTC().UnixMilli(),
+		})
+		_ = a.eventStore.UpsertOrderSync(ctx, lo)
+		_ = a.eventStore.RecordCriticalEventSync(ctx, LedgerEvent{
+			DedupeKey:   fmt.Sprintf("ordered:%s", lo.OrderID),
+			RunID:       cycleID,
+			OrderID:     lo.OrderID,
+			Module:      "nexus_talk",
+			Provider:    "radarr",
+			MediaType:   "movie",
+			Category:    "ordered",
+			Severity:    "info",
+			ListID:      NexusTalkListID,
+			ListName:    "Nexus Talk",
+			TMDBID:      req.TMDBID,
+			Title:       req.Title,
+			Year:        req.Year,
+			Summary:     detail,
+			TimestampMs: now.UTC().UnixMilli(),
+			StatsDelta:  &LedgerStatsDelta{OrderedCount: 1},
+		})
+		cancel()
+	}
 }
 
 func (a *App) upsertNexusTalkItem(req NexusTalkPendingRequest, preset *NexusTalkPreset, status string, radarrMovieID int) {
@@ -1111,7 +1222,6 @@ func (a *App) notifyNexusTalkOrderProgress(ctx context.Context, ord *AutomateOrd
 				break
 			}
 		}
-		_ = a.saveStateLocked()
 		a.mu.Unlock()
 		durStr := "1m"
 		if ordAt, ok := parseFlexTime(ord.OrderedAt); ok {
@@ -1244,22 +1354,69 @@ func (a *App) handleNexusTalkKeepAction(ctx context.Context, chatID int64, tmdbI
 		return
 	}
 	title := fmt.Sprintf("TMDB #%d", tmdbID)
+	matchedManaged := false
 	a.mu.Lock()
 	for i := range a.state.AutomateOrders {
-		if a.state.AutomateOrders[i].TMDBID == tmdbID {
+		if a.state.AutomateOrders[i].TMDBID == tmdbID && ownerTagForOrder(a.state.AutomateOrders[i]) == NexusTalkTagLabel {
 			a.state.AutomateOrders[i].ProtectedKeep = true
 			title = formatMovieTitleYear(a.state.AutomateOrders[i].Title, a.state.AutomateOrders[i].Year)
+			matchedManaged = true
 		}
 	}
 	for i := range a.state.NexusTalk.Items {
 		if a.state.NexusTalk.Items[i].TMDBID == tmdbID {
 			a.state.NexusTalk.Items[i].ProtectedKeep = true
 			title = formatMovieTitleYear(a.state.NexusTalk.Items[i].Title, a.state.NexusTalk.Items[i].Year)
+			matchedManaged = true
 		}
 	}
-	a.cacheEpoch++
-	_ = a.saveStateLocked()
+	if matchedManaged {
+		a.cacheEpoch++
+		_ = a.saveStateLocked()
+	}
 	a.mu.Unlock()
+
+	if a.eventStore != nil {
+		if n, _ := a.eventStore.SetOrderKeepState(ctx, tmdbID, []string{NexusTalkTagLabel}, "keep"); n > 0 {
+			matchedManaged = true
+		}
+	}
+	if !matchedManaged {
+		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "keep_missing_tag", escapeTelegramHTML(title)), false, false, nil)
+		if a.eventStore != nil {
+			a.eventStore.RecordEvent(LedgerEvent{
+				Module:      "nexus_talk",
+				Provider:    "telegram",
+				MediaType:   "movie",
+				Category:    "rejected",
+				Severity:    "warn",
+				ListID:      NexusTalkListID,
+				ListName:    "Nexus Talk",
+				TMDBID:      tmdbID,
+				Title:       title,
+				Summary:     "Rejected /keep on non-nexus-talk title (read-only safety)",
+				TimestampMs: time.Now().UTC().UnixMilli(),
+				StatsDelta:  &LedgerStatsDelta{WarningsCount: 1},
+			})
+		}
+		return
+	}
+	if a.eventStore != nil {
+		_ = a.eventStore.RecordCriticalEventSync(ctx, LedgerEvent{
+			Module:      "nexus_talk",
+			Provider:    "telegram",
+			MediaType:   "movie",
+			Category:    "keep",
+			Severity:    "info",
+			ListID:      NexusTalkListID,
+			ListName:    "Nexus Talk",
+			TMDBID:      tmdbID,
+			Title:       title,
+			Summary:     "Protected via Keep command",
+			TimestampMs: time.Now().UTC().UnixMilli(),
+			StatsDelta:  &LedgerStatsDelta{ProtectedKeepCount: 1},
+		})
+	}
 
 	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "kept_confirmed", escapeTelegramHTML(title)), false, false, nil)
 	a.writeLog("INFO", "NEXUS_TALK", fmt.Sprintf("Marked %s (tmdb=%d) as permanently protected (Keep)", title, tmdbID), "")
@@ -1284,7 +1441,7 @@ func (a *App) handleNexusTalkDeleteAction(ctx context.Context, chatID int64, tmd
 		}
 	}
 	for _, ord := range a.state.AutomateOrders {
-		if ord.TMDBID == tmdbID {
+		if ord.TMDBID == tmdbID && ownerTagForOrder(ord) == NexusTalkTagLabel {
 			title = formatMovieTitleYear(ord.Title, ord.Year)
 			if ord.RadarrMovieID > 0 {
 				radarrMovieID = ord.RadarrMovieID
@@ -1294,14 +1451,14 @@ func (a *App) handleNexusTalkDeleteAction(ctx context.Context, chatID int64, tmd
 	}
 	a.mu.RUnlock()
 
-	trace := a.StartRunTrace("NEXUS_TALK", "telegram_delete", false)
+	trace := a.StartRunTrace("NEXUS_TALK", "telegram_delete")
 	if !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
 		trace.Finish("Radarr not configured for delete", fmt.Errorf("radarr disabled"))
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "err_radarr_disabled"), false, false, nil)
 		return
 	}
 
-	_, nexusTagID, tagErr := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
+	tagsInfo, tagErr := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
 	if tagErr != nil {
 		trace.Finish("Failed loading Radarr tags", tagErr)
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "delete_failed", escapeTelegramHTML(title), escapeTelegramHTML(tagErr.Error())), false, false, nil)
@@ -1323,13 +1480,33 @@ func (a *App) handleNexusTalkDeleteAction(ctx context.Context, chatID int64, tmd
 		}
 	}
 
+	var freedBytes int64
 	if targetMov != nil {
-		if nexusTagID <= 0 || !hasArrTag(targetMov.Tags, nexusTagID) {
-			trace.Warn("Refused Telegram delete without nexus-automate tag", fmt.Sprintf("tmdb=%d radarrId=%d", tmdbID, targetMov.ID))
+		// In v1.6.0-beta.5 Telegram interactive delete is scoped to Nexus Talk ('nexus-talk') titles.
+		// Helper structure supports adding AutomateTagLabel cleanly in v1.7.0+.
+		if tagsInfo.TalkID <= 0 || !hasArrTag(targetMov.Tags, tagsInfo.TalkID) {
+			trace.Warn("Refused Telegram delete without nexus-talk tag", fmt.Sprintf("tmdb=%d radarrId=%d", tmdbID, targetMov.ID))
 			trace.Finish("Refused untagged delete", nil)
+			if a.eventStore != nil {
+				a.eventStore.RecordEvent(LedgerEvent{
+					Module:      "nexus_talk",
+					Provider:    "telegram",
+					MediaType:   "movie",
+					Category:    "rejected",
+					Severity:    "warn",
+					ListID:      NexusTalkListID,
+					ListName:    "Nexus Talk",
+					TMDBID:      tmdbID,
+					Title:       title,
+					Summary:     "Rejected /delete: missing nexus-talk tag",
+					TimestampMs: time.Now().UTC().UnixMilli(),
+					StatsDelta:  &LedgerStatsDelta{WarningsCount: 1},
+				})
+			}
 			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "delete_missing_tag", escapeTelegramHTML(title)), false, false, nil)
 			return
 		}
+		freedBytes = targetMov.SizeOnDisk
 		queueItems, _ := a.fetchRadarrQueue(ctx, trace, radarrCfg)
 		a.removeRadarrQueueItemsForMovie(ctx, trace, radarrCfg, queueItems, targetMov.ID, true)
 		delEndpoint := fmt.Sprintf("/api/v3/movie/%d?deleteFiles=true", targetMov.ID)
@@ -1352,18 +1529,45 @@ func (a *App) handleNexusTalkDeleteAction(ctx context.Context, chatID int64, tmd
 		keptItems = append(keptItems, it)
 	}
 	a.state.NexusTalk.Items = keptItems
+	var updatedLedgerOrders []AutomateOrderRecord
 	for i := range a.state.AutomateOrders {
-		if a.state.AutomateOrders[i].TMDBID == tmdbID {
+		if a.state.AutomateOrders[i].TMDBID == tmdbID && ownerTagForOrder(a.state.AutomateOrders[i]) == NexusTalkTagLabel {
 			a.state.AutomateOrders[i].Status = AutomateOrderStatusDeleted
 			a.state.AutomateOrders[i].StatusDetail = fmt.Sprintf("Deleted %s via Telegram", title)
 			a.state.AutomateOrders[i].CompletedAt = nowStr
 			a.state.AutomateOrders[i].UpdatedAt = nowStr
+			updatedLedgerOrders = append(updatedLedgerOrders, a.state.AutomateOrders[i])
 		}
 	}
-	a.appendAutomateHistoryLocked(now, "deleted", NexusTalkListID, "Nexus Talk", title, 0, tmdbID, "Deleted via Telegram sofa control", false)
+	a.appendAutomateHistoryLocked(now, "deleted", NexusTalkListID, "Nexus Talk", title, 0, tmdbID, "Deleted via Telegram sofa control")
 	a.cacheEpoch++
 	_ = a.saveStateLocked()
 	a.mu.Unlock()
+
+	if a.eventStore != nil {
+		var orderID string
+		for _, uo := range updatedLedgerOrders {
+			lo := orderToLedgerOrder(uo, uo.CycleID)
+			lo.KeepState = "deleted"
+			_ = a.eventStore.UpsertOrderSync(ctx, lo)
+			orderID = lo.OrderID
+		}
+		_ = a.eventStore.RecordCriticalEventSync(ctx, LedgerEvent{
+			OrderID:     orderID,
+			Module:      "nexus_talk",
+			Provider:    "radarr",
+			MediaType:   "movie",
+			Category:    "deleted",
+			Severity:    "info",
+			ListID:      NexusTalkListID,
+			ListName:    "Nexus Talk",
+			TMDBID:      tmdbID,
+			Title:       title,
+			Summary:     "Deleted via Telegram sofa control",
+			TimestampMs: now.UTC().UnixMilli(),
+			StatsDelta:  &LedgerStatsDelta{DeletedCount: 1, FreedBytes: freedBytes},
+		})
+	}
 
 	if hasSilo {
 		a.invalidateSiloMovieLookupCache()

@@ -272,11 +272,6 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			epoch = 1
 		}
 		schedInfo := a.schedulerInfoLocked()
-		isPrerelease := a.isPrereleaseBuild()
-		debugSim := a.isDebugSimulateEnabledLocked()
-		dryRunEff := a.effectiveDryRunLocked()
-		autoDryRun := a.effectiveAutomateDryRunLocked()
-		disableGlobalQuota := a.effectiveDisableGlobalQuotaLocked()
 		nowUTC := a.nowUTCLocked()
 		quotaUsed := make(map[int]int)
 		for _, r := range a.state.Rules {
@@ -285,12 +280,15 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			}
 		}
 		var ordersCopy []AutomateOrderRecord
-		if debugSim {
-			ordersCopy = append([]AutomateOrderRecord(nil), a.state.AutomateOrders...)
-		} else {
-			for _, ord := range a.state.AutomateOrders {
-				if !isSimulatedOrderRecord(ord) {
+		if a.eventStore == nil {
+			// Fallback when store is uninitialized in lightweight unit tests: newest active non-terminal + pending_delete capped at 25.
+			for i := len(a.state.AutomateOrders) - 1; i >= 0; i-- {
+				ord := a.state.AutomateOrders[i]
+				if isAutomateOrderActiveStatus(ord.Status) || strings.EqualFold(ord.Status, AutomateOrderStatusPendingDelete) {
 					ordersCopy = append(ordersCopy, ord)
+					if len(ordersCopy) >= 25 {
+						break
+					}
 				}
 			}
 		}
@@ -311,28 +309,15 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			}
 			pacerCopy.ActiveCycleReplacements = rep
 		}
-		var historyCopy []AutomateHistoryEntry
-		if debugSim {
-			historyCopy = append([]AutomateHistoryEntry(nil), a.state.AutomateHistory...)
-		} else {
-			for _, ent := range a.state.AutomateHistory {
-				if !isSimulatedHistoryEntry(ent) {
-					historyCopy = append(historyCopy, ent)
-				}
-			}
-		}
 		var recentRunsCopy []AutomateRunSummary
 		for _, run := range a.state.RecentAutomateRuns {
-			if !debugSim && isSimulatedRunSummary(run) {
-				continue
-			}
 			recentRunsCopy = append(recentRunsCopy, *cloneAutomateRunSummary(&run))
 			if len(recentRunsCopy) >= 5 {
 				break
 			}
 		}
 		var lastRunCopy *AutomateRunSummary
-		if a.state.LastAutomateRun != nil && (debugSim || !isSimulatedRunSummary(*a.state.LastAutomateRun)) {
+		if a.state.LastAutomateRun != nil {
 			lastRunCopy = cloneAutomateRunSummary(a.state.LastAutomateRun)
 		} else if len(recentRunsCopy) > 0 {
 			lastRunCopy = cloneAutomateRunSummary(&recentRunsCopy[0])
@@ -343,13 +328,10 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			cp := *a.state.LastWatchdogReport
 			watchdogCopy = &cp
 		}
-		labOffset := a.effectiveLabClockOffsetSecLocked()
-		var labVirtualNow string
-		if debugSim {
-			labVirtualNow = nowUTC.Format(time.RFC3339)
-		}
 
+		tgPub := a.buildTelegramPublicStateLocked()
 		forecast := a.buildAutomate48hForecastLocked(nowUTC)
+		memStatsOverview := a.buildAutomateStatsOverviewLocked(nowUTC)
 		resp := StateResponse{
 			PluginVersion:                a.effectivePluginVersion(),
 			HasMDBListKey:                a.state.MDBListAPIKey != "",
@@ -362,11 +344,6 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutoSyncOnEvent:              a.isAutoSyncOnEventEnabledLocked(),
 			OpenMDBListInBrowser:         a.isOpenMDBListInBrowserEnabledLocked(),
 			DebugLogging:                 a.state.DebugLogging,
-			DebugAndSimulate:             debugSim,
-			DryRunMode:                   dryRunEff,
-			IsPrerelease:                 isPrerelease,
-			AutomateDryRun:               autoDryRun,
-			DisableGlobalQuota:           disableGlobalQuota,
 			SonarrPaused:                 !automateSonarrExecutionEnabled,
 			LastAutomateRun:              lastRunCopy,
 			RecentAutomateRuns:           recentRunsCopy,
@@ -401,27 +378,26 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutomatePacer:                pacerCopy,
 			AutomateWatched:              watchedCfg,
 			DateTimeSettings:             normalizeDateTimeSettings(a.state.DateTimeSettings),
-			AutomateHistory:              historyCopy,
 			AutomateSiloProfiles:         profilesCopy,
 			AutomateQuietHoursActive:     quietActive,
 			AutomateQuietHoursUntil:      quietUntil,
 			LastWatchdogReport:           watchdogCopy,
-			AutomateStats:                a.buildAutomateStatsOverviewLocked(nowUTC),
+			AutomateStats:                memStatsOverview,
 			AutomateJobForecast:          &forecast,
-			LabClockOffsetSec:            labOffset,
-			LabVirtualNow:                labVirtualNow,
 			Job:                          a.getJobStatus(),
 			LastFullSync:                 a.state.LastFullSync,
 			LastSyncTrigger:              a.state.LastSyncTrigger,
 			LastRefreshAt:                a.state.LastRefreshAt,
 			SiloPublicURL:                pubURL,
 			HostLanguage:                 a.cachedLang,
-			Telegram:                     a.buildTelegramPublicStateLocked(),
+			Telegram:                     tgPub,
 			NexusTalk:                    a.buildNexusTalkPublicConfigLocked(),
 			ShareProviders:               a.ensureShareRegistry().ListProviderInfo(),
 			NexusTalkListID:              NexusTalkListID,
 		}
 		a.mu.RUnlock()
+
+		a.hydrateStateResponseFromLedger(r.Context(), nowUTC, &resp)
 
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 		writeJSONWithGzip(w, r, resp)
@@ -432,24 +408,15 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			AutoSyncOnEvent      *bool `json:"auto_sync_on_event"`
 			OpenMDBListInBrowser *bool `json:"open_mdblist_in_browser"`
 			DebugLogging         *bool `json:"debug_logging"`
-			DebugAndSimulate     *bool `json:"debug_and_simulate"`
-			DryRunMode           *bool `json:"dry_run_mode"`
-			AutomateDryRun       *bool `json:"automate_dry_run"`
-			DisableGlobalQuota   *bool `json:"disable_global_quota"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		isPrerelease := a.isPrereleaseBuild()
 		a.mu.Lock()
 		prevAuto := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 		prevOpenBrowser := a.isOpenMDBListInBrowserEnabledLocked()
 		prevDebug := a.state.DebugLogging
-		prevDebugSim := a.state.DebugAndSimulate
-		prevDryRun := a.effectiveDryRunLocked()
-		prevAutoDryRun := a.effectiveAutomateDryRunLocked()
-		prevDisableGlobal := a.effectiveDisableGlobalQuotaLocked()
 
 		if body.AutoSyncOnEvent != nil {
 			a.state.AutoSyncOnEvent = body.AutoSyncOnEvent
@@ -460,35 +427,15 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if body.DebugLogging != nil {
 			a.state.DebugLogging = *body.DebugLogging
 		}
-		if body.DebugAndSimulate != nil {
-			a.state.DebugAndSimulate = *body.DebugAndSimulate
-		}
-		if body.DryRunMode != nil {
-			a.state.DryRunMode = *body.DryRunMode
-		}
-		if body.AutomateDryRun != nil {
-			a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
-		}
-		if body.DisableGlobalQuota != nil {
-			a.state.DisableGlobalQuota = *body.DisableGlobalQuota
-		}
 
 		autoVal := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 		openBrowserVal := a.isOpenMDBListInBrowserEnabledLocked()
 		debugVal := a.state.DebugLogging
-		debugSimVal := a.state.DebugAndSimulate
-		dryRunVal := a.effectiveDryRunLocked()
-		autoDryRunVal := a.effectiveAutomateDryRunLocked()
-		disableGlobalVal := a.effectiveDisableGlobalQuotaLocked()
 
 		autoChanged := prevAuto != autoVal
 		openBrowserChanged := prevOpenBrowser != openBrowserVal
 		debugChanged := prevDebug != debugVal
-		debugSimChanged := prevDebugSim != debugSimVal
-		dryRunChanged := prevDryRun != dryRunVal
-		autoDryRunChanged := prevAutoDryRun != autoDryRunVal
-		disableGlobalChanged := prevDisableGlobal != disableGlobalVal
-		if autoChanged || openBrowserChanged || debugSimChanged || dryRunChanged || autoDryRunChanged || disableGlobalChanged {
+		if autoChanged || openBrowserChanged {
 			a.cacheEpoch++
 		}
 		rawState, err := a.serializeStateLocked()
@@ -510,29 +457,12 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		if debugChanged {
 			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Debug logging set to %v", debugVal), "")
 		}
-		if debugSimChanged {
-			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Debug and Simulate mode set to %v", debugSimVal), "")
-		}
-		if dryRunChanged {
-			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Dry-Run simulation mode set to %v", dryRunVal), "")
-		}
-		if autoDryRunChanged {
-			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Dry Run set to %v", autoDryRunVal), "")
-		}
-		if disableGlobalChanged {
-			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Disable Global Quota set to %v", disableGlobalVal), "")
-		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":                      true,
 			"auto_sync_on_event":      autoVal,
 			"open_mdblist_in_browser": openBrowserVal,
 			"debug_logging":           debugVal,
-			"debug_and_simulate":      debugSimVal,
-			"dry_run_mode":            dryRunVal,
-			"is_prerelease":           isPrerelease,
-			"automate_dry_run":        autoDryRunVal,
-			"disable_global_quota":    disableGlobalVal,
 		})
 	}
 	mux.HandleFunc("PUT /api/settings", handleGeneralSettingsPut)
@@ -828,7 +758,11 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			return
 		}
 		if err := a.DeleteSiloCollection(r.Context(), listID); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			code := http.StatusBadGateway
+			if strings.Contains(err.Error(), "HTTP 409") || strings.Contains(strings.ToLower(err.Error()), "pinned to a section") {
+				code = http.StatusConflict
+			}
+			http.Error(w, err.Error(), code)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -1001,6 +935,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 
 	a.registerStudioTMDBRoutes(mux)
+	a.registerLedgerRoutes(mux)
 
 	return mux
 }

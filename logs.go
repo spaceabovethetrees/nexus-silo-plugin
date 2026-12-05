@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -129,10 +130,6 @@ func (a *App) isDebugLogging() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.state.DebugLogging
-}
-
-func (a *App) isDryRunMode() bool {
-	return a.effectiveDryRun()
 }
 
 func (a *App) resolveLogDir() string {
@@ -451,8 +448,11 @@ type RunTrace struct {
 	runID     string
 	module    string
 	trigger   string
-	dryRun    bool
 	startedAt time.Time
+	buffered  bool
+	mu        sync.Mutex
+	promoted  bool
+	buffer    []LogEntry
 }
 
 func runIDPrefixForModule(module string) string {
@@ -490,7 +490,17 @@ func generateRunID(module string, now time.Time) string {
 }
 
 // StartRunTrace initializes a correlated RunTrace and emits its TRIGGER log entry.
-func (a *App) StartRunTrace(module, trigger string, dryRun bool) *RunTrace {
+func (a *App) StartRunTrace(module, trigger string) *RunTrace {
+	return a.startRunTrace(module, trigger, false)
+}
+
+// StartBufferedRunTrace buffers trace entries in memory and emits them only if Promote() is called
+// (or a warning/error/failed API call occurs), preventing idle polling loops from flooding logRing.
+func (a *App) StartBufferedRunTrace(module, trigger string) *RunTrace {
+	return a.startRunTrace(module, trigger, true)
+}
+
+func (a *App) startRunTrace(module, trigger string, buffered bool) *RunTrace {
 	now := time.Now().UTC()
 	mod := strings.ToUpper(strings.TrimSpace(module))
 	if mod == "" {
@@ -505,24 +515,72 @@ func (a *App) StartRunTrace(module, trigger string, dryRun bool) *RunTrace {
 		runID:     generateRunID(mod, now),
 		module:    mod,
 		trigger:   trig,
-		dryRun:    dryRun,
 		startedAt: now,
+		buffered:  buffered,
 	}
-	tr.app.appendLogEntry(LogEntry{
+	tr.emit(LogEntry{
 		Timestamp: now.Format(time.RFC3339),
 		Level:     "INFO",
 		Category:  mod,
 		Module:    mod,
 		RunID:     tr.runID,
 		Step:      "TRIGGER",
-		DryRun:    dryRun,
 		Message:   fmt.Sprintf("Started %s run (trigger=%s)", mod, trig),
 		Meta: map[string]any{
 			"trigger": trig,
-			"dry_run": dryRun,
 		},
-	})
+	}, false)
 	return tr
+}
+
+func (t *RunTrace) emit(e LogEntry, promoteNow bool) {
+	if t == nil || t.app == nil {
+		return
+	}
+	if !t.buffered {
+		t.app.appendLogEntry(e)
+		return
+	}
+	t.mu.Lock()
+	if promoteNow && !t.promoted {
+		t.promoted = true
+		pending := t.buffer
+		t.buffer = nil
+		t.mu.Unlock()
+		for _, pe := range pending {
+			t.app.appendLogEntry(pe)
+		}
+		t.app.appendLogEntry(e)
+		return
+	}
+	if !t.promoted {
+		if len(t.buffer) < 256 {
+			t.buffer = append(t.buffer, e)
+		}
+		t.mu.Unlock()
+		return
+	}
+	t.mu.Unlock()
+	t.app.appendLogEntry(e)
+}
+
+// Promote flushes any buffered trace entries into logRing so all correlated API calls are retained.
+func (t *RunTrace) Promote() {
+	if t == nil || t.app == nil || !t.buffered {
+		return
+	}
+	t.mu.Lock()
+	if t.promoted {
+		t.mu.Unlock()
+		return
+	}
+	t.promoted = true
+	pending := t.buffer
+	t.buffer = nil
+	t.mu.Unlock()
+	for _, pe := range pending {
+		t.app.appendLogEntry(pe)
+	}
 }
 
 // RunID returns the unique correlation ID for this trace.
@@ -533,27 +591,21 @@ func (t *RunTrace) RunID() string {
 	return t.runID
 }
 
-// IsDryRun reports whether this trace is executing in Dry-Run simulation mode.
-func (t *RunTrace) IsDryRun() bool {
-	return t != nil && t.dryRun
-}
-
 // Step emits an INFO-level step entry in the run trace.
 func (t *RunTrace) Step(message, details string) {
 	if t == nil || t.app == nil {
 		return
 	}
-	t.app.appendLogEntry(LogEntry{
+	t.emit(LogEntry{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Level:     "INFO",
 		Category:  t.module,
 		Module:    t.module,
 		RunID:     t.runID,
 		Step:      "STEP",
-		DryRun:    t.dryRun,
 		Message:   message,
 		Details:   details,
-	})
+	}, true)
 }
 
 // DebugVar emits a DEBUG-level variable inspection entry when DebugLogging is enabled.
@@ -568,18 +620,17 @@ func (t *RunTrace) DebugVar(name string, value any, reason string) {
 	if strings.TrimSpace(reason) != "" {
 		meta["reason"] = reason
 	}
-	t.app.appendLogEntry(LogEntry{
+	t.emit(LogEntry{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Level:     "DEBUG",
 		Category:  t.module,
 		Module:    t.module,
 		RunID:     t.runID,
 		Step:      "VAR",
-		DryRun:    t.dryRun,
 		Message:   fmt.Sprintf("%s = %v", name, value),
 		Details:   reason,
 		Meta:      meta,
-	})
+	}, false)
 }
 
 // EvalRule logs rule evaluation outcome: INFO on MATCH, or DEBUG on non-match when DebugLogging is enabled.
@@ -603,18 +654,17 @@ func (t *RunTrace) EvalRule(ruleName string, matched bool, reason string, meta m
 	merged["rule"] = ruleName
 	merged["matched"] = matched
 
-	t.app.appendLogEntry(LogEntry{
+	t.emit(LogEntry{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Level:     level,
 		Category:  t.module,
 		Module:    t.module,
 		RunID:     t.runID,
 		Step:      "EVAL_RULE",
-		DryRun:    t.dryRun,
 		Message:   fmt.Sprintf("Rule %s: %s", ruleName, outcome),
 		Details:   reason,
 		Meta:      merged,
-	})
+	}, false)
 }
 
 // APICall logs an external/internal HTTP call with timing. 2xx calls are DEBUG (only when DebugLogging is on); failures are WARN/ERROR.
@@ -648,7 +698,7 @@ func (t *RunTrace) APICall(service, method, endpoint string, statusCode int, dur
 		msg = fmt.Sprintf("%s %s %s -> failed (%dms)", service, method, endpoint, durationMs)
 	}
 
-	t.app.appendLogEntry(LogEntry{
+	t.emit(LogEntry{
 		Timestamp:  time.Now().UTC().Format(time.RFC3339),
 		Level:      level,
 		Category:   t.module,
@@ -656,7 +706,6 @@ func (t *RunTrace) APICall(service, method, endpoint string, statusCode int, dur
 		RunID:      t.runID,
 		Step:       "API_CALL",
 		DurationMs: durationMs,
-		DryRun:     t.dryRun,
 		Message:    msg,
 		Details:    details,
 		Meta: map[string]any{
@@ -665,29 +714,7 @@ func (t *RunTrace) APICall(service, method, endpoint string, statusCode int, dur
 			"endpoint":    endpoint,
 			"status_code": statusCode,
 		},
-	})
-}
-
-// DryRunAction records a simulated write action with dry_run=true without mutating Silo.
-func (t *RunTrace) DryRunAction(action, target, details string) {
-	if t == nil || t.app == nil {
-		return
-	}
-	t.app.appendLogEntry(LogEntry{
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Level:     "INFO",
-		Category:  t.module,
-		Module:    t.module,
-		RunID:     t.runID,
-		Step:      "DRY_RUN",
-		DryRun:    true,
-		Message:   fmt.Sprintf("[DRY-RUN] %s: %s", action, target),
-		Details:   details,
-		Meta: map[string]any{
-			"action": action,
-			"target": target,
-		},
-	})
+	}, !isSuccess)
 }
 
 // Warn emits a WARN-level entry in the run trace.
@@ -695,17 +722,16 @@ func (t *RunTrace) Warn(message, details string) {
 	if t == nil || t.app == nil {
 		return
 	}
-	t.app.appendLogEntry(LogEntry{
+	t.emit(LogEntry{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Level:     "WARN",
 		Category:  t.module,
 		Module:    t.module,
 		RunID:     t.runID,
 		Step:      "WARN",
-		DryRun:    t.dryRun,
 		Message:   message,
 		Details:   details,
-	})
+	}, true)
 }
 
 // Skip emits an INFO-level SKIP step entry in the run trace.
@@ -713,18 +739,17 @@ func (t *RunTrace) Skip(message, details string, meta map[string]any) {
 	if t == nil || t.app == nil {
 		return
 	}
-	t.app.appendLogEntry(LogEntry{
+	t.emit(LogEntry{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Level:     "INFO",
 		Category:  t.module,
 		Module:    t.module,
 		RunID:     t.runID,
 		Step:      "SKIP",
-		DryRun:    t.dryRun,
 		Message:   message,
 		Details:   details,
 		Meta:      meta,
-	})
+	}, false)
 }
 
 // Error emits an ERROR-level entry in the run trace.
@@ -732,23 +757,31 @@ func (t *RunTrace) Error(message, details string) {
 	if t == nil || t.app == nil {
 		return
 	}
-	t.app.appendLogEntry(LogEntry{
+	t.emit(LogEntry{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Level:     "ERROR",
 		Category:  t.module,
 		Module:    t.module,
 		RunID:     t.runID,
 		Step:      "ERROR",
-		DryRun:    t.dryRun,
 		Message:   message,
 		Details:   details,
-	})
+	}, true)
 }
 
 // Finish emits the terminal COMPLETE entry with total elapsed duration_ms.
 func (t *RunTrace) Finish(summary string, err error) {
 	if t == nil || t.app == nil {
 		return
+	}
+	if t.buffered && err == nil {
+		t.mu.Lock()
+		promoted := t.promoted
+		t.buffer = nil
+		t.mu.Unlock()
+		if !promoted {
+			return
+		}
 	}
 	durMs := time.Since(t.startedAt).Milliseconds()
 	if durMs < 0 {
@@ -760,7 +793,7 @@ func (t *RunTrace) Finish(summary string, err error) {
 		level = "ERROR"
 		details = err.Error()
 	}
-	t.app.appendLogEntry(LogEntry{
+	t.emit(LogEntry{
 		Timestamp:  time.Now().UTC().Format(time.RFC3339),
 		Level:      level,
 		Category:   t.module,
@@ -768,10 +801,9 @@ func (t *RunTrace) Finish(summary string, err error) {
 		RunID:      t.runID,
 		Step:       "COMPLETE",
 		DurationMs: durMs,
-		DryRun:     t.dryRun,
 		Message:    summary,
 		Details:    details,
-	})
+	}, err != nil)
 }
 
 // BuildDebugDownloadLog formats all retained diagnostic logs with full operational context
@@ -783,9 +815,6 @@ func (a *App) BuildDebugDownloadLog() string {
 
 	a.mu.RLock()
 	debugOn := a.state.DebugLogging
-	debugSimOn := a.isDebugSimulateEnabledLocked()
-	dryRunOn := a.effectiveDryRunLocked()
-	autoDryRunOn := a.effectiveAutomateDryRunLocked()
 	autoEvent := a.state.AutoSyncOnEvent == nil || *a.state.AutoSyncOnEvent
 	totalLists := len(a.state.CachedLists)
 	activeCount := 0
@@ -820,7 +849,7 @@ func (a *App) BuildDebugDownloadLog() string {
 	sb.WriteString("=== Nexus Raw Debug Log ===\n")
 	sb.WriteString(fmt.Sprintf("Generated: %s\n", time.Now().UTC().Format(time.RFC3339)))
 	sb.WriteString(fmt.Sprintf("Plugin: %s v%s (%s/%s)\n", pluginID, a.effectivePluginVersion(), goruntime.GOOS, goruntime.GOARCH))
-	sb.WriteString(fmt.Sprintf("Flags: debug_logging=%v | debug_and_simulate=%v | dry_run_mode=%v | automate_dry_run=%v | auto_sync_on_event=%v\n", debugOn, debugSimOn, dryRunOn, autoDryRunOn, autoEvent))
+	sb.WriteString(fmt.Sprintf("Flags: debug_logging=%v | auto_sync_on_event=%v\n", debugOn, autoEvent))
 	sb.WriteString(fmt.Sprintf("Credentials (%s): %s\n", checkedAt, strings.Join(credParts, ", ")))
 	sb.WriteString(fmt.Sprintf("Schedule: %s | Active Rules: %d/%d | MDBList Plan: %s\n", schedSummary, activeCount, totalLists, plan))
 	sb.WriteString(fmt.Sprintf("Entries: %d (14-day daily JSONL retention, credential-only redaction)\n", len(entries)))
@@ -849,9 +878,6 @@ func (a *App) BuildDebugDownloadLog() string {
 		}
 		if e.DurationMs > 0 {
 			line.WriteString(fmt.Sprintf(" [%dms]", e.DurationMs))
-		}
-		if e.DryRun {
-			line.WriteString(" [DRY-RUN]")
 		}
 		line.WriteString(" ")
 		line.WriteString(maskSecretsWithKnown(e.Message, secrets))

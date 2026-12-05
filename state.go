@@ -183,13 +183,6 @@ func (a *App) loadState() {
 	if a.state.OpenMDBListInBrowser == nil {
 		a.state.OpenMDBListInBrowser = boolPtr(true)
 	}
-	if a.state.AutomateDryRun == nil && a.isPrereleaseBuild() {
-		a.state.AutomateDryRun = boolPtr(true)
-		migrated = true
-	}
-	if a.state.LabSimulatedWatches == nil {
-		a.state.LabSimulatedWatches = make(map[string]map[string]string)
-	}
 	if a.state.AutomatePacer.ActiveCycleReplacements == nil {
 		a.state.AutomatePacer.ActiveCycleReplacements = make(map[string]int)
 	}
@@ -262,23 +255,14 @@ func (a *App) loadState() {
 		a.state.AutomateListExhausted = make(map[int]bool)
 	}
 	nowUTC := a.nowUTCLocked()
-	if a.pruneAutomateOrderHistoryLocked(nowUTC) {
-		migrated = true
-	}
-	if a.pruneAutomateLifecycleLocked(nowUTC) {
-		migrated = true
-	}
-	if a.backfillAutomateStatsFromHistoryLocked(nowUTC) {
-		migrated = true
-	}
-	if a.pruneAutomateStatsLocked(nowUTC) {
-		migrated = true
-	}
+	a.pruneAutomateOrderHistoryLocked(nowUTC)
+	a.pruneAutomateLifecycleLocked(nowUTC)
+	a.backfillAutomateStatsFromHistoryLocked(nowUTC)
+	a.pruneAutomateStatsLocked(nowUTC)
 	if len(a.state.RecentAutomateRuns) == 0 && a.state.LastAutomateRun != nil && strings.TrimSpace(a.state.LastAutomateRun.Timestamp) != "" {
 		cp := cloneAutomateRunSummary(a.state.LastAutomateRun)
 		a.recomputeAutomateRunSummaryStatsLocked(cp)
 		a.state.RecentAutomateRuns = []AutomateRunSummary{*cp}
-		migrated = true
 	}
 	if a.state.ScheduleIntervalMinutes == nil {
 		a.state.ScheduleIntervalMinutes = intPtr(DefaultScheduleIntervalMinutes)
@@ -291,13 +275,10 @@ func (a *App) loadState() {
 		}
 	}
 	if *a.state.ScheduleIntervalMinutes == 0 {
-		if a.state.NextScheduledSyncAt != "" {
-			a.state.NextScheduledSyncAt = ""
-			migrated = true
-		}
+		a.state.NextScheduledSyncAt = ""
 	} else if _, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(a.state.NextScheduledSyncAt)); parseErr != nil {
+		// Initialized in memory; authoritative cursor persists in nexus.db kv_runtime.
 		a.state.NextScheduledSyncAt = time.Now().UTC().Add(time.Duration(*a.state.ScheduleIntervalMinutes) * time.Minute).Format(time.RFC3339)
-		migrated = true
 	}
 
 	if a.state.NextAutomateID < 1 {
@@ -399,8 +380,33 @@ func (a *App) loadState() {
 	}
 }
 
+type slimPersistedPluginState struct {
+	PluginState
+	NextScheduledSyncAt string              `json:"next_scheduled_sync_at,omitempty"`
+	LastFullSync        string              `json:"last_full_sync,omitempty"`
+	LastSyncTrigger     string              `json:"last_sync_trigger,omitempty"`
+	LastRefreshAt       string              `json:"last_refresh_at,omitempty"`
+	AutomateStats       *AutomateStatsState `json:"automate_stats,omitempty"`
+}
+
 func (a *App) serializeStateLocked() ([]byte, error) {
-	return json.Marshal(a.state)
+	// Persist configuration only to state.json; operational ledgers & volatile cursors live in nexus.db.
+	slim := a.state
+	slim.NextScheduledSyncAt = ""
+	slim.LastFullSync = ""
+	slim.LastSyncTrigger = ""
+	slim.LastRefreshAt = ""
+	slim.AutomateHistory = nil
+	slim.AutomateOrderHistory = nil
+	slim.AutomateOrders = nil
+	slim.RecentAutomateRuns = nil
+	slim.LastAutomateRun = nil
+	slim.AutomateStats = AutomateStatsState{}
+	slim.LastWatchdogReport = nil
+	slim.Telegram.LastUpdateID = 0
+	return json.Marshal(slimPersistedPluginState{
+		PluginState: slim,
+	})
 }
 
 func (a *App) writeSerializedState(raw []byte) error {

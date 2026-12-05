@@ -365,38 +365,6 @@ html.light .hero-backdrop-fade {
   color: var(--secondary-foreground);
 }
 
-.dry-run-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  cursor: pointer;
-  background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.48);
-  transition: background 0.15s, border-color 0.15s;
-}
-
-.dry-run-pill:hover {
-  background: rgba(245, 158, 11, 0.25);
-  border-color: rgba(245, 158, 11, 0.72);
-}
-
-html.light .dry-run-pill {
-  background: rgba(217, 119, 6, 0.14);
-  color: #b45309;
-  border-color: rgba(217, 119, 6, 0.46);
-}
-
-.dry-run-pill.hidden {
-  display: none;
-}
-
 .lang-select {
   background: var(--card);
   border: 1px solid var(--border);
@@ -1546,7 +1514,6 @@ input[type="checkbox"] {
 }
 
 #confirmModal,
-#betaDeleteModal,
 #candidatePreviewModal,
 #freeTierSettingsModal {
   z-index: 210;

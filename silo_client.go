@@ -25,6 +25,10 @@ func isTransientContainerRestartErr(statusCode int, err error) bool {
 	}
 	low := strings.ToLower(err.Error())
 	return strings.Contains(low, "connection refused") ||
+		strings.Contains(low, "no such host") ||
+		strings.Contains(low, "temporary failure in name resolution") ||
+		strings.Contains(low, "network is unreachable") ||
+		strings.Contains(low, "context deadline exceeded") ||
 		strings.Contains(low, "unexpected eof") ||
 		strings.Contains(low, "eof") ||
 		strings.Contains(low, "broken pipe") ||
@@ -66,8 +70,19 @@ func (a *App) enterServiceCooldown(service, reason string) time.Duration {
 		svcLabel := strings.ToUpper(key[:1]) + key[1:]
 		msg := fmt.Sprintf("Server cooldown — %s unreachable/restarting, pausing %ds", svcLabel, int(dur.Seconds()))
 		a.writeLog("WARN", "AUTOMATE", msg, strings.TrimSpace(reason))
+		if a.eventStore != nil {
+			a.eventStore.RecordEvent(LedgerEvent{
+				Module:      "system",
+				Provider:    key,
+				Category:    "cooldown",
+				Severity:    "warn",
+				Title:       svcLabel,
+				Summary:     msg,
+				TimestampMs: now.UnixMilli(),
+			})
+		}
 		a.mu.Lock()
-		a.appendAutomateHistoryLocked(a.nowUTCLocked(), "cooldown", 0, svcLabel, "", 0, 0, msg, false)
+		a.appendAutomateHistoryLocked(a.nowUTCLocked(), "cooldown", 0, svcLabel, "", 0, 0, msg)
 		a.mu.Unlock()
 	}
 	return dur
@@ -79,9 +94,16 @@ func (a *App) clearServiceCooldown(service string) {
 		return
 	}
 	a.serviceCooldownMu.Lock()
-	defer a.serviceCooldownMu.Unlock()
+	_, hadUntil := a.serviceCooldownUntil[key]
+	_, hadStrikes := a.serviceCooldownStrikes[key]
 	delete(a.serviceCooldownUntil, key)
 	delete(a.serviceCooldownStrikes, key)
+	a.serviceCooldownMu.Unlock()
+
+	if hadUntil || hadStrikes {
+		a.wakeOrderMonitor()
+		a.wakeWatchedMonitor()
+	}
 }
 
 func (a *App) serviceCooldownRemaining(service string) (time.Duration, bool) {
@@ -133,13 +155,6 @@ func (a *App) siloRequest(ctx context.Context, method, path string, body any, he
 }
 
 func (a *App) siloRequestWithTrace(ctx context.Context, trace *RunTrace, method, path string, body any, headers map[string]string) ([]byte, int, error) {
-	if a.isDryRunMode() && method != http.MethodGet && method != http.MethodHead && strings.Contains(path, "/collections") {
-		if trace != nil {
-			trace.DryRunAction(method, path, "blocked mutating Silo collection write in Dry-Run mode")
-		}
-		return nil, http.StatusPreconditionFailed, fmt.Errorf("dry-run mode active: blocked %s %s", method, path)
-	}
-
 	baseURL := a.resolveSiloBaseURL()
 	a.mu.RLock()
 	apiKey := a.state.SiloAPIKey
@@ -240,9 +255,6 @@ func (a *App) siloRequestWithTrace(ctx context.Context, trace *RunTrace, method,
 // UploadCollectionPoster uploads a JPEG poster image to Silo via PUT /api/v2/admin/collections/{id}/poster
 // using multipart/form-data field "image" as defined in Silo's OpenAPI specification.
 func (a *App) UploadCollectionPoster(ctx context.Context, colID string, jpegBytes []byte) (bool, string, error) {
-	if a.isDryRunMode() {
-		return false, "", fmt.Errorf("dry-run mode active: blocked poster upload to collection %s", colID)
-	}
 	if strings.TrimSpace(colID) == "" {
 		return false, "", fmt.Errorf("collection id is required")
 	}
@@ -306,12 +318,6 @@ func (a *App) UploadCollectionPoster(ctx context.Context, colID string, jpegByte
 // DeleteCollectionPoster removes a custom poster on a Silo collection via DELETE /api/v2/admin/collections/{id}/image?type=poster.
 func (a *App) DeleteCollectionPoster(ctx context.Context, colID string) error {
 	if strings.TrimSpace(colID) == "" {
-		return nil
-	}
-	if a.isDryRunMode() {
-		trace := a.StartRunTrace("POSTER", "delete_poster", true)
-		trace.DryRunAction("DELETE_POSTER", colID, "blocked poster deletion in Dry-Run simulation mode")
-		trace.Finish("Simulated poster deletion (Dry-Run)", nil)
 		return nil
 	}
 	path := "/api/v2/admin/collections/" + url.PathEscape(colID) + "/image?type=poster"
@@ -569,13 +575,6 @@ func (a *App) DeleteSiloCollection(ctx context.Context, listID int) error {
 	}
 	a.mu.RUnlock()
 
-	if a.isDryRunMode() {
-		trace := a.StartRunTrace("SYNC", "delete_collection", true)
-		trace.DryRunAction("DELETE_COLLECTION", fmt.Sprintf("list #%d (collection=%s)", listID, colID), "blocked collection deletion in Dry-Run simulation mode")
-		trace.Finish("Simulated collection deletion (Dry-Run)", nil)
-		return nil
-	}
-
 	if colID == "" {
 		byKey := a.ReconcileSiloCollections(ctx)
 		colID = byKey[fmt.Sprintf("mdblist:%d", listID)]
@@ -586,6 +585,11 @@ func (a *App) DeleteSiloCollection(ctx context.Context, listID int) error {
 			"If-Match": "*",
 		})
 		if delErr != nil && code != http.StatusNotFound {
+			if code == http.StatusConflict || strings.Contains(strings.ToLower(delErr.Error()), "used by a section") {
+				friendly := fmt.Errorf("cannot delete Silo collection: this collection is still pinned to a section in Silo (HTTP 409). Please unpin or remove it from that section in Silo first")
+				a.writeLog("WARN", "COLLECTION", fmt.Sprintf("Silo collection %s for list #%d is still pinned to a section", colID, listID), delErr.Error())
+				return friendly
+			}
 			a.writeLog("ERROR", "COLLECTION", fmt.Sprintf("Failed to delete Silo collection %s for list #%d", colID, listID), delErr.Error())
 			return delErr
 		}
@@ -1042,12 +1046,6 @@ func (a *App) FetchProfileCatalogItemWatched(ctx context.Context, trace *RunTrac
 
 // triggerSiloLibraryScan asks Silo Server to scan movie libraries (or runs the scan_libraries task as fallback).
 func (a *App) triggerSiloLibraryScan(ctx context.Context, trace *RunTrace) error {
-	if a.isDryRunMode() {
-		if trace != nil {
-			trace.DryRunAction("SILO_SCAN", "/api/v2/scan", "blocked library scan in Dry-Run mode")
-		}
-		return nil
-	}
 	libs, err := a.FetchSiloLibraries(ctx)
 	var targetLibIDs []string
 	if err == nil && len(libs) > 0 {

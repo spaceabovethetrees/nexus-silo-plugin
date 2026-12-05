@@ -88,9 +88,6 @@ func (a *App) ensureTimingArchiveMapsLocked() {
 
 // recordOrderDeliveryTimingLocked records a real completed Automate order duration into AutomateTimingArchive.
 func (a *App) recordOrderDeliveryTimingLocked(ord AutomateOrderRecord, allOrders []AutomateOrderRecord, now time.Time) {
-	if ord.Simulated || isSimulatedOrderRecord(ord) {
-		return
-	}
 	orderedAt, okOrd := parseFlexTime(ord.OrderedAt)
 	deliveredAt, okDeliv := parseFlexTime(ord.DeliveredAt)
 	if !okDeliv {
@@ -126,7 +123,7 @@ func (a *App) recordOrderDeliveryTimingLocked(ord AutomateOrderRecord, allOrders
 	jobTitles := 0
 	pendingInCycle := 0
 	for _, sibling := range allOrders {
-		if sibling.ListID != ord.ListID || isSimulatedOrderRecord(sibling) {
+		if sibling.ListID != ord.ListID {
 			continue
 		}
 		if ord.CycleID != "" && sibling.CycleID != ord.CycleID {
@@ -269,7 +266,7 @@ func refineInFlightJobRemainingSeconds(orders []AutomateOrderRecord, queueByMovi
 		if listID > 0 && ord.ListID != listID {
 			continue
 		}
-		if !isAutomateOrderActiveStatus(ord.Status) || isSimulatedOrderRecord(ord) {
+		if !isAutomateOrderActiveStatus(ord.Status) {
 			continue
 		}
 		activeCount++

@@ -148,9 +148,6 @@ func (a *App) backfillAutomateStatsFromHistoryLocked(now time.Time) bool {
 	}
 
 	for _, ord := range a.state.AutomateOrders {
-		if isSimulatedOrderRecord(ord) {
-			continue
-		}
 		ts := now
 		if parsed, ok := parseFlexTime(ord.OrderedAt); ok {
 			ts = parsed
@@ -182,9 +179,6 @@ func (a *App) backfillAutomateStatsFromHistoryLocked(now time.Time) bool {
 	}
 
 	for _, run := range a.state.RecentAutomateRuns {
-		if isSimulatedRunSummary(run) {
-			continue
-		}
 		ts := now
 		if parsed, ok := parseFlexTime(run.Timestamp); ok {
 			ts = parsed
@@ -303,7 +297,12 @@ func (a *App) buildAutomateStatsOverviewLocked(now time.Time) AutomateStatsOverv
 		}
 		autoID := 0
 		active := false
-		if rule != nil {
+		if lid == NexusTalkListID {
+			if strings.TrimSpace(name) == "" || strings.HasPrefix(name, "List #") {
+				name = "Nexus Talk"
+			}
+			active = a.isTelegramConfiguredLocked()
+		} else if rule != nil {
 			autoID = rule.AutomateID
 			active = rule.AutomateEnabled
 		}

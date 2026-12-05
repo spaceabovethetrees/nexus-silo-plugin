@@ -1,39 +1,14 @@
-function updateAutomateLabTabVisibility() {
-  const debugSim = isDebugSimulateEnabled();
-  const labTab = document.getElementById("automateSubTabLab");
-  if (labTab) {
-    labTab.classList.toggle("hidden", !debugSim);
-  }
-  const histLabPill = document.getElementById("histFilterLab");
-  if (histLabPill) {
-    histLabPill.classList.toggle("hidden", !debugSim);
-  }
-  if (!debugSim && activeAutomateSubTab === "lab") {
-    activeAutomateSubTab = "overview";
-  }
-  if (!debugSim && activeAutomateHistoryFilter === "simulated") {
-    activeAutomateHistoryFilter = "all";
-    document.getElementById("histFilterAll")?.classList.add("active");
-    document.getElementById("histFilterLab")?.classList.remove("active");
-  }
-}
-
 function switchAutomateSubTab(subTab) {
-  const debugSim = isDebugSimulateEnabled();
   const normalized = subTab === "config" ? "overview" : subTab;
-  const allowed = debugSim
-    ? ["overview", "jobs", "lists", "servers", "history", "lab"]
-    : ["overview", "jobs", "lists", "servers", "history"];
+  const allowed = ["overview", "jobs", "lists", "servers", "history"];
   activeAutomateSubTab = allowed.includes(normalized) ? normalized : "overview";
-  updateAutomateLabTabVisibility();
 
   const tabPairs = [
     ["overview", "automateSubTabOverview", "automateOverviewPane"],
     ["jobs", "automateSubTabJobs", "automateJobsPane"],
     ["lists", "automateSubTabLists", "automateListsPane"],
     ["servers", "automateSubTabServers", "automateServersPane"],
-    ["history", "automateSubTabHistory", "automateHistoryPane"],
-    ["lab", "automateSubTabLab", "automateLabPane"]
+    ["history", "automateSubTabHistory", "automateHistoryPane"]
   ];
   for (const [key, btnId, paneId] of tabPairs) {
     const act = activeAutomateSubTab === key;
@@ -51,69 +26,13 @@ function switchAutomateSubTab(subTab) {
   } else if (activeAutomateSubTab === "servers") {
     populateArrConfigUI();
   } else if (activeAutomateSubTab === "history") {
-    renderAutomateHistoryTab();
-  } else if (activeAutomateSubTab === "lab") {
-    renderAutomateLabTab();
+    renderAutomateHistoryTab(false);
   }
   document.getElementById("masterPanelAutomate")?.classList.toggle("automate-history-mode", activeAutomateSubTab === "history");
   autoResolveArrConfigProbes();
 }
 
-function renderAutomateDryRunCard() {
-  const card = document.getElementById("automateDryRunCard");
-  if (!card) return;
-  const debugSim = isDebugSimulateEnabled();
-  card.classList.toggle("hidden", !debugSim);
-  if (!debugSim) return;
-
-  const dryOn = Boolean(state.automate_dry_run);
-  card.classList.toggle("live-mode", !dryOn);
-  const sw = document.getElementById("swAutomateDryRun");
-  if (sw) {
-    sw.classList.toggle("on", dryOn);
-    sw.setAttribute("aria-checked", String(dryOn));
-  }
-  const badge = document.getElementById("automateDryRunBadge");
-  if (badge) {
-    badge.textContent = dryOn ? t("automateDryRunOn") : t("automateDryRunOff");
-    badge.classList.toggle("warn", dryOn);
-    badge.classList.toggle("ok", !dryOn);
-  }
-}
-
-async function toggleAutomateDryRun() {
-  if (!isDebugSimulateEnabled()) return;
-  const prev = Boolean(state.automate_dry_run);
-  const next = !prev;
-  state.automate_dry_run = next;
-  renderAutomateDryRunCard();
-  try {
-    const res = await apiFetch("api/automate/config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ automate_dry_run: next })
-    });
-    if (!res.ok) {
-      throw new Error(await res.text());
-    }
-    const data = await res.json();
-    if (typeof data.automate_dry_run === "boolean") {
-      state.automate_dry_run = data.automate_dry_run;
-    }
-    renderAutomateDryRunCard();
-    if (isLogsPanelOpen()) {
-      await loadLogs();
-    }
-  } catch (e) {
-    state.automate_dry_run = prev;
-    renderAutomateDryRunCard();
-    setActionStatus(e.message || t("requestFailed"), "err", false);
-  }
-}
-
 function renderAutomatePanel() {
-  renderAutomateDryRunCard();
-  updateAutomateLabTabVisibility();
   switchAutomateSubTab(activeAutomateSubTab);
 }
 
@@ -345,11 +264,8 @@ function renderAutomateOverviewForecast() {
     estDailySeconds += Math.max(120, Math.round(qty * perTitle));
   }
 
-  const globalDisabled = Boolean(isDebugSimulateEnabled() && state?.disable_global_quota);
-  const quotaRatioPct = globalDisabled
-    ? Math.min(100, totalListDemand > 0 ? 50 : 0)
-    : (lim > 0 ? Math.min(100, Math.round((totalListDemand / lim) * 100)) : 100);
-  const quotaOver = !globalDisabled && totalListDemand > lim;
+  const quotaRatioPct = lim > 0 ? Math.min(100, Math.round((totalListDemand / lim) * 100)) : 100;
+  const quotaOver = totalListDemand > lim;
   const quotaTone = totalListDemand === 0 ? "" : (quotaOver ? "warn" : "ok");
 
   const activeWindowSec = activeHours * 3600;
@@ -422,7 +338,7 @@ function renderAutomateOverviewForecast() {
     <div class="automate-forecast-grid">
       <div class="automate-forecast-metric">
         <span class="automate-forecast-metric-label">${escapeHtml(t("overviewForecastQuotaLbl"))}</span>
-        <span class="automate-forecast-metric-val">${escapeHtml(globalDisabled ? `${totalListDemand} / ∞` : `${totalListDemand} / ${lim}`)}</span>
+        <span class="automate-forecast-metric-val">${escapeHtml(`${totalListDemand} / ${lim}`)}</span>
         <div class="automate-forecast-bar-track"><div class="automate-forecast-bar-fill ${quotaTone}" style="width:${quotaRatioPct}%"></div></div>
         <span class="automate-forecast-metric-sub">${escapeHtml(t("overviewForecastListsActive", { active: activeLists.length, enabled: enabledLists.length }))}</span>
       </div>
@@ -780,16 +696,6 @@ function populateArrConfigUI() {
   }
 
   populateOverviewUI();
-
-  const disableCard = document.getElementById("automateDisableGlobalCard");
-  const disableChk = document.getElementById("chkDisableGlobalQuota");
-  const debugSim = isDebugSimulateEnabled();
-  if (disableCard) {
-    disableCard.classList.toggle("hidden", !debugSim);
-  }
-  if (disableChk) {
-    disableChk.checked = debugSim && Boolean(state && state.disable_global_quota);
-  }
 }
 
 async function autoResolveArrConfigProbes() {
@@ -829,36 +735,6 @@ async function autoResolveArrConfigProbes() {
     }
   } finally {
     automateAutoProbeInFlight = false;
-  }
-}
-
-async function toggleDisableGlobalQuota(checked) {
-  if (!isDebugSimulateEnabled()) return;
-  const prev = Boolean(state.disable_global_quota);
-  state.disable_global_quota = Boolean(checked);
-  renderAutomateGlobalQuotaBadge();
-  try {
-    const res = await apiFetch("api/automate/config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ disable_global_quota: Boolean(checked) })
-    });
-    if (!res.ok) {
-      throw new Error(await res.text());
-    }
-    const data = await res.json();
-    if (typeof data.disable_global_quota === "boolean") {
-      state.disable_global_quota = data.disable_global_quota;
-    }
-    const chk = document.getElementById("chkDisableGlobalQuota");
-    if (chk) chk.checked = Boolean(state.disable_global_quota);
-    renderAutomateGlobalQuotaBadge();
-  } catch (e) {
-    state.disable_global_quota = prev;
-    const chk = document.getElementById("chkDisableGlobalQuota");
-    if (chk) chk.checked = prev;
-    renderAutomateGlobalQuotaBadge();
-    setActionStatus(e.message || t("requestFailed"), "err", false);
   }
 }
 
@@ -1129,8 +1005,8 @@ function renderAutomateLastRunSummary() {
   const box = document.getElementById("automateLastRunSummary");
   if (!box) return;
   const rawRun = state && state.last_automate_run;
-  const run = (rawRun && (isDebugSimulateEnabled() || (!rawRun.simulated && !rawRun.dry_run))) ? rawRun : null;
-  if (!run || !run.timestamp) {
+  const run = rawRun && rawRun.timestamp ? rawRun : null;
+  if (!run) {
     box.innerHTML = `
       <div class="automate-summary-head">
         <span class="automate-summary-title">${escapeHtml(t("automateLastRunTitle"))}</span>
@@ -1140,12 +1016,9 @@ function renderAutomateLastRunSummary() {
     return;
   }
 
-  const isDry = Boolean(run.dry_run);
-  const modeText = isDry ? t("automateModeDryRun") : t("automateModeLive");
-  const modeCls = isDry ? "automate-mode-dry" : "automate-mode-live";
-  const totalsText = isDry
-    ? t("automateSummarySimulatedTotals", { ordered: Number(run.total_ordered || 0), skipped: Number(run.total_skipped || 0) })
-    : t("automateSummaryTotals", { ordered: Number(run.total_ordered || 0), skipped: Number(run.total_skipped || 0) });
+  const modeText = t("automateModeLive");
+  const modeCls = "automate-mode-live";
+  const totalsText = t("automateSummaryTotals", { ordered: Number(run.total_ordered || 0), skipped: Number(run.total_skipped || 0) });
 
   const listRows = Array.isArray(run.list_results) ? run.list_results.map(lr => {
     const titlesHtml = Array.isArray(lr.ordered_titles) && lr.ordered_titles.length > 0
@@ -1222,10 +1095,7 @@ async function runAutomateNow() {
     if (ordered === 0 && notice) {
       setActionStatus(notice, "warn", false);
     } else {
-      const msg = sum?.dry_run
-        ? t("automateRunCompletedDry", { count: ordered })
-        : t("automateRunCompletedLive", { count: ordered });
-      setActionStatus(`✓ ${msg}`, "ok", false);
+      setActionStatus(`✓ ${t("automateRunCompletedLive", { count: ordered })}`, "ok", false);
     }
     if (isLogsPanelOpen()) {
       await loadLogs();
@@ -1289,15 +1159,10 @@ function buildAutomatePriorityOptionsHTML(selectedPrio) {
 function renderAutomateGlobalQuotaBadge() {
   const el = document.getElementById("automateGlobalQuotaBadge");
   if (!el) return;
-  const isDisabled = Boolean(isDebugSimulateEnabled() && state && state.disable_global_quota);
-  el.classList.toggle("beta-disabled", isDisabled);
-  if (isDisabled) {
-    el.textContent = t("automateGlobalQuotaDisabledBeta");
-  } else {
-    const used = Number(state?.automate_global_movie_quota_used || 0);
-    const limit = Number(state?.automate_global_movie_quota_limit || state?.radarr?.global_daily_movie_limit || 10);
-    el.textContent = t("automateGlobalQuotaStatus", { used, limit });
-  }
+  el.classList.remove("beta-disabled");
+  const used = Number(state?.automate_global_movie_quota_used || 0);
+  const limit = Number(state?.automate_global_movie_quota_limit || state?.radarr?.global_daily_movie_limit || 10);
+  el.textContent = t("automateGlobalQuotaStatus", { used, limit });
 }
 
 function renderAutomateToolbarStatusBadges() {
@@ -1341,10 +1206,7 @@ function formatAutomateCompleteCountdown(count, targetIso) {
   if (targetIso) {
     const ts = Date.parse(targetIso);
     if (!isNaN(ts)) {
-      const baseNow = isDebugSimulateEnabled() && state?.lab_clock_offset_sec
-        ? Date.now() + Number(state.lab_clock_offset_sec) * 1000
-        : Date.now();
-      diffMs = Math.max(0, ts - baseNow);
+      diffMs = Math.max(0, ts - Date.now());
     }
   }
   const totalMins = Math.floor(diffMs / 60000);
@@ -1438,11 +1300,9 @@ function buildAutomateLiveStatusBoxHTML(rule) {
   const quotaUsed = Number(rt.quota_used_24h ?? quotaMap[listId] ?? 0);
   const completeCount = Number(rt.complete_today_count || 0);
   const activeCount = Number(rt.active_count || 0);
-  const debugSim = isDebugSimulateEnabled();
-  const rawOrders = Array.isArray(rt.orders) && rt.orders.length > 0
+  const orders = Array.isArray(rt.orders) && rt.orders.length > 0
     ? rt.orders
     : (Array.isArray(state?.automate_orders) ? state.automate_orders.filter(o => Number(o.list_id) === listId) : []);
-  const orders = rawOrders.filter(o => debugSim || !o.simulated);
 
   const bannerOrd = pickPriorityBannerOrder(orders);
   const isActiveOrd = bannerOrd && ["ordered", "searching", "downloading", "importing", "indexing"].includes(bannerOrd.status);
@@ -1701,7 +1561,6 @@ function renderAutomateListsTab() {
 
   const quotaMap = (state && state.automate_quota_used) || {};
   const orders = Array.isArray(state?.automate_orders) ? state.automate_orders : [];
-  const debugSim = isDebugSimulateEnabled();
 
   gridEl.innerHTML = `<div class="automate-compact-rows">${activeRules.map(rule => {
     const lid = Number(rule.list_id);
@@ -1713,7 +1572,7 @@ function renderAutomateListsTab() {
     const configured = Boolean(rule.automate_configured);
     const dailyLimit = Math.max(1, Math.min(10, Number(rule.automate_daily_limit || 3) || 3));
     const quotaUsed = Number(quotaMap[rule.list_id] || 0);
-    const listOrders = orders.filter(o => o.list_id === rule.list_id && (debugSim || !o.simulated));
+    const listOrders = orders.filter(o => o.list_id === rule.list_id);
     const activeCnt = listOrders.filter(o => ["ordered", "searching", "downloading", "importing", "indexing"].includes(String(o.status || "").toLowerCase())).length;
     const readyCnt = listOrders.filter(o => ["complete", "complete_unmatched"].includes(String(o.status || "").toLowerCase())).length;
     const getMode = rule.automate_get_mode || "list_order";
@@ -1830,18 +1689,16 @@ function setAutomateHistoryFilter(filter) {
     jobs: "histFilterJobs",
     downloads: "histFilterDownloads",
     cleanup: "histFilterCleanup",
-    system: "histFilterSystem",
-    simulated: "histFilterLab"
+    system: "histFilterSystem"
   };
   for (const [key, id] of Object.entries(btnMap)) {
     document.getElementById(id)?.classList.toggle("active", activeAutomateHistoryFilter === key);
   }
-  renderAutomateHistoryTab();
+  renderAutomateHistoryTab(false);
 }
 
 async function refreshAutomateHistoryTab() {
-  await loadState(false, { skipJobPollKick: true });
-  renderAutomateHistoryTab();
+  await renderAutomateHistoryTab(true);
 }
 
 function getRadarrQualityOptionNames(probe) {
@@ -2004,96 +1861,92 @@ async function buildNexusRadarrProfile() {
   }
 }
 
-function getHistoryCategoryForKind(kind) {
-  const k = String(kind || "").toLowerCase();
-  if (k === "run" || k === "job") return "jobs";
-  if (["ordered", "completed", "complete", "completed_unmatched", "replaced", "import_blocked_retry", "failed", "unavailable"].includes(k)) {
-    return "downloads";
-  }
-  if (["watched_cleanup", "expired", "deleted", "watchdog"].includes(k)) {
-    return "cleanup";
-  }
-  if (["quiet_hours", "cooldown", "blocked"].includes(k)) {
-    return "system";
-  }
-  return "other";
-}
-
 function getHistoryBadgeSpec(kind) {
   const k = String(kind || "").toLowerCase();
   const map = {
     run: ["hist-badge-job", t("automateHistKindRun")],
+    cycle_complete: ["hist-badge-job", t("automateHistKindRun")],
+    watched_sweep: ["hist-badge-job", t("automateHistKindWatched")],
     job: ["hist-badge-job", t("automateHistKindJob")],
+    sync_summary: ["hist-badge-job", t("nexusModuleSync")],
+    sync: ["hist-badge-job", t("nexusModuleSync")],
+    poster: ["hist-badge-completed", t("masterTabPoster")],
     ordered: ["hist-badge-ordered", t("automateHistKindOrdered")],
+    downloading: ["hist-badge-ordered", t("automateHistFilterDownloads")],
     completed: ["hist-badge-completed", t("automateHistKindCompleted")],
+    delivered: ["hist-badge-completed", t("automateHistKindCompleted")],
     complete: ["hist-badge-completed", t("automateHistKindCompleted")],
     completed_unmatched: ["hist-badge-system", t("automateHistKindUnmatched")],
     replaced: ["hist-badge-system", t("automateHistKindReplaced")],
+    fillup: ["hist-badge-system", t("statsMetricFillUp")],
     import_blocked_retry: ["hist-badge-system", t("automateHistKindRetry")],
+    import_retry: ["hist-badge-system", t("automateHistKindRetry")],
+    fallback_scan: ["hist-badge-system", t("automateHistKindRetry")],
     watched_cleanup: ["hist-badge-cleanup", t("automateHistKindWatched")],
+    watched_marked: ["hist-badge-cleanup", t("automateHistKindWatched")],
+    keep: ["hist-badge-completed", t("histKindKeep")],
+    keep_protected: ["hist-badge-completed", t("histKindKeep")],
+    reverted: ["hist-badge-system", t("histKindReverted")],
     expired: ["hist-badge-cleanup", t("automateHistKindExpired")],
     deleted: ["hist-badge-cleanup", t("automateHistKindDeleted")],
     watchdog: ["hist-badge-cleanup", t("automateHistKindWatchdog")],
+    watchdog_summary: ["hist-badge-cleanup", t("automateHistKindWatchdog")],
+    command: ["hist-badge-job", t("ntHistFilterCommands")],
+    rejected: ["hist-badge-error", t("histKindRejected")],
     quiet_hours: ["hist-badge-system", t("automateHistKindQuietHours")],
+    pacer: ["hist-badge-system", t("automateHistKindCooldown")],
     cooldown: ["hist-badge-system", t("automateHistKindCooldown")],
+    quota: ["hist-badge-error", t("automateHistKindBlocked")],
     blocked: ["hist-badge-error", t("automateHistKindBlocked")],
     failed: ["hist-badge-error", t("automateHistKindFailed")],
-    unavailable: ["hist-badge-error", t("automateHistKindUnavailable")],
-    simulated: ["hist-badge-system", t("automateHistKindSimulated")]
+    unavailable: ["hist-badge-error", t("automateHistKindUnavailable")]
   };
   return map[k] || ["", kind || "event"];
 }
 
-function cleanHistoryDetailText(ent) {
-  const rawDetail = String(ent.detail || "").trim();
-  if (!rawDetail || !ent.title) return rawDetail;
-  const titleClean = `${ent.title}${ent.year ? ` (${ent.year})` : ""}`.trim();
-  if (rawDetail === ent.title || rawDetail === titleClean) return "";
-  return rawDetail;
+function getNexusModuleLabel(mod) {
+  switch (String(mod || "").toLowerCase()) {
+    case "nexus_sync": return t("nexusModuleSync");
+    case "nexus_automate": return t("masterTabAutomate");
+    case "nexus_talk": return t("masterTabNexusTalk");
+    case "nexus_poster": return t("masterTabPoster");
+    default: return "System";
+  }
 }
 
-function renderAutomateHistoryTab() {
-  const wrap = document.getElementById("automateHistoryTableWrap");
-  if (!wrap) return;
-  const debugSim = isDebugSimulateEnabled();
-  const all = Array.isArray(state?.automate_history) ? state.automate_history.slice().reverse() : [];
-  const filtered = all.filter(ent => {
-    if (!debugSim && (Boolean(ent.simulated) || ent.kind === "simulated")) {
-      return false;
-    }
-    if (activeAutomateHistoryFilter === "all") return true;
-    if (activeAutomateHistoryFilter === "simulated") {
-      return Boolean(ent.simulated) || ent.kind === "simulated";
-    }
-    return getHistoryCategoryForKind(ent.kind) === activeAutomateHistoryFilter;
-  });
-
-  if (filtered.length === 0) {
-    wrap.innerHTML = `<div class="beta-delete-empty">${escapeHtml(t("automateHistoryEmpty"))}</div>`;
-    return;
+function renderLedgerEventsTableHTML(items, opts = {}) {
+  const rows = Array.isArray(items) ? items : [];
+  const emptyKey = opts.emptyKey || "automateHistoryEmpty";
+  if (rows.length === 0) {
+    return `<div class="beta-delete-empty">${escapeHtml(t(emptyKey))}</div>`;
   }
-
-  const rowsHTML = filtered.map(ent => {
-    const titleTxt = ent.title ? `${ent.title}${ent.year ? ` (${ent.year})` : ""}` : "—";
-    const simBadge = ent.simulated ? ` <span class="badge beta-debug-pill">SIM</span>` : "";
-    const [badgeCls, badgeLabel] = getHistoryBadgeSpec(ent.kind);
-    const detailTxt = cleanHistoryDetailText(ent);
+  const showModule = Boolean(opts.showModuleBadge);
+  const rowsHTML = rows.map(ev => {
+    const [badgeCls, badgeLabel] = getHistoryBadgeSpec(ev.category || ev.kind);
+    const titleTxt = ev.title ? `${ev.title}${ev.year ? ` (${ev.year})` : ""}` : "—";
+    const listTxt = ev.list_name || (ev.list_id === NEXUS_TALK_LIST_ID ? t("masterTabNexusTalk") : (ev.list_id ? `#${ev.list_id}` : "—"));
+    const tsTxt = ev.timestamp || (ev.timestamp_ms ? new Date(ev.timestamp_ms).toISOString() : "");
+    const modCell = showModule
+      ? `<td><span class="nexus-mod-badge mod-${escapeHtml(ev.module || "system")}">${escapeHtml(getNexusModuleLabel(ev.module))}</span></td>`
+      : "";
     return `
       <tr>
-        <td>${escapeHtml(formatDateTime(ent.timestamp))}</td>
-        <td><span class="hist-badge ${escapeHtml(badgeCls)}">${escapeHtml(badgeLabel)}</span>${simBadge}</td>
-        <td>${escapeHtml(ent.list_name || (ent.list_id ? `#${ent.list_id}` : "—"))}</td>
+        <td>${escapeHtml(formatDateTime(tsTxt))}</td>
+        ${modCell}
+        <td><span class="hist-badge ${escapeHtml(badgeCls)}">${escapeHtml(badgeLabel)}</span></td>
+        <td>${escapeHtml(listTxt)}</td>
         <td>${escapeHtml(titleTxt)}</td>
-        <td>${escapeHtml(detailTxt)}</td>
+        <td>${escapeHtml(String(ev.summary || ev.detail || "").trim())}</td>
       </tr>
     `;
   }).join("");
 
-  wrap.innerHTML = `
+  return `
     <table class="automate-history-table">
       <thead>
         <tr>
           <th>${escapeHtml(t("automateHistColTime"))}</th>
+          ${showModule ? `<th>${escapeHtml(t("statsColModule"))}</th>` : ""}
           <th>${escapeHtml(t("automateHistColEvent"))}</th>
           <th>${escapeHtml(t("automateHistColList"))}</th>
           <th>${escapeHtml(t("automateHistColTitle"))}</th>
@@ -2105,269 +1958,47 @@ function renderAutomateHistoryTab() {
   `;
 }
 
-function renderAutomateLabTab() {
-  if (!isDebugSimulateEnabled()) return;
-  renderAutomateDryRunCard();
-  const disableCard = document.getElementById("automateDisableGlobalCard");
-  const disableChk = document.getElementById("chkDisableGlobalQuota");
-  if (disableCard) disableCard.classList.remove("hidden");
-  if (disableChk) disableChk.checked = Boolean(state.disable_global_quota);
+const ledgerEventRequestsSeq = new Map();
 
-  const vNowEl = document.getElementById("labVirtualNowText");
-  const offEl = document.getElementById("labClockOffsetBadge");
-  const offsetSec = Number(state.lab_clock_offset_sec || 0);
-  if (vNowEl) vNowEl.textContent = state.lab_virtual_now ? formatDateTime(state.lab_virtual_now) : formatDateTime(new Date().toISOString());
-  if (offEl) offEl.textContent = t("automateLabOffsetLbl", { seconds: offsetSec });
-
-  const lists = state.lists || [];
-  const rules = Object.values(state.rules || {}).filter(r => r && r.automate_enabled);
-  const listMap = new Map(lists.map(l => [l.id, l]));
-  const listOpts = rules.map(r => {
-    const meta = listMap.get(r.list_id) || {};
-    const nm = (r.custom_title || "").trim() || meta.name || `#${r.list_id}`;
-    return `<option value="${Number(r.list_id)}">#${Number(r.automate_id || 0)} · ${escapeHtml(nm)}</option>`;
-  }).join("") || `<option value="0">${escapeHtml(t("automateNoActiveListsOpt"))}</option>`;
-
-  const simSel = document.getElementById("labSimListSelect");
-  if (simSel && simSel.innerHTML !== listOpts) simSel.innerHTML = listOpts;
-  const delSel = document.getElementById("labDeleteListSelect");
-  if (delSel && delSel.innerHTML !== listOpts) delSel.innerHTML = listOpts;
-}
-
-async function labShiftClock(action, deltaSeconds) {
-  if (!isDebugSimulateEnabled()) return;
-  try {
-    const res = await apiFetch("api/automate/lab/clock", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, delta_seconds: deltaSeconds })
-    });
-    if (!res.ok) throw new Error(await res.text());
-    await loadState(false, { skipJobPollKick: true });
-    renderAutomateLabTab();
-  } catch (e) {
-    setActionStatus(e.message || t("requestFailed"), "err", false);
-  }
-}
-
-async function labSimulate(action) {
-  if (!isDebugSimulateEnabled()) return;
-  const listId = Number(document.getElementById("labSimListSelect")?.value || 0);
-  const resEl = document.getElementById("labSimResultText");
-  if (resEl) resEl.textContent = t("automateRunning");
-  try {
-    const res = await apiFetch("api/automate/lab/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, list_id: listId })
-    });
-    if (!res.ok) throw new Error(await res.text());
-    const data = await res.json();
-    if (resEl) resEl.textContent = data?.message || "OK";
-    await loadState(false, { skipJobPollKick: true });
-    renderAutomateLabTab();
-    await loadLabLogs();
-  } catch (e) {
-    if (resEl) resEl.textContent = e.message || t("requestFailed");
-  }
-}
-
-async function labRunWatchdogNow() {
-  if (!isDebugSimulateEnabled()) return;
-  await labSimulate("run_watchdog");
-}
-
-async function labClearSimulatedData() {
-  if (!isDebugSimulateEnabled()) return;
-  const btn = document.getElementById("btnLabClearSimulated");
-  const resEl = document.getElementById("labSimResultText");
-  if (btn) btn.disabled = true;
-  try {
-    const res = await apiFetch("api/automate/lab/clear-simulated", { method: "POST" });
-    if (!res.ok) throw new Error(await res.text());
-    const data = await res.json();
-    const total = Number(data?.orders_purged || 0) + Number(data?.history_purged || 0);
-    await loadState(false, { skipJobPollKick: true });
-    renderAutomateListsTab();
-    renderAutomateLabTab();
-    if (activeAutomateSubTab === "history") renderAutomateHistoryTab();
-    const msg = t("automateLabClearedSimulatedToast", { count: total });
-    if (resEl) resEl.textContent = msg;
-    setActionStatus(`✓ ${msg}`, "ok", false);
-  } catch (e) {
-    setActionStatus(e.message || t("requestFailed"), "err", false);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-function openBetaDeleteFromLab() {
-  const listId = Number(document.getElementById("labDeleteListSelect")?.value || 0);
-  if (!listId) return;
-  openBetaDeleteTaggedModal(listId);
-}
-
-async function openBetaDeleteAllTaggedModal() {
-  if (!isDebugSimulateEnabled()) return;
-  if (!confirm(t("automateLabDeleteAllConfirm"))) return;
-  const btn = document.getElementById("btnLabDeleteAll");
-  if (btn) btn.disabled = true;
-  try {
-    const res = await apiFetch("api/automate/lab/delete-all-tagged", { method: "POST" });
-    if (!res.ok) throw new Error(await res.text());
-    const data = await res.json();
-    const cnt = Number(data?.deleted_count || 0);
-    await loadState(false);
-    renderAutomateListsTab();
-    renderAutomateLabTab();
-    render();
-    setActionStatus(`✓ ${t("automateBetaDeleteSuccess", { count: cnt })}`, "ok", false);
-  } catch (e) {
-    setActionStatus(e.message || t("requestFailed"), "err", false);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-async function loadLabLogs() {
-  const wrap = document.getElementById("labLogsWrap");
+async function loadAndRenderLedgerEvents(opts = {}) {
+  const wrap = document.getElementById(opts.wrapId || "");
   if (!wrap) return;
+  const seq = (ledgerEventRequestsSeq.get(opts.wrapId) || 0) + 1;
+  ledgerEventRequestsSeq.set(opts.wrapId, seq);
+
+  const params = new URLSearchParams();
+  if (opts.module && opts.module !== "all") params.set("module", opts.module);
+  if (opts.category && opts.category !== "all") params.set("category", opts.category);
+  if (opts.window) params.set("window", opts.window);
+  params.set("limit", String(opts.limit || 100));
+  if (opts.refresh) params.set("refresh", "1");
+
+  if (!wrap.innerHTML) {
+    wrap.innerHTML = `<div class="beta-delete-empty">${spinnerHTML()}</div>`;
+  }
   try {
-    const res = await apiFetch("api/logs");
+    const res = await apiFetch(`api/events?${params.toString()}`);
+    if (ledgerEventRequestsSeq.get(opts.wrapId) !== seq) return;
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
-    const lines = Array.isArray(data?.entries) ? data.entries : (Array.isArray(data) ? data : []);
-    const filtered = lines.filter(e => {
-      const m = String(e.module || "").toUpperCase();
-      return m === "AUTOMATE" || m === "WATCHDOG" || m === "LAB";
-    }).slice(-60).reverse();
-    if (filtered.length === 0) {
-      wrap.innerHTML = `<div class="beta-delete-empty">${escapeHtml(t("automateLabLogsEmpty"))}</div>`;
-      return;
-    }
-    wrap.innerHTML = filtered.map(e =>
-      `<div class="automate-lab-log-row">[${escapeHtml(e.level || "INFO")}] ${escapeHtml(e.module || "")}: ${escapeHtml(e.message || "")}${e.detail ? ` — ${escapeHtml(e.detail)}` : ""}</div>`
-    ).join("");
+    const items = Array.isArray(data?.items) ? data.items : [];
+    wrap.innerHTML = renderLedgerEventsTableHTML(items, opts);
   } catch (e) {
+    if (ledgerEventRequestsSeq.get(opts.wrapId) !== seq) return;
     wrap.innerHTML = `<div class="beta-delete-empty">${escapeHtml(e.message || t("requestFailed"))}</div>`;
   }
 }
 
-async function openBetaDeleteTaggedModal(listId) {
-  if (!isDebugSimulateEnabled()) return;
-  const triggerBtn = document.getElementById(`btnAutoBetaDelete-${listId}`);
-  if (triggerBtn) triggerBtn.disabled = true;
-
-  betaDeleteCtx = { listId, movies: [], step: 1, deleting: false };
-  const modal = document.getElementById("betaDeleteModal");
-  const subEl = document.getElementById("betaDeleteSubtitle");
-  const listEl = document.getElementById("betaDeleteListWrap");
-  const step2El = document.getElementById("betaDeleteStep2");
-  const statusEl = document.getElementById("betaDeleteStatus");
-  const btnAll = document.getElementById("btnBetaDeleteAll");
-  const btnConfirm = document.getElementById("btnBetaDeleteConfirm");
-  const btnCancel = document.getElementById("btnBetaDeleteCancel");
-
-  if (subEl) subEl.textContent = t("automateBetaLoadingTagged");
-  if (listEl) listEl.innerHTML = `<div class="beta-delete-empty">${spinnerHTML()} ${escapeHtml(t("automateBetaLoadingTagged"))}</div>`;
-  if (step2El) step2El.classList.add("hidden");
-  if (statusEl) { statusEl.classList.add("hidden"); statusEl.innerHTML = ""; }
-  if (btnAll) btnAll.classList.add("hidden");
-  if (btnConfirm) btnConfirm.classList.add("hidden");
-  if (btnCancel) btnCancel.disabled = false;
-  if (modal) modal.classList.add("open");
-
-  try {
-    const res = await apiFetch(`api/automate/lists/${Number(listId)}/tagged-movies`);
-    if (!res.ok) {
-      throw new Error(await res.text());
-    }
-    const data = await res.json();
-    const movies = Array.isArray(data?.movies) ? data.movies : [];
-    betaDeleteCtx.movies = movies;
-
-    if (movies.length === 0) {
-      if (subEl) subEl.textContent = t("automateBetaNoneFound");
-      if (listEl) listEl.innerHTML = `<div class="beta-delete-empty">${escapeHtml(t("automateBetaNoneFound"))}</div>`;
-      return;
-    }
-
-    if (subEl) subEl.textContent = t("automateBetaFoundSummary", { count: movies.length });
-    if (listEl) {
-      listEl.innerHTML = movies.map(m => {
-        const label = m.year ? `${m.title} (${m.year})` : m.title;
-        return `<div class="beta-delete-item"><span>${escapeHtml(label)}</span><span class="badge beta-debug-pill">nexus-automate</span></div>`;
-      }).join("");
-    }
-    if (btnAll) {
-      btnAll.textContent = t("automateBetaDeleteAllBtn", { count: movies.length });
-      btnAll.disabled = false;
-      btnAll.classList.remove("hidden");
-    }
-  } catch (e) {
-    if (subEl) subEl.textContent = e.message || t("requestFailed");
-    if (listEl) listEl.innerHTML = `<div class="beta-delete-empty">${escapeHtml(e.message || t("requestFailed"))}</div>`;
-  } finally {
-    if (triggerBtn) triggerBtn.disabled = false;
-  }
-}
-
-function advanceBetaDeleteConfirm() {
-  if (!betaDeleteCtx.movies || betaDeleteCtx.movies.length === 0 || betaDeleteCtx.deleting) return;
-  betaDeleteCtx.step = 2;
-  document.getElementById("betaDeleteStep2")?.classList.remove("hidden");
-  document.getElementById("btnBetaDeleteAll")?.classList.add("hidden");
-  const btnConfirm = document.getElementById("btnBetaDeleteConfirm");
-  if (btnConfirm) {
-    btnConfirm.disabled = false;
-    btnConfirm.classList.remove("hidden");
-  }
-}
-
-async function executeBetaDeleteTagged() {
-  if (!betaDeleteCtx.listId || betaDeleteCtx.deleting) return;
-  betaDeleteCtx.deleting = true;
-  const btnConfirm = document.getElementById("btnBetaDeleteConfirm");
-  const btnCancel = document.getElementById("btnBetaDeleteCancel");
-  const statusEl = document.getElementById("betaDeleteStatus");
-  if (btnConfirm) btnConfirm.disabled = true;
-  if (btnCancel) btnCancel.disabled = true;
-  if (statusEl) {
-    statusEl.classList.remove("hidden");
-    statusEl.innerHTML = `${spinnerHTML()} ${escapeHtml(t("automateBetaDeletingProgress"))}`;
-  }
-
-  try {
-    const res = await apiFetch(`api/automate/lists/${Number(betaDeleteCtx.listId)}/delete-tagged`, {
-      method: "POST"
-    });
-    if (!res.ok) {
-      throw new Error(await res.text());
-    }
-    const data = await res.json();
-    const deletedCount = Number(data?.deleted_count || 0);
-    await loadState(false);
-    renderAutomateListsTab();
-    if (activeAutomateSubTab === "lab") renderAutomateLabTab();
-    render();
-    closeBetaDeleteModal();
-    patchAutomateSetupModalLiveUI();
-    setActionStatus(`✓ ${t("automateBetaDeleteSuccess", { count: deletedCount })}`, "ok", false);
-  } catch (e) {
-    if (statusEl) {
-      statusEl.textContent = e.message || t("requestFailed");
-    }
-    if (btnConfirm) btnConfirm.disabled = false;
-    if (btnCancel) btnCancel.disabled = false;
-  } finally {
-    betaDeleteCtx.deleting = false;
-  }
-}
-
-function closeBetaDeleteModal() {
-  if (betaDeleteCtx.deleting) return;
-  document.getElementById("betaDeleteModal")?.classList.remove("open");
-  betaDeleteCtx = { listId: null, movies: [], step: 1, deleting: false };
+async function renderAutomateHistoryTab(forceRefresh = false) {
+  await loadAndRenderLedgerEvents({
+    module: "nexus_automate",
+    category: activeAutomateHistoryFilter || "all",
+    wrapId: "automateHistoryTableWrap",
+    emptyKey: "automateHistoryEmpty",
+    limit: 120,
+    refresh: Boolean(forceRefresh),
+    showModuleBadge: false
+  });
 }
 
 // --- Standalone Per-List Automate Setup Modal ---
@@ -2391,8 +2022,6 @@ function applyAutomateSetupTranslations() {
   setTextById("lblAutoSetupUnmonitorCompleted", t("automateUnmonitorCompletedLbl"));
   setTextById("btnAutoSetupPreview", t("automatePreviewBtn"));
   setTextById("btnAutoSetupFinish", t("automateFinishSetupBtn"));
-  setTextById("lblAutoSetupBetaHint", t("automateBetaCleanupHint"));
-  setTextById("btnAutoSetupBetaDelete", t("automateDeleteTaggedBtn"));
 }
 
 function patchAutomateSetupSelectOptions() {
@@ -2434,10 +2063,6 @@ function patchAutomateSetupModalLiveUI() {
   const finishBtn = document.getElementById("btnAutoSetupFinish");
   if (finishBtn) {
     finishBtn.classList.toggle("hidden", configured);
-  }
-  const betaBox = document.getElementById("autoSetupBetaActions");
-  if (betaBox) {
-    betaBox.classList.toggle("hidden", !isDebugSimulateEnabled());
   }
 }
 
@@ -2515,9 +2140,6 @@ function openAutomateSetupModal(listId) {
 
   const finishBtn = document.getElementById("btnAutoSetupFinish");
   if (finishBtn) finishBtn.classList.toggle("hidden", configured);
-
-  const betaBox = document.getElementById("autoSetupBetaActions");
-  if (betaBox) betaBox.classList.toggle("hidden", !isDebugSimulateEnabled());
 
   document.getElementById("automateListSetupModal")?.classList.add("open");
   syncModalOpenBodyClass();
@@ -2686,51 +2308,129 @@ function openCandidatePreviewForActiveSetup() {
   });
 }
 
-function openBetaDeleteFromSetupModal() {
-  if (activeAutomateSetupListId === null) return;
-  openBetaDeleteTaggedModal(activeAutomateSetupListId);
-}
+// --- Settings -> Scheduler -> Statistics Panel ---
 
-// --- Settings -> Statistics Panel ---
-
+let activeStatsPanelModule = "all";
 let activeStatsPanelWindow = "30d";
+let statsApiPayloadCache = null;
+let statsPanelFetchSeq = 0;
+
+function setStatsPanelModule(mod) {
+  const valid = ["all", "nexus_sync", "nexus_automate", "nexus_talk"];
+  activeStatsPanelModule = valid.includes(mod) ? mod : "all";
+  const auditSel = document.getElementById("auditExportModuleSelect");
+  if (auditSel) auditSel.value = activeStatsPanelModule;
+  renderStatisticsPanel(true);
+}
 
 function setStatsPanelWindow(win) {
-  const valid = ["24h", "7d", "30d", "365d", "all_time"];
+  const valid = ["24h", "48h", "7d", "30d", "all_time"];
   activeStatsPanelWindow = valid.includes(win) ? win : "30d";
-  renderStatisticsPanel();
+  renderStatisticsPanel(false);
 }
 
-function renderStatisticsPanel() {
-  const tabsEl = document.getElementById("statsPanelWindowTabs");
-  const bodyEl = document.getElementById("masterStatisticsBody");
-  if (!tabsEl || !bodyEl) return;
+function downloadAuditLog(win) {
+  const w = win === "48h" ? "48h" : "24h";
+  const selMod = document.getElementById("auditExportModuleSelect")?.value || activeStatsPanelModule || "all";
+  const url = resolvePluginPath(`api/audit-log?window=${encodeURIComponent(w)}&module=${encodeURIComponent(selMod)}&format=txt`);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `nexus-audit-${selMod}-${w}.log`;
+  document.body.appendChild(a);
+  a.click();
+  if (a.remove) a.remove();
+}
+
+function renderStatisticsControlsUI() {
+  const modTabsEl = document.getElementById("statsPanelModuleTabs");
+  const winTabsEl = document.getElementById("statsPanelWindowTabs");
+  const auditSel = document.getElementById("auditExportModuleSelect");
+
+  const modKeys = [
+    ["all", t("tabAll")],
+    ["nexus_sync", t("nexusModuleSync")],
+    ["nexus_automate", t("masterTabAutomate")],
+    ["nexus_talk", t("masterTabNexusTalk")]
+  ];
+  if (modTabsEl) {
+    modTabsEl.innerHTML = modKeys.map(([k, lbl]) =>
+      `<button type="button" class="sm automate-hist-pill ${activeStatsPanelModule === k ? "active" : ""}" onclick="setStatsPanelModule('${k}')">${escapeHtml(lbl)}</button>`
+    ).join("");
+  }
 
   const winKeys = [
     ["24h", t("statsWin24h")],
+    ["48h", t("statsWin48h")],
     ["7d", t("statsWin7d")],
     ["30d", t("statsWin30d")],
-    ["365d", t("statsWin365d")],
     ["all_time", t("statsWinAllTime")]
   ];
+  if (winTabsEl) {
+    winTabsEl.innerHTML = winKeys.map(([k, lbl]) =>
+      `<button type="button" class="sm automate-hist-pill ${activeStatsPanelWindow === k ? "active" : ""}" onclick="setStatsPanelWindow('${k}')">${escapeHtml(lbl)}</button>`
+    ).join("");
+  }
 
-  tabsEl.innerHTML = winKeys.map(([k, lbl]) =>
-    `<button type="button" class="automate-subtab ${activeStatsPanelWindow === k ? "active" : ""}" role="tab" aria-selected="${activeStatsPanelWindow === k}" onclick="setStatsPanelWindow('${k}')">${escapeHtml(lbl)}</button>`
-  ).join("");
+  if (auditSel) {
+    const optsHtml = modKeys.map(([k, lbl]) =>
+      `<option value="${escapeHtml(k)}">${escapeHtml(k === "all" ? t("statsAuditAllModules") : lbl)}</option>`
+    ).join("");
+    if (auditSel.innerHTML !== optsHtml) {
+      auditSel.innerHTML = optsHtml;
+    }
+    auditSel.value = activeStatsPanelModule;
+  }
+}
 
-  const stats = state?.automate_stats || { windows: {}, lists: [] };
+async function renderStatisticsPanel(fetchFresh = false) {
+  const bodyEl = document.getElementById("masterStatisticsBody");
+  if (!bodyEl) return;
+
+  renderStatisticsControlsUI();
+
+  if (fetchFresh || !statsApiPayloadCache || statsApiPayloadCache.module !== activeStatsPanelModule) {
+    const seq = ++statsPanelFetchSeq;
+    const params = new URLSearchParams({
+      module: activeStatsPanelModule,
+      window: activeStatsPanelWindow
+    });
+    if (fetchFresh) params.set("refresh", "1");
+    try {
+      const res = await apiFetch(`api/statistics?${params.toString()}`);
+      if (seq === statsPanelFetchSeq && res.ok) {
+        statsApiPayloadCache = await res.json();
+      }
+    } catch (_) {}
+  }
+
+  const fallbackStats = state?.automate_stats || { windows: {}, lists: [] };
+  const stats = (statsApiPayloadCache && statsApiPayloadCache.module === activeStatsPanelModule)
+    ? statsApiPayloadCache
+    : fallbackStats;
+
   const w = (stats.windows && stats.windows[activeStatsPanelWindow]) || {};
+  const runsCount = Number(w.runs_count || 0);
+  const warningsCount = Number(w.warnings_count || 0);
+  const errorsCount = Number(w.errors_count || 0);
   const ordered = Number(w.ordered_count || 0);
   const delivered = Number(w.delivered_count || 0);
   const watched = Number(w.watched_count || 0);
   const watchPct = Number(w.watch_through_pct || 0);
   const deleted = Number(w.deleted_watched_count || 0);
+  const protectedKeep = Number(w.protected_keep_count || 0);
+  const reverted = Number(w.reverted_count || 0);
   const freedBytes = Number(w.freed_bytes || 0);
-  const fillups = Number(w.fillup_count || 0);
-  const skipped = Number(w.skipped_count || 0);
+  const pacerPauses = Number(w.pacer_pause_count || 0);
+  const quotaStops = Number(w.quota_stop_count || 0);
+  const watchdogRepairs = Number(w.watchdog_count || 0);
 
   const kpiCardsHtml = `
     <div class="stats-kpi-grid">
+      <div class="stats-kpi-card">
+        <span class="stats-kpi-label">${escapeHtml(t("statsMetricRuns"))}</span>
+        <span class="stats-kpi-value">${runsCount.toLocaleString(currentLang)}</span>
+        <span class="stats-kpi-sub">${escapeHtml(t("statsMetricWarningsErrors", { warn: warningsCount, err: errorsCount }))}</span>
+      </div>
       <div class="stats-kpi-card">
         <span class="stats-kpi-label">${escapeHtml(t("statsMetricOrdered"))}</span>
         <span class="stats-kpi-value">${ordered.toLocaleString(currentLang)}</span>
@@ -2739,27 +2439,22 @@ function renderStatisticsPanel() {
       <div class="stats-kpi-card">
         <span class="stats-kpi-label">${escapeHtml(t("statsMetricDelivered"))}</span>
         <span class="stats-kpi-value">${delivered.toLocaleString(currentLang)}</span>
-        <span class="stats-kpi-sub">${escapeHtml(t("statsMetricDeliveredSub"))}</span>
+        <span class="stats-kpi-sub">${escapeHtml(t("frontStatsWatchPctSub", { pct: watchPct.toFixed(watchPct % 1 === 0 ? 0 : 1) }))} · ${watched.toLocaleString(currentLang)} ${escapeHtml(t("statsColWatched"))}</span>
       </div>
       <div class="stats-kpi-card">
-        <span class="stats-kpi-label">${escapeHtml(t("statsMetricWatched"))}</span>
-        <span class="stats-kpi-value">${watched.toLocaleString(currentLang)}</span>
-        <span class="stats-kpi-sub">${escapeHtml(t("frontStatsWatchPctSub", { pct: watchPct.toFixed(watchPct % 1 === 0 ? 0 : 1) }))}</span>
+        <span class="stats-kpi-label">${escapeHtml(t("statsMetricCleanupProtected"))}</span>
+        <span class="stats-kpi-value">${deleted.toLocaleString(currentLang)} / ${protectedKeep.toLocaleString(currentLang)}</span>
+        <span class="stats-kpi-sub">${freedBytes > 0 ? escapeHtml(t("frontStatsFreedSub", { size: formatBytesHuman(freedBytes) })) : escapeHtml(t("statsMetricFreedZero"))}${reverted > 0 ? ` · ${reverted} ${escapeHtml(t("histKindReverted"))}` : ""}</span>
       </div>
       <div class="stats-kpi-card">
-        <span class="stats-kpi-label">${escapeHtml(t("statsMetricDeleted"))}</span>
-        <span class="stats-kpi-value">${deleted.toLocaleString(currentLang)}</span>
-        <span class="stats-kpi-sub">${freedBytes > 0 ? escapeHtml(t("frontStatsFreedSub", { size: formatBytesHuman(freedBytes) })) : escapeHtml(t("statsMetricFreedZero"))}</span>
+        <span class="stats-kpi-label">${escapeHtml(t("statsMetricPacerQuota"))}</span>
+        <span class="stats-kpi-value">${(pacerPauses + quotaStops).toLocaleString(currentLang)}</span>
+        <span class="stats-kpi-sub">${escapeHtml(t("statsMetricPacerQuotaSub", { pacer: pacerPauses, quota: quotaStops }))}</span>
       </div>
       <div class="stats-kpi-card">
-        <span class="stats-kpi-label">${escapeHtml(t("statsMetricFillUp"))}</span>
-        <span class="stats-kpi-value">${fillups.toLocaleString(currentLang)}</span>
-        <span class="stats-kpi-sub">${escapeHtml(t("statsMetricFillUpSub"))}</span>
-      </div>
-      <div class="stats-kpi-card">
-        <span class="stats-kpi-label">${escapeHtml(t("statsMetricSkipped"))}</span>
-        <span class="stats-kpi-value">${skipped.toLocaleString(currentLang)}</span>
-        <span class="stats-kpi-sub">${escapeHtml(t("statsMetricSkippedSub"))}</span>
+        <span class="stats-kpi-label">${escapeHtml(t("statsMetricWatchdog"))}</span>
+        <span class="stats-kpi-value">${watchdogRepairs.toLocaleString(currentLang)}</span>
+        <span class="stats-kpi-sub">${escapeHtml(t("statsMetricWatchdogSub"))}</span>
       </div>
     </div>
   `;
@@ -2800,15 +2495,18 @@ function renderStatisticsPanel() {
   } else {
     const rowsHtml = lists.map(item => {
       const lw = (item.windows && item.windows[activeStatsPanelWindow]) || {};
-      const stLbl = item.active ? t("automateStatusActive") : t("statsStatusInactive");
+      const isConnectedBadge = String(item.badge_label || "").toLowerCase() === "connected";
+      const stLbl = isConnectedBadge ? t("tgStatusConnected") : (item.active ? t("automateStatusActive") : t("statsStatusInactive"));
       const freedTxt = Number(lw.freed_bytes || 0) > 0 ? formatBytesHuman(lw.freed_bytes) : "—";
-      const listTitle = item.automate_id > 0 ? `#${item.automate_id} ${item.list_name || `List #${item.list_id}`}` : (item.list_name || `List #${item.list_id}`);
+      const listTitle = item.list_id === NEXUS_TALK_LIST_ID
+        ? t("masterTabNexusTalk")
+        : (item.automate_id > 0 ? `#${item.automate_id} ${item.list_name || `List #${item.list_id}`}` : (item.list_name || `List #${item.list_id}`));
       const estTxt = Number(item.estimated_seconds_per_title || 0) > 0 ? `~${formatCompactDurationSec(item.estimated_seconds_per_title)}` : "—";
       const lastJobTxt = Number(item.last_job_duration_seconds || 0) > 0 ? ` · ${t("automateTimingLastJob", { dur: formatCompactDurationSec(item.last_job_duration_seconds) })}` : "";
       return `
         <tr>
           <td><strong>${escapeHtml(listTitle)}</strong></td>
-          <td><span class="badge ${item.active ? "automate-active" : ""}">${escapeHtml(stLbl)}</span></td>
+          <td><span class="badge ${(item.active || isConnectedBadge) ? "automate-active" : ""}">${escapeHtml(stLbl)}</span></td>
           <td>${escapeHtml(estTxt + lastJobTxt)}</td>
           <td>${Number(lw.ordered_count || 0).toLocaleString(currentLang)}</td>
           <td>${Number(lw.delivered_count || 0).toLocaleString(currentLang)}</td>
@@ -2846,7 +2544,17 @@ function renderStatisticsPanel() {
     `;
   }
 
-  bodyEl.innerHTML = kpiCardsHtml + timingBannerHtml + tableContent;
+  const recentEvents = Array.isArray(stats.recent_events) ? stats.recent_events.slice(0, 25) : [];
+  const eventsFeedHtml = `
+    <div class="stats-table-card stats-events-card">
+      <div class="stats-table-head">${escapeHtml(t("statsRecentEventsTitle"))}</div>
+      <div class="stats-table-wrap">
+        ${renderLedgerEventsTableHTML(recentEvents, { emptyKey: "statsRecentEventsEmpty", showModuleBadge: true })}
+      </div>
+    </div>
+  `;
+
+  bodyEl.innerHTML = kpiCardsHtml + timingBannerHtml + tableContent + eventsFeedHtml;
 }
 
 

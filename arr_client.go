@@ -214,10 +214,16 @@ func (a *App) arrPutJSON(ctx context.Context, trace *RunTrace, serviceName, base
 }
 
 
-// unmonitorRadarrMovie updates a Radarr movie to monitored=false strictly if it carries nexusTagID.
-func (a *App) unmonitorRadarrMovie(ctx context.Context, trace *RunTrace, radarrCfg ArrServerConfig, radarrMovieID int, nexusTagID int) error {
-	if radarrMovieID <= 0 || nexusTagID <= 0 {
-		return fmt.Errorf("invalid radarrMovieID=%d or nexusTagID=%d", radarrMovieID, nexusTagID)
+// unmonitorRadarrMovie updates a Radarr movie to monitored=false strictly if it carries at least one allowed Nexus tag ID.
+func (a *App) unmonitorRadarrMovie(ctx context.Context, trace *RunTrace, radarrCfg ArrServerConfig, radarrMovieID int, allowedTagIDs []int) error {
+	var validAllowed []int
+	for _, id := range allowedTagIDs {
+		if id > 0 {
+			validAllowed = append(validAllowed, id)
+		}
+	}
+	if radarrMovieID <= 0 || len(validAllowed) == 0 {
+		return fmt.Errorf("invalid radarrMovieID=%d or empty Nexus tag IDs", radarrMovieID)
 	}
 	endpoint := fmt.Sprintf("/api/v3/movie/%d", radarrMovieID)
 	var movieObj map[string]any
@@ -227,14 +233,22 @@ func (a *App) unmonitorRadarrMovie(ctx context.Context, trace *RunTrace, radarrC
 	hasTag := false
 	if rawTags, ok := movieObj["tags"].([]any); ok {
 		for _, tv := range rawTags {
-			if n, okNum := tv.(float64); okNum && int(n) == nexusTagID {
-				hasTag = true
+			if n, okNum := tv.(float64); okNum {
+				tid := int(n)
+				for _, allowedID := range validAllowed {
+					if tid == allowedID {
+						hasTag = true
+						break
+					}
+				}
+			}
+			if hasTag {
 				break
 			}
 		}
 	}
 	if !hasTag {
-		return fmt.Errorf("refusing to modify Radarr movie %d without %s tag", radarrMovieID, AutomateTagLabel)
+		return fmt.Errorf("refusing to modify Radarr movie %d without %s or %s tag", radarrMovieID, AutomateTagLabel, NexusTalkTagLabel)
 	}
 	if mon, ok := movieObj["monitored"].(bool); ok && !mon {
 		return nil
@@ -258,7 +272,7 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 		itemsEndpoint = "/api/v3/series"
 	}
 
-	trace := a.StartRunTrace("AUTOMATE", "probe_"+strings.ToLower(serviceName), a.isAutomateDryRun())
+	trace := a.StartRunTrace("AUTOMATE", "probe_"+strings.ToLower(serviceName))
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 
 	cleanURL := NormalizeArrURL(cfg.URL)
@@ -321,7 +335,8 @@ func (a *App) ProbeArrServer(ctx context.Context, kind string, cfg ArrServerConf
 	hasNexusTag := false
 	if err := a.arrGetJSON(ctx, trace, serviceName, cleanURL, apiKey, cfg.AllowInsecureSSL, "/api/v3/tag", &tags); err == nil {
 		for _, tg := range tags {
-			if strings.EqualFold(strings.TrimSpace(tg.Label), AutomateTagLabel) {
+			lbl := strings.TrimSpace(tg.Label)
+			if strings.EqualFold(lbl, AutomateTagLabel) || strings.EqualFold(lbl, NexusTalkTagLabel) {
 				hasNexusTag = true
 				break
 			}
@@ -1233,7 +1248,7 @@ type RadarrProfileBuildRequest struct {
 
 // BuildOrUpdateNexusRadarrProfile constructs or updates the "Nexus Automate" Quality Profile in Radarr.
 func (a *App) BuildOrUpdateNexusRadarrProfile(ctx context.Context, req RadarrProfileBuildRequest) (ArrQualityProfile, error) {
-	trace := a.StartRunTrace("AUTOMATE", "radarr_profile_builder", false)
+	trace := a.StartRunTrace("AUTOMATE", "radarr_profile_builder")
 	built, err := a.buildOrUpdateNamedRadarrProfile(ctx, trace, "Nexus Automate", 0, req)
 	if err != nil {
 		trace.Finish("Failed building Nexus Automate Radarr profile", err)

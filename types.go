@@ -112,6 +112,7 @@ const (
 	MaxAutomateHistoryEntries       = 250
 	MaxRecentAutomateRuns           = 25
 	AutomateTagLabel                = "nexus-automate"
+	NexusTalkTagLabel               = "nexus-talk"
 	ColdStartSecondsPerTitle        = 12 * 60 // 720s (12m/title) empirical baseline
 
 	AutomateQuarantineReasonNotFound     = "not_found"
@@ -221,7 +222,6 @@ type AutomateOrderEntry struct {
 	OrderedAt string `json:"ordered_at"`
 	Outcome   string `json:"outcome,omitempty"` // "", "complete", "unavailable", "failed", "deleted"
 	CycleID   string `json:"cycle_id,omitempty"`
-	Simulated bool   `json:"simulated,omitempty"`
 }
 
 // AutomateQuarantineEntry tracks persistent 2-tier cooldown/quarantine state for unavailable or import-failed titles.
@@ -246,12 +246,15 @@ type AutomateOrderRecord struct {
 	CycleID             string  `json:"cycle_id,omitempty"`
 	ListID              int     `json:"list_id"`
 	AutomateID          int     `json:"automate_id"`
+	OwnerTag            string  `json:"owner_tag,omitempty"` // "nexus-automate" or "nexus-talk"
 	MediaType           string  `json:"media_type,omitempty"` // "movie" or "series"
 	Title               string  `json:"title"`
 	Year                int     `json:"year,omitempty"`
 	TMDBID              int     `json:"tmdb_id"`
 	TVDBID              int     `json:"tvdb_id,omitempty"`
 	IMDBID              string  `json:"imdb_id,omitempty"`
+	SeasonNumber        int     `json:"season_number,omitempty"`
+	EpisodeNumber       int     `json:"episode_number,omitempty"`
 	RadarrMovieID       int     `json:"radarr_movie_id,omitempty"`
 	SonarrSeriesID      int     `json:"sonarr_series_id,omitempty"`
 	SiloContentID       string  `json:"silo_content_id,omitempty"`
@@ -279,9 +282,8 @@ type AutomateOrderRecord struct {
 	BaselineWatchedAt   string  `json:"baseline_watched_at,omitempty"`
 	QualityName         string  `json:"quality_name,omitempty"`
 	QualityTier         string  `json:"quality_tier,omitempty"`
-	WatchedSatisfiedAt  string  `json:"watched_satisfied_at,omitempty"`
-	DeleteEligibleAt    string  `json:"delete_eligible_at,omitempty"`
-	Simulated                  bool    `json:"simulated,omitempty"`
+	WatchedSatisfiedAt         string  `json:"watched_satisfied_at,omitempty"`
+	DeleteEligibleAt           string  `json:"delete_eligible_at,omitempty"`
 	NexusTalkRequest           bool    `json:"nexus_talk_request,omitempty"`
 	NexusTalkChatID            int64   `json:"nexus_talk_chat_id,omitempty"`
 	NexusTalkPresetID          string  `json:"nexus_talk_preset_id,omitempty"`
@@ -433,14 +435,13 @@ type DateTimeSettings struct {
 type AutomateHistoryEntry struct {
 	ID        string `json:"id"`
 	Timestamp string `json:"timestamp"`
-	Kind      string `json:"kind"` // "ordered", "replaced", "watched_cleanup", "watchdog", "failed", "unavailable", "simulated"
+	Kind      string `json:"kind"` // "ordered", "replaced", "watched_cleanup", "watchdog", "failed", "unavailable"
 	ListID    int    `json:"list_id,omitempty"`
 	ListName  string `json:"list_name,omitempty"`
 	Title     string `json:"title,omitempty"`
 	Year      int    `json:"year,omitempty"`
 	TMDBID    int    `json:"tmdb_id,omitempty"`
 	Detail    string `json:"detail"`
-	Simulated bool   `json:"simulated,omitempty"`
 }
 
 // AutomateCandidatePreview describes a candidate movie returned by read-only candidate preview.
@@ -463,8 +464,19 @@ type WatchdogReport struct {
 	ReconciledCount int      `json:"reconciled_count"`
 	OrphansDeleted  int      `json:"orphans_deleted"`
 	LocksCleared    int      `json:"locks_cleared"`
+	AdoptedCount    int      `json:"adopted_count,omitempty"`
+	ReleasedCount   int      `json:"released_count,omitempty"`
 	Actions         []string `json:"actions,omitempty"`
 	Error           string   `json:"error,omitempty"`
+}
+
+// TagReconcileReport summarizes Radarr/Sonarr managed-tag discovery and ownership release.
+type TagReconcileReport struct {
+	Checked         bool     `json:"checked"`
+	AdoptedCount    int      `json:"adopted_count"`
+	ReleasedCount   int      `json:"released_count"`
+	ReassignedCount int      `json:"reassigned_count"`
+	Actions         []string `json:"actions,omitempty"`
 }
 
 // AutomateTaggedMovie represents a verified nexus-automate movie in Radarr belonging to an Automate list.
@@ -512,9 +524,6 @@ type AutomateRunSummary struct {
 	StartedAt         string                  `json:"started_at,omitempty"`
 	EndedAt           string                  `json:"ended_at,omitempty"`
 	Trigger           string                  `json:"trigger"`
-	Mode              string                  `json:"mode"` // "DRY RUN" or "LIVE"
-	DryRun            bool                    `json:"dry_run"`
-	Simulated         bool                    `json:"simulated,omitempty"`
 	TotalOrdered      int                     `json:"total_ordered"`
 	TotalSkipped      int                     `json:"total_skipped"`
 	DeliveredCount    int                     `json:"delivered_count,omitempty"`
@@ -537,9 +546,8 @@ type LogEntry struct {
 	Category   string         `json:"category"`              // Legacy category or module mirror
 	Module     string         `json:"module,omitempty"`      // "SYNC", "AUTOMATE", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG", "SYSTEM"
 	RunID      string         `json:"run_id,omitempty"`      // e.g. "sync-20261201-141005-a3f1"
-	Step       string         `json:"step,omitempty"`        // e.g. "TRIGGER", "EVAL_RULE", "VAR", "API_CALL", "DRY_RUN", "COMPLETE"
+	Step       string         `json:"step,omitempty"`        // e.g. "TRIGGER", "EVAL_RULE", "VAR", "API_CALL", "COMPLETE"
 	DurationMs int64          `json:"duration_ms,omitempty"` // Execution or call duration in ms
-	DryRun     bool           `json:"dry_run,omitempty"`     // True when simulated in Dry-Run mode
 	Message    string         `json:"message"`
 	Details    string         `json:"details,omitempty"`
 	Meta       map[string]any `json:"meta,omitempty"`
@@ -916,12 +924,6 @@ type PluginState struct {
 	AutoSyncOnEvent              *bool                        `json:"auto_sync_on_event"`
 	OpenMDBListInBrowser         *bool                        `json:"open_mdblist_in_browser,omitempty"`
 	DebugLogging                 bool                         `json:"debug_logging"`
-	DebugAndSimulate             bool                         `json:"debug_and_simulate"`
-	DryRunMode                   bool                         `json:"dry_run_mode"`
-	AutomateDryRun               *bool                        `json:"automate_dry_run,omitempty"`
-	DisableGlobalQuota           bool                         `json:"disable_global_quota"`
-	LabClockOffsetSec            int64                        `json:"lab_clock_offset_sec,omitempty"`
-	LabSimulatedWatches          map[string]map[string]string `json:"lab_simulated_watches,omitempty"`
 	ScheduleIntervalMinutes      *int                         `json:"schedule_interval_minutes,omitempty"`
 	NextScheduledSyncAt          string                       `json:"next_scheduled_sync_at,omitempty"`
 	NextAutomateID               int                          `json:"next_automate_id"`
@@ -1059,7 +1061,7 @@ type NexusTalkItem struct {
 	SiloContentID      string `json:"silo_content_id,omitempty"`
 }
 
-// NexusTalkPendingRequest tracks a link/search card awaiting user action (/download, /justdownload, /watchlist, or preset pick).
+// NexusTalkPendingRequest tracks a link/search card awaiting user action (/download, /express, /watchlist, or preset pick).
 type NexusTalkPendingRequest struct {
 	ID                string           `json:"id"`
 	ChatID            int64            `json:"chat_id"`
@@ -1079,6 +1081,7 @@ type NexusTalkPendingRequest struct {
 	Runtime           int              `json:"runtime,omitempty"`
 	InSilo            bool             `json:"in_silo,omitempty"`
 	InRadarr          bool             `json:"in_radarr,omitempty"`
+	ExistingQuality   string           `json:"existing_quality,omitempty"`
 	CreatedAt         string           `json:"created_at"`
 }
 
@@ -1090,7 +1093,7 @@ type NexusTalkConfig struct {
 	Items                []NexusTalkItem             `json:"items,omitempty"`
 	PendingRequests      []NexusTalkPendingRequest   `json:"pending_requests,omitempty"`
 	MessageTMDBMap       map[string]int              `json:"message_tmdb_map,omitempty"`    // "<chat_id>:<message_id>" -> tmdb_id
-	ChatPromptModes      map[string]string           `json:"chat_prompt_modes,omitempty"` // "<chat_id>" -> "search" | "justdownload"
+	ChatPromptModes      map[string]string           `json:"chat_prompt_modes,omitempty"` // "<chat_id>" -> "search" | "express"
 	LastDailySummaryDate string                      `json:"last_daily_summary_date,omitempty"`
 }
 
@@ -1196,13 +1199,8 @@ type StateResponse struct {
 	AutoSyncOnEvent        bool                        `json:"auto_sync_on_event"`
 	OpenMDBListInBrowser   bool                        `json:"open_mdblist_in_browser"`
 	DebugLogging           bool                        `json:"debug_logging"`
-	DebugAndSimulate       bool                        `json:"debug_and_simulate"`
-	DryRunMode             bool                        `json:"dry_run_mode"`
-	IsPrerelease                 bool                            `json:"is_prerelease"`
-	AutomateDryRun               bool                            `json:"automate_dry_run"`
-	DisableGlobalQuota           bool                            `json:"disable_global_quota"`
-	SonarrPaused                 bool                            `json:"sonarr_paused"`
-	LastAutomateRun              *AutomateRunSummary             `json:"last_automate_run,omitempty"`
+	SonarrPaused           bool                        `json:"sonarr_paused"`
+	LastAutomateRun        *AutomateRunSummary         `json:"last_automate_run,omitempty"`
 	RecentAutomateRuns           []AutomateRunSummary            `json:"recent_automate_runs,omitempty"`
 	PosterSettings               PosterMasterSettings            `json:"poster_settings"`
 	TMDBSettings                 TMDBBackdropSettings            `json:"tmdb_settings"`
@@ -1242,8 +1240,6 @@ type StateResponse struct {
 	LastWatchdogReport           *WatchdogReport                 `json:"last_watchdog_report,omitempty"`
 	AutomateStats                AutomateStatsOverview           `json:"automate_stats"`
 	AutomateJobForecast          *AutomateJobForecast            `json:"automate_job_forecast,omitempty"`
-	LabClockOffsetSec            int64                           `json:"lab_clock_offset_sec,omitempty"`
-	LabVirtualNow                string                          `json:"lab_virtual_now,omitempty"`
 	Job                    JobStatus                   `json:"job"`
 	LastFullSync           string                      `json:"last_full_sync"`
 	LastSyncTrigger        string                      `json:"last_sync_trigger"`
@@ -1253,6 +1249,7 @@ type StateResponse struct {
 	Telegram               TelegramPublicState         `json:"telegram"`
 	NexusTalk              NexusTalkPublicConfig       `json:"nexus_talk"`
 	ShareProviders         []ShareProviderInfo         `json:"share_providers"`
+	NexusTalkStatus        *NexusTalkStatusSummary     `json:"nexus_talk_status,omitempty"`
 	NexusTalkListID        int                         `json:"nexus_talk_list_id"`
 }
 
@@ -1316,15 +1313,26 @@ type AutomateStatsState struct {
 // AutomateStatsWindowSummary summarizes Automate statistics for a rolling window.
 type AutomateStatsWindowSummary struct {
 	AutomateStatCounters
-	WatchThroughPct float64 `json:"watch_through_pct"`
+	RunsCount          int     `json:"runs_count,omitempty"`
+	WarningsCount      int     `json:"warnings_count,omitempty"`
+	ErrorsCount        int     `json:"errors_count,omitempty"`
+	ProtectedKeepCount int     `json:"protected_keep_count,omitempty"`
+	RevertedCount      int     `json:"reverted_count,omitempty"`
+	PacerPauseCount    int     `json:"pacer_pause_count,omitempty"`
+	QuotaStopCount     int     `json:"quota_stop_count,omitempty"`
+	WatchdogCount      int     `json:"watchdog_count,omitempty"`
+	WatchThroughPct    float64 `json:"watch_through_pct"`
+	AvgSecondsPerTitle float64 `json:"avg_seconds_per_title,omitempty"`
 }
 
 // AutomateListStatsSummary exposes rolling statistics and delivery timing for a single MDBList automated by Nexus.
 type AutomateListStatsSummary struct {
 	ListID                   int                                   `json:"list_id"`
 	ListName                 string                                `json:"list_name"`
+	Module                   string                                `json:"module,omitempty"`
 	AutomateID               int                                   `json:"automate_id,omitempty"`
 	Active                   bool                                  `json:"active"`
+	BadgeLabel               string                                `json:"badge_label,omitempty"`
 	Windows                  map[string]AutomateStatsWindowSummary `json:"windows"`
 	LastActiveAt             string                                `json:"last_active_at,omitempty"`
 	EstimatedSecondsPerTitle float64                               `json:"estimated_seconds_per_title,omitempty"`

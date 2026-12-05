@@ -2,7 +2,6 @@ package main
 
 import (
 	"compress/gzip"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,15 +48,14 @@ func TestRunTracerStructuredEntriesAndDebugGating(t *testing.T) {
 	app := newTestAppForTracer(t)
 
 	// 1. With DebugLogging=false: DebugVar, non-match EvalRule, and 2xx APICall are suppressed,
-	// while TRIGGER, Step, MATCH EvalRule, 5xx APICall, DryRunAction, Warn, Error, and Finish emit.
-	trOff := app.StartRunTrace("AUTOMATE", "library_event", false)
+	// while TRIGGER, Step, MATCH EvalRule, 5xx APICall, Warn, Error, and Finish emit.
+	trOff := app.StartRunTrace("AUTOMATE", "library_event")
 	trOff.DebugVar("hidden_var", 42, "should not log when debug is off")
 	trOff.EvalRule("unmatched_rule", false, "genre did not match", map[string]any{"genre": "Horror"})
 	trOff.APICall("SONARR", http.MethodGet, "/api/v3/series", 200, 14, nil)
 	trOff.EvalRule("matched_rule", true, "year >= 2020", map[string]any{"year": 2024})
 	trOff.APICall("RADARR", http.MethodPost, "/api/v3/movie", 500, 35, errors.New("boom"))
 	trOff.Step("Processed action", "details here")
-	trOff.DryRunAction("TAG_MEDIA", "Dune (2021)", "simulated tag")
 	trOff.Warn("Minor warning", "rate approaching limit")
 	trOff.Error("Step error", "timeout")
 	trOff.Finish("Completed automate test", nil)
@@ -75,8 +72,8 @@ func TestRunTracerStructuredEntriesAndDebugGating(t *testing.T) {
 			t.Fatalf("expected module AUTOMATE, got %q", e.Module)
 		}
 	}
-	if len(entries) != 8 {
-		t.Fatalf("expected 8 non-debug entries, got %d: %+v", len(entries), entries)
+	if len(entries) != 7 {
+		t.Fatalf("expected 7 non-debug entries, got %d: %+v", len(entries), entries)
 	}
 	if entries[0].Step != "TRIGGER" {
 		t.Fatalf("expected first step TRIGGER, got %q", entries[0].Step)
@@ -87,11 +84,8 @@ func TestRunTracerStructuredEntriesAndDebugGating(t *testing.T) {
 	if entries[2].Step != "API_CALL" || entries[2].Level != "ERROR" || entries[2].DurationMs != 35 {
 		t.Fatalf("expected failed APICall to emit ERROR with duration 35ms, got %+v", entries[2])
 	}
-	if entries[4].Step != "DRY_RUN" || !entries[4].DryRun {
-		t.Fatalf("expected DryRunAction with dry_run=true, got %+v", entries[4])
-	}
-	if entries[7].Step != "COMPLETE" {
-		t.Fatalf("expected terminal COMPLETE step, got %+v", entries[7])
+	if entries[6].Step != "COMPLETE" {
+		t.Fatalf("expected terminal COMPLETE step, got %+v", entries[6])
 	}
 
 	// 2. Enable DebugLogging=true: DebugVar, unmatched EvalRule, and 2xx APICall now emit as DEBUG.
@@ -102,7 +96,7 @@ func TestRunTracerStructuredEntriesAndDebugGating(t *testing.T) {
 	app.state.DebugLogging = true
 	app.mu.Unlock()
 
-	trOn := app.StartRunTrace("SYNC", "manual", true)
+	trOn := app.StartRunTrace("SYNC", "manual")
 	trOn.DebugVar("batch_size", 200, "pagination limit")
 	trOn.EvalRule("skip_rule", false, "0 items matched", map[string]any{"list_id": 99})
 	trOn.APICall("MDBLIST", http.MethodGet, "/lists/99/items", 200, 18, nil)
@@ -210,7 +204,7 @@ func TestTwoTrackRedactionAndDebugDownloadEndpoint(t *testing.T) {
 	}
 	app.mu.Unlock()
 
-	tr := app.StartRunTrace("SYNC", "manual", false)
+	tr := app.StartRunTrace("SYNC", "manual")
 	tr.DebugVar("collection_title", "Sci-Fi Masterpieces", "active movie 'Blade Runner 2049' on http://127.0.0.1:8091")
 	tr.Step(
 		"Synced 'Sci-Fi Masterpieces' (#42) to collection 12345678901234 with 'Blade Runner 2049'",
@@ -259,73 +253,17 @@ func TestTwoTrackRedactionAndDebugDownloadEndpoint(t *testing.T) {
 	}
 }
 
-func TestDryRunModeSuppressesSiloMutationsAndLiveSettingsToggle(t *testing.T) {
-	var siloWriteCalls atomic.Int32
-	var siloReadCalls atomic.Int32
-
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/lists/101/items/":
-			_, _ = w.Write([]byte(`{"movies":[{"id":603,"mediatype":"movie","title":"The Matrix","rank":1,"ids":{"tmdb":603,"imdb":"tt0133093"}}],"shows":[],"pagination":{"has_more":false}}`))
-		case r.URL.Path == "/lists/102/items/":
-			_, _ = w.Write([]byte(`{"movies":[{"id":603,"mediatype":"movie","title":"The Matrix","rank":1,"ids":{"tmdb":603,"imdb":"tt0133093"}}],"shows":[],"pagination":{"has_more":false}}`))
-		case r.URL.Path == "/api/v2/admin/collections" && r.Method == http.MethodGet:
-			siloReadCalls.Add(1)
-			_, _ = w.Write([]byte(`{"items":[{"id":"col-existing-101","title":"Existing List","management_key":"mdblist:101","library_ids":["lib1"],"poster_is_collage":true}]}`))
-		case r.URL.Path == "/api/v2/admin/catalog/items" && r.Method == http.MethodGet:
-			siloReadCalls.Add(1)
-			if r.URL.Query().Get("type") == "movie" {
-				_, _ = w.Write([]byte(`{"items":[{"content_id":"c-matrix","type":"movie","tmdb_id":"603","imdb_id":"tt0133093","library_ids":["lib1"]}],"page":{"has_more":false}}`))
-			} else {
-				_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
-			}
-		case r.URL.Path == "/api/v2/admin/collections/col-existing-101/items" && r.Method == http.MethodGet:
-			siloReadCalls.Add(1)
-			_, _ = w.Write([]byte(`{"items":[{"media_item_id":"c-old-item"}],"page":{"has_more":false}}`))
-		case strings.Contains(r.URL.Path, "/collections") && r.Method != http.MethodGet:
-			siloWriteCalls.Add(1)
-			t.Errorf("mutating Silo call attempted in Dry-Run mode: %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusInternalServerError)
-		default:
-			_, _ = w.Write([]byte(`{}`))
-		}
-	})
-
-	cli := &http.Client{
-		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, r)
-			return rec.Result(), nil
-		}),
-	}
-
+func TestDebugLoggingLiveSettingsToggle(t *testing.T) {
 	app := newTestAppForTracer(t)
-	app.httpCli = cli
-	app.siloCli = cli
-	app.mu.Lock()
-	app.state.MDBListAPIKey = "mdb-key"
-	app.state.SiloAPIKey = "silo-key"
-	app.state.CachedLists = []MDBListMeta{
-		{ID: 101, Name: "Existing List", Category: "own"},
-		{ID: 102, Name: "New Simulated List", Category: "own"},
-	}
-	app.state.Rules = map[int]*ListSyncRule{
-		101: {ListID: 101, Enabled: true, LibraryIDs: []string{"lib1"}, SortOrder: SortOrderMDBListDefault, SiloCollectionID: "col-existing-101"},
-		102: {ListID: 102, Enabled: true, LibraryIDs: []string{"lib1"}, SortOrder: SortOrderMDBListDefault},
-	}
-	app.mu.Unlock()
-
-	// Toggle debug_logging, debug_and_simulate, and dry_run_mode live via PUT /api/settings/general.
 	mux := app.buildHTTPMux()
-	putReq := httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_logging":true,"debug_and_simulate":true,"dry_run_mode":true}`))
+
+	putReq := httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_logging":true}`))
 	putRec := httptest.NewRecorder()
 	mux.ServeHTTP(putRec, putReq)
 	if putRec.Code != http.StatusOK {
 		t.Fatalf("PUT /api/settings/general status=%d body=%s", putRec.Code, putRec.Body.String())
 	}
 
-	// Verify GET /api/state exposes all three flags.
 	stRec := httptest.NewRecorder()
 	mux.ServeHTTP(stRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
 	if stRec.Code != http.StatusOK {
@@ -335,55 +273,8 @@ func TestDryRunModeSuppressesSiloMutationsAndLiveSettingsToggle(t *testing.T) {
 	if err := json.Unmarshal(stRec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("decode /api/state failed: %v", err)
 	}
-	if !st.DebugLogging || !st.DebugAndSimulate || !st.DryRunMode {
-		t.Fatalf("expected debug_logging=true, debug_and_simulate=true, dry_run_mode=true in /api/state, got debug=%v sim=%v dryRun=%v", st.DebugLogging, st.DebugAndSimulate, st.DryRunMode)
-	}
-
-	// Run SyncAllEnabled in Dry-Run mode.
-	if err := app.SyncAllEnabled(context.Background(), 0, "manual"); err != nil {
-		t.Fatalf("SyncAllEnabled in dry-run failed: %v", err)
-	}
-	if err := app.DeleteSiloCollection(context.Background(), 101); err != nil {
-		t.Fatalf("DeleteSiloCollection in dry-run failed: %v", err)
-	}
-	if err := app.DeleteCollectionPoster(context.Background(), "col-existing-101"); err != nil {
-		t.Fatalf("DeleteCollectionPoster in dry-run failed: %v", err)
-	}
-
-	if siloWriteCalls.Load() != 0 {
-		t.Fatalf("expected 0 mutating Silo HTTP calls in Dry-Run mode, got %d", siloWriteCalls.Load())
-	}
-	if siloReadCalls.Load() == 0 {
-		t.Fatal("expected read-only Silo catalog/collection calls to run in Dry-Run mode")
-	}
-
-	app.mu.RLock()
-	r101 := app.state.Rules[101]
-	r102 := app.state.Rules[102]
-	app.mu.RUnlock()
-
-	if r101.SiloCollectionID != "col-existing-101" {
-		t.Fatalf("expected col-existing-101 preserved in dry-run, got %q", r101.SiloCollectionID)
-	}
-	if r102.SiloCollectionID != "" {
-		t.Fatalf("expected new rule 102 SiloCollectionID to remain empty in dry-run, got %q", r102.SiloCollectionID)
-	}
-	if r101.LastMatchedCount != 1 || !strings.Contains(r101.LastStatus, "Dry-Run") {
-		t.Fatalf("expected simulated status & count on rule 101, got matched=%d status=%q", r101.LastMatchedCount, r101.LastStatus)
-	}
-	if r102.LastMatchedCount != 1 || !strings.Contains(r102.LastStatus, "Dry-Run") {
-		t.Fatalf("expected simulated status & count on rule 102, got matched=%d status=%q", r102.LastMatchedCount, r102.LastStatus)
-	}
-
-	entries := app.readLogs()
-	dryActions := 0
-	for _, e := range entries {
-		if e.Step == "DRY_RUN" && e.DryRun {
-			dryActions++
-		}
-	}
-	if dryActions < 4 {
-		t.Fatalf("expected multiple dry_run=true DRY_RUN action entries, got %d", dryActions)
+	if !st.DebugLogging {
+		t.Fatalf("expected debug_logging=true in /api/state, got %v", st.DebugLogging)
 	}
 }
 
@@ -501,14 +392,18 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`prefix + "api/ping"`,
 		`"/api/v2/auth/refresh"`,
 		`"/api/v2/auth/plugin-launch"`,
-		`id="swGeneralDebugSimulate"`,
-		`id="generalDebugSimulateBanner"`,
+		`id="brandSubtitle"`,
+		`Automate for Silo`,
 		`id="frontStatusSection"`,
+		`id="btnFrontStatusStatistics"`,
 		`id="frontStatusSyncBox"`,
+		`id="frontStatusNexusTalkBox"`,
 		`id="frontStatusAutomateBox"`,
 		`id="btnSyncAll"`,
 		`id="btnRefresh"`,
 		`id="swAutoEvent"`,
+		`id="masterTabInterface"`,
+		`id="masterPanelInterface"`,
 		`id="masterTabLogs"`,
 		`id="masterPanelLogs"`,
 		`id="swLogDebugLogging"`,
@@ -531,11 +426,20 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`id="masterTabProviders"`,
 		`id="masterPanelProviders"`,
 		`id="providersSubNav"`,
+		`id="providerSubTabStatus"`,
+		`id="providerPaneStatus"`,
 		`data-provider-tab="tmdb"`,
 		`id="providerPaneTmdb"`,
+		`id="masterTabScheduler"`,
+		`id="masterPanelScheduler"`,
+		`id="schedulerSubTabConfig"`,
+		`id="schedulerSubTabStatistics"`,
+		`id="schedulerPaneStatistics"`,
+		`id="btnExportAudit24h"`,
+		`id="btnExportAudit48h"`,
+		`id="ntSubTabHistory"`,
+		`id="ntPaneHistory"`,
 		`id="automateListSetupModal"`,
-		`id="masterTabStatistics"`,
-		`id="masterPanelStatistics"`,
 		`id="frontAutomateStatsSection"`,
 	}
 	for _, frag := range requiredFragments {
@@ -551,6 +455,20 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`id="heroToggleBtn"`,
 		`id="masterTabTmdb"`,
 		`id="masterPanelTmdb"`,
+		`id="masterTabDateTime"`,
+		`id="masterTabUiLanguage"`,
+		`id="masterTabStatus"`,
+		`id="masterTabStatistics"`,
+		`id="masterPanelStatistics"`,
+		`id="dryRunTopbarPill"`,
+		`id="swGeneralDebugSimulate"`,
+		`id="generalDebugSimulateBanner"`,
+		`id="generalDryRunCard"`,
+		`id="automateSubTabLab"`,
+		`id="automateLabPane"`,
+		`id="histFilterLab"`,
+		`id="betaDeleteModal"`,
+		`id="autoSetupBetaActions"`,
 		`id="btnLogDownloadDebug"`,
 		`id="setupNotice"`,
 		`id="btnMasterSettingsSave"`,

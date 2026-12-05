@@ -168,9 +168,7 @@
   <header class="topbar">
     <div class="top-nav">
       <a id="backLink" class="back-link" href="/admin/plugins">← Back to Silo</a>
-      <div class="top-controls">
-        <button type="button" id="dryRunTopbarPill" class="dry-run-pill hidden" onclick="openMasterSettingsGeneral()" title="Dry-Run / Simulation Mode active">DRY-RUN</button>
-      </div>
+      <div class="top-controls"></div>
     </div>
   </header>
 
@@ -195,7 +193,7 @@
           </div>
           <div class="brand-text">
             <h1>Nexus</h1>
-            <p class="brand-subtitle">Sync &amp; Automate for Silo Server</p>
+            <p id="brandSubtitle" class="brand-subtitle">Automate for Silo</p>
           </div>
         </div>
       </div>
@@ -234,15 +232,17 @@
     <!-- Front-Page Automate Statistics Card (Auto-shown when Automate active in last 30 days) -->
     <section id="frontAutomateStatsSection" class="front-automate-stats-section hidden" aria-labelledby="frontAutomateStatsTitle"></section>
 
-    <!-- Unified Front-Page Status Section (MDBList Sync + MDBList Automate) -->
+    <!-- Unified Front-Page Status Section (Nexus Sync + Nexus Talk + Nexus Automate) -->
     <section id="frontStatusSection" class="front-status-section" aria-labelledby="frontStatusTitle">
       <div class="card front-status-card">
         <div class="front-status-head">
           <h2 id="frontStatusTitle" class="front-status-title">Status</h2>
+          <button type="button" id="btnFrontStatusStatistics" class="sm front-status-stats-btn" onclick="openMasterSettingsModal('scheduler', 'statistics')">Statistics ↗</button>
         </div>
         <div class="front-status-subsections">
           <div id="frontStatusSyncBox" class="front-status-subcard"></div>
-          <div id="frontStatusAutomateBox" class="front-status-subcard"></div>
+          <div id="frontStatusNexusTalkBox" class="front-status-subcard"></div>
+          <div id="frontStatusAutomateBox" class="front-status-subcard front-status-automate-row"></div>
         </div>
       </div>
     </section>
@@ -369,31 +369,6 @@
     </div>
   </div>
 
-  <!-- Beta/Debug Delete Nexus Automate Titles Confirmation Modal -->
-  <div id="betaDeleteModal" class="modal-backdrop" onclick="if(event.target===this) closeBetaDeleteModal()">
-    <div class="confirm-box beta-delete-box" role="dialog" aria-modal="true" aria-labelledby="betaDeleteTitle">
-      <div class="beta-delete-head beta-delete-head-dismiss">
-        <div class="beta-delete-title-wrap">
-          <span class="badge beta-debug-pill">BETA / DEBUG</span>
-          <h3 id="betaDeleteTitle">Delete Nexus Automate Titles</h3>
-        </div>
-        <button type="button" class="sm modal-close-x" aria-label="Close" onclick="closeBetaDeleteModal()">✕</button>
-      </div>
-      <p id="betaDeleteSubtitle" class="beta-delete-sub"></p>
-      <div id="betaDeleteListWrap" class="beta-delete-list"></div>
-      <div id="betaDeleteStep2" class="beta-delete-step2 hidden">
-        <strong id="betaDeleteAreYouSure">Are you sure?</strong>
-        <p id="betaDeleteStep2Desc"></p>
-      </div>
-      <div id="betaDeleteStatus" class="beta-delete-status hidden"></div>
-      <div class="confirm-actions">
-        <button type="button" id="btnBetaDeleteCancel" onclick="closeBetaDeleteModal()">Cancel</button>
-        <button type="button" id="btnBetaDeleteAll" class="danger hidden" onclick="advanceBetaDeleteConfirm()">DELETE ALL 0 FROM DISK</button>
-        <button type="button" id="btnBetaDeleteConfirm" class="danger hidden" onclick="executeBetaDeleteTagged()">Confirm</button>
-      </div>
-    </div>
-  </div>
-
   <!-- Candidate Preview Modal -->
   <div id="candidatePreviewModal" class="modal-backdrop" onclick="if(event.target===this) closeCandidatePreviewModal()">
     <div class="confirm-box beta-delete-box" role="dialog" aria-modal="true" aria-labelledby="candidatePreviewTitle">
@@ -420,39 +395,26 @@
       </div>
       <div class="master-settings-layout">
         <aside class="master-settings-nav" aria-label="Settings modules">
-          <button type="button" id="masterTabGeneral" class="master-nav-item" onclick="switchMasterTab('general')">General</button>
-          <button type="button" id="masterTabDateTime" class="master-nav-item" onclick="switchMasterTab('datetime')">Date &amp; Time</button>
-          <button type="button" id="masterTabUiLanguage" class="master-nav-item" onclick="switchMasterTab('uilanguage')">UI &amp; Language</button>
-          <button type="button" id="masterTabPoster" class="master-nav-item active" onclick="switchMasterTab('poster')">Poster Designer</button>
+          <button type="button" id="masterTabGeneral" class="master-nav-item active" onclick="switchMasterTab('general')">General</button>
+          <button type="button" id="masterTabInterface" class="master-nav-item" onclick="switchMasterTab('interface')">Interface</button>
           <button type="button" id="masterTabProviders" class="master-nav-item" onclick="switchMasterTab('providers')">Providers</button>
-          <button type="button" id="masterTabAutomate" class="master-nav-item" onclick="switchMasterTab('automate')">Automate</button>
-          <button type="button" id="masterTabNexusTalk" class="master-nav-item" onclick="switchMasterTab('nexustalk')">Nexus Talk</button>
           <button type="button" id="masterTabScheduler" class="master-nav-item" onclick="switchMasterTab('scheduler')">Scheduler</button>
           <div class="master-nav-divider" role="separator"></div>
-          <button type="button" id="masterTabStatus" class="master-nav-item" onclick="switchMasterTab('status')">Status</button>
-          <button type="button" id="masterTabStatistics" class="master-nav-item" onclick="switchMasterTab('statistics')">Statistics</button>
+          <button type="button" id="masterTabAutomate" class="master-nav-item" onclick="switchMasterTab('automate')">Nexus Automate</button>
+          <button type="button" id="masterTabNexusTalk" class="master-nav-item" onclick="switchMasterTab('nexustalk')">Nexus Talk</button>
+          <button type="button" id="masterTabPoster" class="master-nav-item" onclick="switchMasterTab('poster')">Nexus Poster</button>
+          <div class="master-nav-divider" role="separator"></div>
           <button type="button" id="masterTabLogs" class="master-nav-item" onclick="switchMasterTab('logs')">Logs &amp; Debug</button>
-          <button type="button" id="masterTabWhatsNew" class="master-nav-item" onclick="switchMasterTab('whatsnew')">What's New</button>
           <button type="button" id="masterTabGithub" class="master-nav-item" onclick="switchMasterTab('github')">GitHub &amp; Issues</button>
+          <button type="button" id="masterTabWhatsNew" class="master-nav-item" onclick="switchMasterTab('whatsnew')">What's New</button>
           <button type="button" id="masterTabAbout" class="master-nav-item" onclick="switchMasterTab('about')">About</button>
         </aside>
         <div class="master-settings-content">
           <div id="masterPanelGeneral" class="master-panel master-scroll-panel hidden">
-            <div class="master-panel-head">
-              <h3 id="generalPanelTitle">General</h3>
-              <p id="generalPanelSub" class="master-panel-sub">Sync controls, automatic library sync, and optional debug simulation tools.</p>
-            </div>
-
-            <div id="generalDebugSimulateBanner" class="general-debug-sim-banner">
-              <div class="general-card-row">
-                <div class="general-card-copy">
-                  <div class="general-card-title-row">
-                    <span id="generalDebugSimulateTitle" class="general-card-title">Debug and Simulate</span>
-                    <span id="generalDebugSimulateBadge" class="badge general-status-badge">Off</span>
-                  </div>
-                  <p id="generalDebugSimulateDesc" class="general-card-desc">Enable testing, Dry-Run simulation, Virtual Clock, Test Lab, and Beta cleanup controls. Turning this OFF hides debug tools while preserving your saved settings.</p>
-                </div>
-                <button type="button" id="swGeneralDebugSimulate" role="switch" aria-checked="false" class="silo-switch" onclick="toggleDebugAndSimulate()" aria-labelledby="generalDebugSimulateTitle"></button>
+            <div class="automate-panel-header">
+              <div class="master-panel-head">
+                <h3 id="generalPanelTitle">General</h3>
+                <p id="generalPanelSub" class="master-panel-sub">Sync controls, automatic library triggers, and diagnostic logging.</p>
               </div>
             </div>
 
@@ -505,165 +467,151 @@
                 <button type="button" id="swGeneralDebugLogging" role="switch" aria-checked="false" class="silo-switch" onclick="toggleDebugLogging()" aria-labelledby="generalDebugTitle"></button>
               </div>
             </div>
-
-            <div id="generalDryRunCard" class="studio-section general-setting-card hidden">
-              <div class="general-card-row">
-                <div class="general-card-copy">
-                  <div class="general-card-title-row">
-                    <span id="generalDryRunTitle" class="general-card-title">Dry-Run / Simulation Mode</span>
-                    <span id="generalDryRunBadge" class="badge general-status-badge">Off</span>
-                  </div>
-                  <p id="generalDryRunDesc" class="general-card-desc">Run full syncs, library matching, and rule evaluation normally without modifying Silo collections, items, ordering, or posters.</p>
-                </div>
-                <button type="button" id="swGeneralDryRunMode" role="switch" aria-checked="false" class="silo-switch" onclick="toggleDryRunMode()" aria-labelledby="generalDryRunTitle"></button>
-              </div>
-            </div>
           </div>
 
-          <div id="masterPanelDateTime" class="master-panel master-scroll-panel hidden">
-            <div class="master-panel-head">
-              <h3 id="dateTimePanelTitle">Date &amp; Time</h3>
-              <p id="dateTimePanelSub" class="master-panel-sub">Configure timezone, calendar week start, and global date/time formatting across Nexus.</p>
-            </div>
-
-            <div class="studio-section datetime-preview-card">
-              <div class="datetime-preview-head">
-                <span id="dtPreviewTitle" class="general-card-title">Live Preview</span>
-                <span id="dtPreviewTzBadge" class="badge">Auto</span>
-              </div>
-              <div class="datetime-preview-grid">
-                <div class="datetime-preview-item">
-                  <span id="dtPreviewShortLbl" class="datetime-preview-label">Short Date &amp; Time</span>
-                  <strong id="dtPreviewShortVal" class="datetime-preview-value">—</strong>
-                </div>
-                <div class="datetime-preview-item">
-                  <span id="dtPreviewLongLbl" class="datetime-preview-label">Long Date</span>
-                  <strong id="dtPreviewLongVal" class="datetime-preview-value">—</strong>
-                </div>
-                <div class="datetime-preview-item">
-                  <span id="dtPreviewQuietLbl" class="datetime-preview-label">Quiet Hours Sample</span>
-                  <strong id="dtPreviewQuietVal" class="datetime-preview-value">—</strong>
-                </div>
+          <div id="masterPanelInterface" class="master-panel master-scroll-panel master-interface-panel hidden">
+            <div class="automate-panel-header">
+              <div class="master-panel-head">
+                <h3 id="interfacePanelTitle">Interface</h3>
+                <p id="interfacePanelSub" class="master-panel-sub">Display language, workspace backdrops, timezone, and global date/time formatting across Nexus.</p>
               </div>
             </div>
 
-            <div class="studio-section datetime-form-card">
-              <div class="datetime-grid-2">
-                <div class="field">
-                  <label id="lblDtTimezone" for="dtTimezoneSelect">Timezone</label>
-                  <select id="dtTimezoneSelect" class="full-width" onchange="onDateTimeInputChange()"></select>
+            <div class="interface-grid-2">
+              <div class="interface-col">
+                <div class="studio-section general-setting-card ui-lang-card">
+                  <div class="field">
+                    <label id="lblUiLanguageSelect" for="langSelect">Display Language (37 languages)</label>
+                    <select id="langSelect" class="full-width lang-select-settings" aria-label="Language" onchange="onSelectLang(this.value)"></select>
+                  </div>
+                  <p id="uiLangInstantHint" class="automate-inline-note">Translates all labels, dates, tooltips, and settings panels immediately across the entire interface.</p>
                 </div>
-                <div class="field">
-                  <label id="lblDtFirstDay" for="dtFirstDaySelect">First Day of Week</label>
-                  <select id="dtFirstDaySelect" class="full-width" onchange="onDateTimeInputChange()">
-                    <option value="monday" id="optDtMonday">Monday</option>
-                    <option value="sunday" id="optDtSunday">Sunday</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label id="lblDtTimeFormat" for="dtTimeFormatSelect">Time Format</label>
-                  <select id="dtTimeFormatSelect" class="full-width" onchange="onDateTimeInputChange()">
-                    <option value="24h" id="optDtTime24h">17:00 / 17:30 (24-hour)</option>
-                    <option value="12h" id="optDtTime12h">5:00 PM / 5:30 PM (12-hour)</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label id="lblDtShortDate" for="dtShortDateSelect">Short Date Format</label>
-                  <select id="dtShortDateSelect" class="full-width" onchange="onDateTimeInputChange()">
-                    <option value="DD/MM/YYYY">25/03/2014 (DD/MM/YYYY)</option>
-                    <option value="DD.MM.YYYY">25.03.2014 (DD.MM.YYYY)</option>
-                    <option value="YYYY-MM-DD">2014-03-25 (YYYY-MM-DD)</option>
-                    <option value="MM/DD/YYYY">03/25/2014 (MM/DD/YYYY)</option>
-                    <option value="DD MMM YYYY">25 Mar 2014 (DD MMM YYYY)</option>
-                    <option value="MMM D YYYY">Mar 25 2014 (MMM D YYYY)</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label id="lblDtLongDate" for="dtLongDateSelect">Long Date Format</label>
-                  <select id="dtLongDateSelect" class="full-width" onchange="onDateTimeInputChange()">
-                    <option value="dddd, D MMMM, YYYY">Tuesday, 25 March, 2014</option>
-                    <option value="dddd, MMMM D, YYYY">Tuesday, March 25, 2014</option>
-                  </select>
-                </div>
-                <div class="field datetime-relative-field">
-                  <label id="lblDtRelativeDates" for="dtShowRelativeChk">Relative Dates</label>
-                  <label class="chk-row">
-                    <input type="checkbox" id="dtShowRelativeChk" onchange="onDateTimeInputChange()" />
-                    <span id="dtShowRelativeDesc">Show Today / Yesterday / Tomorrow when within ±1 day</span>
-                  </label>
-                </div>
-              </div>
-              <p id="dtTimezoneNote" class="automate-inline-note">Backend Quiet Hours and adaptive schedules automatically use the selected IANA timezone.</p>
-            </div>
-          </div>
 
-          <div id="masterPanelUiLanguage" class="master-panel master-scroll-panel hidden">
-            <div class="master-panel-head">
-              <h3 id="uiLangPanelTitle">UI &amp; Language</h3>
-              <p id="uiLangPanelSub" class="master-panel-sub">Select the display language and background display mode for Nexus. Changes apply immediately without reloading.</p>
-            </div>
+                <div class="studio-section general-setting-card ui-backdrop-card">
+                  <div class="ui-backdrop-head">
+                    <div>
+                      <h4 id="uiBackdropTitle" class="general-card-title">Background &amp; Backdrop Display</h4>
+                      <p id="uiBackdropDesc" class="general-card-desc">Choose how movie backdrops appear behind the Nexus workspace.</p>
+                    </div>
+                  </div>
 
-            <div class="ui-lang-grid">
-              <div class="studio-section general-setting-card ui-lang-card">
-                <div class="field">
-                  <label id="lblUiLanguageSelect" for="langSelect">Display Language (37 languages)</label>
-                  <select id="langSelect" class="full-width lang-select-settings" aria-label="Language" onchange="onSelectLang(this.value)"></select>
-                </div>
-                <p id="uiLangInstantHint" class="automate-inline-note">Translates all labels, dates, tooltips, and settings panels immediately across the entire interface.</p>
-              </div>
+                  <div class="ui-backdrop-mode-grid" role="radiogroup" aria-labelledby="uiBackdropTitle">
+                    <button type="button" id="uiBackdropModeGradient" class="ui-backdrop-option" role="radio" aria-checked="true" data-mode="gradient" onclick="setHeroBackdropMode('gradient')">
+                      <div class="ui-backdrop-thumb mode-gradient">
+                        <div id="uiBackdropThumbArtGradient" class="ui-backdrop-thumb-art"></div>
+                        <div class="ui-backdrop-thumb-fade"></div>
+                        <div class="ui-backdrop-thumb-ui">
+                          <span></span><span></span>
+                        </div>
+                      </div>
+                      <div class="ui-backdrop-option-meta">
+                        <span id="lblUiBackdropGradient" class="ui-backdrop-option-title">Backdrop + Gradient</span>
+                        <span id="descUiBackdropGradient" class="ui-backdrop-option-desc">Artwork with dark vignette fade</span>
+                      </div>
+                    </button>
 
-              <div class="studio-section general-setting-card ui-backdrop-card">
-                <div class="ui-backdrop-head">
-                  <div>
-                    <h4 id="uiBackdropTitle" class="general-card-title">Background &amp; Backdrop Display</h4>
-                    <p id="uiBackdropDesc" class="general-card-desc">Choose how movie backdrops appear behind the Nexus workspace.</p>
+                    <button type="button" id="uiBackdropModeClean" class="ui-backdrop-option" role="radio" aria-checked="false" data-mode="clean" onclick="setHeroBackdropMode('clean')">
+                      <div class="ui-backdrop-thumb mode-clean">
+                        <div id="uiBackdropThumbArtClean" class="ui-backdrop-thumb-art"></div>
+                        <div class="ui-backdrop-thumb-ui">
+                          <span></span><span></span>
+                        </div>
+                      </div>
+                      <div class="ui-backdrop-option-meta">
+                        <span id="lblUiBackdropClean" class="ui-backdrop-option-title">Backdrop Only</span>
+                        <span id="descUiBackdropClean" class="ui-backdrop-option-desc">Full crisp artwork without fade</span>
+                      </div>
+                    </button>
+
+                    <button type="button" id="uiBackdropModeOff" class="ui-backdrop-option" role="radio" aria-checked="false" data-mode="off" onclick="setHeroBackdropMode('off')">
+                      <div class="ui-backdrop-thumb mode-off">
+                        <div class="ui-backdrop-thumb-ui">
+                          <span></span><span></span>
+                        </div>
+                      </div>
+                      <div class="ui-backdrop-option-meta">
+                        <span id="lblUiBackdropOff" class="ui-backdrop-option-title">Grey Background Only</span>
+                        <span id="descUiBackdropOff" class="ui-backdrop-option-desc">Clean solid surface without artwork</span>
+                      </div>
+                    </button>
+                  </div>
+
+                  <div class="ui-backdrop-footer">
+                    <button type="button" id="btnUiRefreshBackdrop" class="sm" onclick="cycleHeroBackdrop()">Refresh Backdrop Now</button>
+                    <span id="uiBackdropActiveStatus" class="ui-backdrop-active-status"></span>
                   </div>
                 </div>
+              </div>
 
-                <div class="ui-backdrop-mode-grid" role="radiogroup" aria-labelledby="uiBackdropTitle">
-                  <button type="button" id="uiBackdropModeGradient" class="ui-backdrop-option" role="radio" aria-checked="true" data-mode="gradient" onclick="setHeroBackdropMode('gradient')">
-                    <div class="ui-backdrop-thumb mode-gradient">
-                      <div id="uiBackdropThumbArtGradient" class="ui-backdrop-thumb-art"></div>
-                      <div class="ui-backdrop-thumb-fade"></div>
-                      <div class="ui-backdrop-thumb-ui">
-                        <span></span><span></span>
-                      </div>
+              <div class="interface-col">
+                <div class="studio-section datetime-form-card">
+                  <div class="datetime-grid-2">
+                    <div class="field">
+                      <label id="lblDtTimezone" for="dtTimezoneSelect">Timezone</label>
+                      <select id="dtTimezoneSelect" class="full-width" onchange="onDateTimeInputChange()"></select>
                     </div>
-                    <div class="ui-backdrop-option-meta">
-                      <span id="lblUiBackdropGradient" class="ui-backdrop-option-title">Backdrop + Gradient</span>
-                      <span id="descUiBackdropGradient" class="ui-backdrop-option-desc">Artwork with dark vignette fade</span>
+                    <div class="field">
+                      <label id="lblDtFirstDay" for="dtFirstDaySelect">First Day of Week</label>
+                      <select id="dtFirstDaySelect" class="full-width" onchange="onDateTimeInputChange()">
+                        <option value="monday" id="optDtMonday">Monday</option>
+                        <option value="sunday" id="optDtSunday">Sunday</option>
+                      </select>
                     </div>
-                  </button>
-
-                  <button type="button" id="uiBackdropModeClean" class="ui-backdrop-option" role="radio" aria-checked="false" data-mode="clean" onclick="setHeroBackdropMode('clean')">
-                    <div class="ui-backdrop-thumb mode-clean">
-                      <div id="uiBackdropThumbArtClean" class="ui-backdrop-thumb-art"></div>
-                      <div class="ui-backdrop-thumb-ui">
-                        <span></span><span></span>
-                      </div>
+                    <div class="field">
+                      <label id="lblDtTimeFormat" for="dtTimeFormatSelect">Time Format</label>
+                      <select id="dtTimeFormatSelect" class="full-width" onchange="onDateTimeInputChange()">
+                        <option value="24h" id="optDtTime24h">17:00 / 17:30 (24-hour)</option>
+                        <option value="12h" id="optDtTime12h">5:00 PM / 5:30 PM (12-hour)</option>
+                      </select>
                     </div>
-                    <div class="ui-backdrop-option-meta">
-                      <span id="lblUiBackdropClean" class="ui-backdrop-option-title">Backdrop Only</span>
-                      <span id="descUiBackdropClean" class="ui-backdrop-option-desc">Full crisp artwork without fade</span>
+                    <div class="field">
+                      <label id="lblDtShortDate" for="dtShortDateSelect">Short Date Format</label>
+                      <select id="dtShortDateSelect" class="full-width" onchange="onDateTimeInputChange()">
+                        <option value="DD/MM/YYYY">25/03/2014 (DD/MM/YYYY)</option>
+                        <option value="DD.MM.YYYY">25.03.2014 (DD.MM.YYYY)</option>
+                        <option value="YYYY-MM-DD">2014-03-25 (YYYY-MM-DD)</option>
+                        <option value="MM/DD/YYYY">03/25/2014 (MM/DD/YYYY)</option>
+                        <option value="DD MMM YYYY">25 Mar 2014 (DD MMM YYYY)</option>
+                        <option value="MMM D YYYY">Mar 25 2014 (MMM D YYYY)</option>
+                      </select>
                     </div>
-                  </button>
-
-                  <button type="button" id="uiBackdropModeOff" class="ui-backdrop-option" role="radio" aria-checked="false" data-mode="off" onclick="setHeroBackdropMode('off')">
-                    <div class="ui-backdrop-thumb mode-off">
-                      <div class="ui-backdrop-thumb-ui">
-                        <span></span><span></span>
-                      </div>
+                    <div class="field">
+                      <label id="lblDtLongDate" for="dtLongDateSelect">Long Date Format</label>
+                      <select id="dtLongDateSelect" class="full-width" onchange="onDateTimeInputChange()">
+                        <option value="dddd, D MMMM, YYYY">Tuesday, 25 March, 2014</option>
+                        <option value="dddd, MMMM D, YYYY">Tuesday, March 25, 2014</option>
+                      </select>
                     </div>
-                    <div class="ui-backdrop-option-meta">
-                      <span id="lblUiBackdropOff" class="ui-backdrop-option-title">Grey Background Only</span>
-                      <span id="descUiBackdropOff" class="ui-backdrop-option-desc">Clean solid surface without artwork</span>
+                    <div class="field datetime-relative-field">
+                      <label id="lblDtRelativeDates" for="dtShowRelativeChk">Relative Dates</label>
+                      <label class="chk-row">
+                        <input type="checkbox" id="dtShowRelativeChk" onchange="onDateTimeInputChange()" />
+                        <span id="dtShowRelativeDesc">Show Today / Yesterday / Tomorrow when within ±1 day</span>
+                      </label>
                     </div>
-                  </button>
+                  </div>
+                  <p id="dtTimezoneNote" class="automate-inline-note">Backend Quiet Hours and adaptive schedules automatically use the selected IANA timezone.</p>
                 </div>
 
-                <div class="ui-backdrop-footer">
-                  <button type="button" id="btnUiRefreshBackdrop" class="sm" onclick="cycleHeroBackdrop()">Refresh Backdrop Now</button>
-                  <span id="uiBackdropActiveStatus" class="ui-backdrop-active-status"></span>
+                <div class="studio-section datetime-preview-card compact">
+                  <div class="datetime-preview-head">
+                    <span id="dtPreviewTitle" class="general-card-title">Live Preview</span>
+                    <span id="dtPreviewTzBadge" class="badge">Auto</span>
+                  </div>
+                  <div class="datetime-preview-grid">
+                    <div class="datetime-preview-item">
+                      <span id="dtPreviewShortLbl" class="datetime-preview-label">Short Date &amp; Time</span>
+                      <strong id="dtPreviewShortVal" class="datetime-preview-value">—</strong>
+                    </div>
+                    <div class="datetime-preview-item">
+                      <span id="dtPreviewLongLbl" class="datetime-preview-label">Long Date</span>
+                      <strong id="dtPreviewLongVal" class="datetime-preview-value">—</strong>
+                    </div>
+                    <div class="datetime-preview-item">
+                      <span id="dtPreviewQuietLbl" class="datetime-preview-label">Quiet Hours Sample</span>
+                      <strong id="dtPreviewQuietVal" class="datetime-preview-value">—</strong>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -903,16 +851,35 @@
             <div class="automate-panel-header">
               <div class="master-panel-head">
                 <h3 id="providersPanelTitle">Providers</h3>
-                <p id="providersPanelSub" class="master-panel-sub">Configure Telegram communication, metadata, and backdrop providers for Nexus.</p>
+                <p id="providersPanelSub" class="master-panel-sub">Operational credential health, Telegram communication, metadata, and backdrop providers for Nexus.</p>
               </div>
               <div id="providersSubNav" class="automate-subnav" role="tablist">
-                <button type="button" id="providerSubTabTelegram" class="automate-subtab active" role="tab" aria-selected="true" data-provider-tab="telegram" onclick="switchProviderSubTab('telegram')">Telegram</button>
+                <button type="button" id="providerSubTabStatus" class="automate-subtab active" role="tab" aria-selected="true" data-provider-tab="status" onclick="switchProviderSubTab('status')">Status</button>
+                <button type="button" id="providerSubTabTelegram" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="telegram" onclick="switchProviderSubTab('telegram')">Telegram</button>
                 <button type="button" id="providerSubTabTmdb" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="tmdb" onclick="switchProviderSubTab('tmdb')">TMDb</button>
                 <button type="button" id="providerSubTabMdblist" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="mdblist" onclick="switchProviderSubTab('mdblist')">MDBList</button>
               </div>
             </div>
 
-            <div id="providerPaneTelegram" class="provider-subpane" data-provider-pane="telegram" role="tabpanel">
+            <div id="providerPaneStatus" class="provider-subpane" data-provider-pane="status" role="tabpanel">
+              <div id="statusSummaryBanner" class="status-summary-banner ok">
+                <div class="status-summary-main">
+                  <span id="statusSummaryIcon" class="status-summary-icon" aria-hidden="true"></span>
+                  <span id="statusSummaryText" class="status-summary-text"></span>
+                </div>
+                <button type="button" id="btnValidateAllCredentials" class="sm primary status-validate-btn" onclick="validateAllCredentialsFromStatus()">Validate all credentials</button>
+              </div>
+
+              <div class="studio-section status-section-card">
+                <h4 id="statusRequiredHeading" class="status-section-title">Required Credentials</h4>
+                <div id="statusRequiredList" class="status-cred-list"></div>
+                <div class="status-section-divider" role="separator"></div>
+                <h4 id="statusOptionalHeading" class="status-section-title">Optional Credentials</h4>
+                <div id="statusOptionalList" class="status-cred-list"></div>
+              </div>
+            </div>
+
+            <div id="providerPaneTelegram" class="provider-subpane hidden" data-provider-pane="telegram" role="tabpanel">
               <div class="provider-subpane-head">
                 <div class="tg-head-row">
                   <div>
@@ -1088,7 +1055,6 @@
                 <button type="button" id="automateSubTabLists" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('lists')">Lists</button>
                 <button type="button" id="automateSubTabServers" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('servers')">Servers</button>
                 <button type="button" id="automateSubTabHistory" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('history')">History</button>
-                <button type="button" id="automateSubTabLab" class="automate-subtab hidden" role="tab" aria-selected="false" onclick="switchAutomateSubTab('lab')">Test Lab</button>
               </div>
             </div>
 
@@ -1404,98 +1370,10 @@
                   <button type="button" id="histFilterDownloads" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('downloads')">Downloads</button>
                   <button type="button" id="histFilterCleanup" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('cleanup')">Cleanup &amp; Deletions</button>
                   <button type="button" id="histFilterSystem" class="sm automate-hist-pill" onclick="setAutomateHistoryFilter('system')">System &amp; Quiet Hours</button>
-                  <button type="button" id="histFilterLab" class="sm automate-hist-pill hidden" onclick="setAutomateHistoryFilter('simulated')">Simulated</button>
                 </div>
                 <button type="button" id="btnRefreshHistory" class="sm" onclick="refreshAutomateHistoryTab()">Refresh</button>
               </div>
               <div id="automateHistoryTableWrap" class="automate-history-table-wrap"></div>
-            </div>
-
-            <div id="automateLabPane" class="automate-subpane hidden">
-              <div id="automateDryRunCard" class="studio-section general-setting-card automate-dryrun-card hidden">
-                <div class="general-card-row">
-                  <div class="general-card-copy">
-                    <div class="general-card-title-row">
-                      <span id="automateDryRunTitle" class="general-card-title">Automate Dry Run</span>
-                      <span id="automateDryRunBadge" class="badge general-status-badge warn">Dry Run ON</span>
-                    </div>
-                    <p id="automateDryRunDesc" class="general-card-desc">When ON, Nexus runs the full candidate filter and performs real read-only Radarr metadata lookups (/api/v3/movie/lookup), then simulates POST /api/v3/movie with full payload logging in Debug Logs without creating actual downloads or consuming daily quotas.</p>
-                  </div>
-                  <button type="button" id="swAutomateDryRun" role="switch" aria-checked="true" class="silo-switch on" onclick="toggleAutomateDryRun()" aria-labelledby="automateDryRunTitle"></button>
-                </div>
-              </div>
-
-              <div id="automateDisableGlobalCard" class="automate-beta-debug-box hidden">
-                <label class="chk-row automate-beta-chk">
-                  <input type="checkbox" id="chkDisableGlobalQuota" onchange="toggleDisableGlobalQuota(this.checked)" />
-                  <span id="lblDisableGlobalQuota" class="automate-beta-label">Disable Global Quota</span>
-                  <span class="badge beta-debug-pill">BETA</span>
-                </label>
-                <p id="descDisableGlobalQuota" class="automate-beta-desc">Beta/Debug override: bypasses the Global Master Quota ceiling across lists so only per-list daily limits apply.</p>
-              </div>
-
-              <div class="automate-lab-grid">
-                <div class="studio-section automate-server-card">
-                  <div class="beta-delete-head">
-                    <span class="badge beta-debug-pill">BETA / DEBUG</span>
-                    <h4 id="labClockTitle" class="automate-server-title">Virtual Clock</h4>
-                  </div>
-                  <p id="labClockDesc" class="automate-server-sub">Shift Nexus Automate time to test 24h quotas, Quiet Hours, grace periods, and Watchdog expiration.</p>
-                  <div class="automate-toolbar-left">
-                    <span id="labVirtualNowText" class="badge">—</span>
-                    <span id="labClockOffsetBadge" class="badge">Offset: 0s</span>
-                  </div>
-                  <div class="automate-lab-clock-row">
-                    <button type="button" id="btnLabClockPlus1h" class="sm" onclick="labShiftClock('add', 3600)">+1h</button>
-                    <button type="button" id="btnLabClockPlus6h" class="sm" onclick="labShiftClock('add', 21600)">+6h</button>
-                    <button type="button" id="btnLabClockPlus24h" class="sm" onclick="labShiftClock('add', 86400)">+24h</button>
-                    <button type="button" id="btnLabClockPlus7d" class="sm" onclick="labShiftClock('add', 604800)">+7d</button>
-                    <button type="button" id="btnLabClockReset" class="sm primary" onclick="labShiftClock('reset', 0)">Reset Clock</button>
-                  </div>
-                </div>
-
-                <div class="studio-section automate-server-card">
-                  <div class="beta-delete-head">
-                    <span class="badge beta-debug-pill">BETA / DEBUG</span>
-                    <h4 id="labSimTitle" class="automate-server-title">Scenario Simulator</h4>
-                  </div>
-                  <div class="field">
-                    <label id="lblLabSimList" for="labSimListSelect">Target list</label>
-                    <select id="labSimListSelect" class="full-width"></select>
-                  </div>
-                  <div class="automate-lab-sim-buttons">
-                    <button type="button" id="btnLabSimZeroReleases" class="sm" onclick="labSimulate('zero_releases')">0 Releases (Fill-Up)</button>
-                    <button type="button" id="btnLabSimSabFail" class="sm" onclick="labSimulate('sabnzbd_fail')">SABnzbd Fail</button>
-                    <button type="button" id="btnLabSimUnmatched" class="sm" onclick="labSimulate('complete_unmatched')">Unmatched Local</button>
-                    <button type="button" id="btnLabSimMarkWatched" class="sm" onclick="labSimulate('mark_watched')">Mark Watched</button>
-                    <button type="button" id="btnLabSimFastForward" class="sm" onclick="labSimulate('fast_forward_grace')">Fast-Forward Grace</button>
-                    <button type="button" id="btnLabRunWatchdog" class="sm primary" onclick="labRunWatchdogNow()">Run Watchdog Now</button>
-                    <button type="button" id="btnLabClearSimulated" class="sm" onclick="labClearSimulatedData()">Clear Simulated Data</button>
-                  </div>
-                  <p id="labSimResultText" class="automate-inline-note"></p>
-                </div>
-              </div>
-
-              <div class="studio-section automate-server-card" style="margin-top:14px;">
-                <div class="beta-delete-head">
-                  <span class="badge beta-debug-pill">BETA / DEBUG</span>
-                  <h4 id="labCleanupTitle" class="automate-server-title">Unified Nexus Automate Cleanup</h4>
-                </div>
-                <p id="labCleanupDesc" class="automate-server-sub">Safely delete verified <code>nexus-automate</code> titles from Radarr disk, wait for Silo indexing removal, and reset quotas and statuses.</p>
-                <div class="automate-lab-clock-row">
-                  <select id="labDeleteListSelect"></select>
-                  <button type="button" id="btnLabDeleteList" class="sm btn-beta-delete" onclick="openBetaDeleteFromLab()">Delete Selected List Tagged</button>
-                  <button type="button" id="btnLabDeleteAll" class="sm danger" onclick="openBetaDeleteAllTaggedModal()">Delete ALL Tagged Titles</button>
-                </div>
-              </div>
-
-              <div class="studio-section automate-server-card" style="margin-top:14px;">
-                <div class="automate-server-head">
-                  <h4 id="labLogsTitle" class="automate-server-title">Automate &amp; Watchdog Log Stream</h4>
-                  <button type="button" id="btnLabRefreshLogs" class="sm" onclick="loadLabLogs()">Refresh Logs</button>
-                </div>
-                <div id="labLogsWrap" class="automate-lab-logs"></div>
-              </div>
             </div>
           </div>
 
@@ -1506,12 +1384,13 @@
                   <h3 id="nexusTalkPanelTitle">Nexus Talk</h3>
                   <span id="ntSetupBadge" class="badge">Telegram not connected</span>
                 </div>
-                <p id="nexusTalkPanelSub" class="master-panel-sub">Configure up to 10 Radarr download presets, /justdownload defaults, notification quiet/silent behavior, and supported share providers.</p>
+                <p id="nexusTalkPanelSub" class="master-panel-sub">Configure up to 10 Radarr download presets, /express defaults, notification quiet/silent behavior, and supported share providers.</p>
               </div>
               <div id="ntSubNav" class="automate-subnav" role="tablist">
                 <button type="button" id="ntSubTabPresets" class="automate-subtab active" role="tab" aria-selected="true" data-nt-tab="presets" onclick="switchNexusTalkSubTab('presets')">Presets</button>
                 <button type="button" id="ntSubTabNotifications" class="automate-subtab" role="tab" aria-selected="false" data-nt-tab="notifications" onclick="switchNexusTalkSubTab('notifications')">Notifications &amp; Delivery</button>
                 <button type="button" id="ntSubTabProviders" class="automate-subtab" role="tab" aria-selected="false" data-nt-tab="providers" onclick="switchNexusTalkSubTab('providers')">Share Providers</button>
+                <button type="button" id="ntSubTabHistory" class="automate-subtab" role="tab" aria-selected="false" data-nt-tab="history" onclick="switchNexusTalkSubTab('history')">History</button>
               </div>
             </div>
 
@@ -1581,10 +1460,10 @@
 
                 <div class="nt-justdownload-row">
                   <div class="field">
-                    <label id="lblNtJustDownloadDefault" for="ntJustDownloadDefaultSelect">/justdownload Default Preset</label>
+                    <label id="lblNtJustDownloadDefault" for="ntJustDownloadDefaultSelect">/express Default Preset</label>
                     <select id="ntJustDownloadDefaultSelect" class="full-width" onchange="saveNexusTalkDefaultPreset(this.value)"></select>
                   </div>
-                  <p id="ntJustDownloadDefaultHint" class="automate-inline-note">Used immediately by <code>/justdownload</code> with zero follow-up prompts.</p>
+                  <p id="ntJustDownloadDefaultHint" class="automate-inline-note">Used immediately by <code>/express</code> with zero follow-up prompts.</p>
                 </div>
               </div>
             </div>
@@ -1634,83 +1513,86 @@
                 <div id="ntProvidersList" class="nt-providers-grid"></div>
               </div>
             </div>
+
+            <div id="ntPaneHistory" class="nt-subpane hidden" data-nt-pane="history" role="tabpanel">
+              <div class="automate-history-toolbar">
+                <div class="automate-history-filters">
+                  <button type="button" id="ntHistFilterAll" class="sm automate-hist-pill active" onclick="setNexusTalkHistoryFilter('all')">All</button>
+                  <button type="button" id="ntHistFilterOrders" class="sm automate-hist-pill" onclick="setNexusTalkHistoryFilter('orders')">Orders</button>
+                  <button type="button" id="ntHistFilterDeliveries" class="sm automate-hist-pill" onclick="setNexusTalkHistoryFilter('deliveries')">Deliveries</button>
+                  <button type="button" id="ntHistFilterKeepDelete" class="sm automate-hist-pill" onclick="setNexusTalkHistoryFilter('keep_delete')">Keep / Delete</button>
+                  <button type="button" id="ntHistFilterCommands" class="sm automate-hist-pill" onclick="setNexusTalkHistoryFilter('commands')">Commands</button>
+                </div>
+                <button type="button" id="btnNtRefreshHistory" class="sm" onclick="refreshNexusTalkHistoryTab()">Refresh</button>
+              </div>
+              <div id="ntHistoryTableWrap" class="automate-history-table-wrap"></div>
+            </div>
           </div>
 
           <div id="masterPanelScheduler" class="master-panel master-scroll-panel hidden">
-            <div class="master-panel-head">
-              <h3 id="schedulerPanelTitle">Scheduler</h3>
-              <p id="schedulerPanelSub" class="master-panel-sub">Configure Nexus's internal background sync schedule.</p>
-            </div>
-
-            <div id="schedulerTakeoverBanner" class="automate-takeover-banner hidden">
-              <span class="automate-takeover-icon" aria-hidden="true">⚡</span>
-              <div id="schedulerTakeoverText" class="automate-takeover-text">Nexus Automate has taken over scheduling and orchestrates all list syncs internally.</div>
-            </div>
-
-            <div id="schedulerControlsCard" class="studio-section scheduler-card">
-              <div class="scheduler-card-head">
-                <div>
-                  <h4 id="schedulerCardTitle" class="general-card-title">List Sync Scheduler</h4>
-                  <p id="schedulerCardDesc" class="general-card-desc">Controls how often Nexus runs a full MDBList &amp; Silo collection sync automatically.</p>
-                </div>
-                <span id="schedulerStatusBadge" class="badge">Every hour</span>
-              </div>
-
-              <div class="scheduler-controls-grid">
-                <div class="field">
-                  <label id="lblSchedulerInterval" for="schedulerIntervalSelect">Sync interval</label>
-                  <select id="schedulerIntervalSelect" class="full-width" onchange="updateSchedule(Number(this.value))"></select>
-                </div>
-                <div class="scheduler-meta-box">
-                  <div class="scheduler-meta-line">
-                    <span id="lblSchedulerNextRun" class="scheduler-meta-label">Next scheduled run:</span>
-                    <strong id="schedulerNextRunText">—</strong>
-                  </div>
-                  <div class="scheduler-meta-line">
-                    <span id="lblSchedulerLastRun" class="scheduler-meta-label">Last full sync:</span>
-                    <span id="schedulerLastRunText">—</span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="scheduler-actions-row">
-                <button type="button" id="btnSchedulerSyncNow" class="sm primary" onclick="triggerManualSyncFromScheduler()">Run full sync now</button>
-              </div>
-            </div>
-          </div>
-
-          <div id="masterPanelStatus" class="master-panel master-scroll-panel hidden">
-            <div class="master-panel-head">
-              <h3 id="statusPanelTitle">Status</h3>
-              <p id="statusPanelSub" class="master-panel-sub">Operational health of credentials configured in Nexus Plugin Settings.</p>
-            </div>
-
-            <div id="statusSummaryBanner" class="status-summary-banner ok">
-              <div class="status-summary-main">
-                <span id="statusSummaryIcon" class="status-summary-icon" aria-hidden="true"></span>
-                <span id="statusSummaryText" class="status-summary-text"></span>
-              </div>
-              <button type="button" id="btnValidateAllCredentials" class="sm primary status-validate-btn" onclick="validateAllCredentialsFromStatus()">Validate all credentials</button>
-            </div>
-
-            <div class="studio-section status-section-card">
-              <h4 id="statusRequiredHeading" class="status-section-title">Required Credentials</h4>
-              <div id="statusRequiredList" class="status-cred-list"></div>
-              <div class="status-section-divider" role="separator"></div>
-              <h4 id="statusOptionalHeading" class="status-section-title">Optional Credentials</h4>
-              <div id="statusOptionalList" class="status-cred-list"></div>
-            </div>
-          </div>
-
-          <div id="masterPanelStatistics" class="master-panel master-scroll-panel hidden">
             <div class="automate-panel-header">
               <div class="master-panel-head">
-                <h3 id="statsPanelTitle">Statistics</h3>
-                <p id="statsPanelSub" class="master-panel-sub">Real Nexus Automate execution, watch-through, cleanup, and per-list performance metrics.</p>
+                <h3 id="schedulerPanelTitle">Scheduler</h3>
+                <p id="schedulerPanelSub" class="master-panel-sub">Configure background sync cadence, inspect cross-module SQLite statistics, and export diagnostic audit logs.</p>
               </div>
-              <div id="statsPanelWindowTabs" class="automate-subnav" role="tablist"></div>
+              <div id="schedulerSubNav" class="automate-subnav" role="tablist">
+                <button type="button" id="schedulerSubTabConfig" class="automate-subtab active" role="tab" aria-selected="true" data-scheduler-tab="config" onclick="switchSchedulerSubTab('config')">Config</button>
+                <button type="button" id="schedulerSubTabStatistics" class="automate-subtab" role="tab" aria-selected="false" data-scheduler-tab="statistics" onclick="switchSchedulerSubTab('statistics')">Statistics</button>
+              </div>
             </div>
-            <div id="masterStatisticsBody"></div>
+
+            <div id="schedulerPaneConfig" class="scheduler-subpane" data-scheduler-pane="config" role="tabpanel">
+              <div id="schedulerTakeoverBanner" class="automate-takeover-banner hidden">
+                <span class="automate-takeover-icon" aria-hidden="true">⚡</span>
+                <div id="schedulerTakeoverText" class="automate-takeover-text">Nexus Automate has taken over scheduling and orchestrates all list syncs internally.</div>
+              </div>
+
+              <div id="schedulerControlsCard" class="studio-section scheduler-card">
+                <div class="scheduler-card-head">
+                  <div>
+                    <h4 id="schedulerCardTitle" class="general-card-title">List Sync Scheduler</h4>
+                    <p id="schedulerCardDesc" class="general-card-desc">Controls how often Nexus runs a full MDBList &amp; Silo collection sync automatically.</p>
+                  </div>
+                  <span id="schedulerStatusBadge" class="badge">Every hour</span>
+                </div>
+
+                <div class="scheduler-controls-grid">
+                  <div class="field">
+                    <label id="lblSchedulerInterval" for="schedulerIntervalSelect">Sync interval</label>
+                    <select id="schedulerIntervalSelect" class="full-width" onchange="updateSchedule(Number(this.value))"></select>
+                  </div>
+                  <div class="scheduler-meta-box">
+                    <div class="scheduler-meta-line">
+                      <span id="lblSchedulerNextRun" class="scheduler-meta-label">Next scheduled run:</span>
+                      <strong id="schedulerNextRunText">—</strong>
+                    </div>
+                    <div class="scheduler-meta-line">
+                      <span id="lblSchedulerLastRun" class="scheduler-meta-label">Last full sync:</span>
+                      <span id="schedulerLastRunText">—</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="scheduler-actions-row">
+                  <button type="button" id="btnSchedulerSyncNow" class="sm primary" onclick="triggerManualSyncFromScheduler()">Run full sync now</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="schedulerPaneStatistics" class="scheduler-subpane hidden" data-scheduler-pane="statistics" role="tabpanel">
+              <div class="stats-controls-header">
+                <div class="stats-filter-bars">
+                  <div id="statsPanelModuleTabs" class="automate-history-filters" role="group" aria-label="Module filter"></div>
+                  <div id="statsPanelWindowTabs" class="automate-history-filters" role="group" aria-label="Time window"></div>
+                </div>
+                <div class="stats-audit-bar">
+                  <select id="auditExportModuleSelect" class="sm stats-audit-select" aria-label="Audit log module"></select>
+                  <button type="button" id="btnExportAudit24h" class="sm" onclick="downloadAuditLog('24h')">Export 24h .log</button>
+                  <button type="button" id="btnExportAudit48h" class="sm" onclick="downloadAuditLog('48h')">Export 48h .log</button>
+                </div>
+              </div>
+              <div id="masterStatisticsBody"></div>
+            </div>
           </div>
 
           <div id="masterPanelLogs" class="master-panel master-logs-panel hidden">
@@ -1746,20 +1628,24 @@
           </div>
 
           <div id="masterPanelWhatsNew" class="master-panel master-scroll-panel hidden">
-            <div class="master-panel-head whatsnew-panel-head">
-              <div class="release-notes-title-row">
-                <h3 id="whatsNewTitle">Release notes</h3>
-                <span id="whatsNewVersionBadge" class="badge">v1.6.0-beta.4</span>
+            <div class="automate-panel-header">
+              <div class="master-panel-head whatsnew-panel-head">
+                <div class="release-notes-title-row">
+                  <h3 id="whatsNewTitle">Release notes</h3>
+                  <span id="whatsNewVersionBadge" class="badge">v1.6.0-beta.5</span>
+                </div>
+                <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
               </div>
-              <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
             </div>
             <div id="whatsNewBody" class="release-notes-body settings-release-notes-body"></div>
           </div>
 
           <div id="masterPanelGithub" class="master-panel master-github-panel hidden">
-            <div class="master-panel-head">
-              <h3 id="githubPanelTitle">GitHub &amp; Issues</h3>
-              <p id="githubPanelSub" class="master-panel-sub">Report bugs, request features, or copy anonymized diagnostics (strictly credential-free).</p>
+            <div class="automate-panel-header">
+              <div class="master-panel-head">
+                <h3 id="githubPanelTitle">GitHub &amp; Issues</h3>
+                <p id="githubPanelSub" class="master-panel-sub">Report bugs, request features, or copy anonymized diagnostics (strictly credential-free).</p>
+              </div>
             </div>
 
             <div class="studio-section github-links-card">
@@ -1810,8 +1696,8 @@
                 </div>
                 <div class="about-brand-meta">
                   <div class="about-title-line">
-                    <strong id="aboutBrandTitle">Nexus — Sync &amp; Automate for Silo Server</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.6.0-beta.4</span>
+                    <strong id="aboutBrandTitle">Nexus — Automate for Silo</strong>
+                    <span id="aboutVersionBadge" class="badge">v1.6.0-beta.5</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>
@@ -1874,7 +1760,7 @@
     <div class="modal-box poster-studio-box" role="dialog" aria-modal="true" aria-labelledby="posterModalTitle">
       <div class="modal-head">
         <div>
-          <h2 id="posterModalTitle">Poster Designer</h2>
+          <h2 id="posterModalTitle">Nexus Poster</h2>
           <p id="posterModalSub"></p>
         </div>
         <div class="modal-head-actions">
@@ -2201,14 +2087,6 @@
             <button type="button" id="btnAutoSetupPreview" class="sm" onclick="openCandidatePreviewForActiveSetup()">Preview Next 5</button>
             <button type="button" id="btnAutoSetupFinish" class="sm primary hidden" onclick="finishAutomateSetupModal()">Finish Setup</button>
           </div>
-        </div>
-
-        <div id="autoSetupBetaActions" class="automate-beta-actions hidden">
-          <div class="automate-beta-actions-left">
-            <span class="badge beta-debug-pill">BETA / DEBUG</span>
-            <span id="lblAutoSetupBetaHint">Safely delete verified nexus-automate titles for this list from Radarr disk and reset quotas.</span>
-          </div>
-          <button type="button" id="btnAutoSetupBetaDelete" class="sm btn-beta-delete" onclick="openBetaDeleteFromSetupModal()">Delete Nexus Automate Titles</button>
         </div>
       </div>
     </div>

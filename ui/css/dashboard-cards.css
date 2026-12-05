@@ -975,7 +975,7 @@ html.light .badge.likes {
 }
 
 
-/* Front-Page Unified Status Section (MDBList Sync + MDBList Automate) */
+/* Front-Page Unified Status Section (Nexus Sync + Nexus Talk top row, Nexus Automate full bottom row) */
 .front-status-section {
   margin-bottom: 16px;
 }
@@ -1003,10 +1003,58 @@ html.light .badge.likes {
   color: var(--muted-foreground);
 }
 
+.front-status-stats-btn {
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.front-status-stats-btn:hover {
+  color: var(--foreground);
+  border-color: var(--primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
 .front-status-subsections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: stretch;
+}
+
+@media (max-width: 760px) {
+  .front-status-subsections {
+    grid-template-columns: 1fr;
+  }
+}
+
+.front-status-automate-row {
+  grid-column: 1 / -1;
+}
+
+.front-nt-progress-wrap {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
+}
+
+.front-nt-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--foreground);
+}
+
+.front-nt-meta {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
 }
 
 .front-status-subcard {

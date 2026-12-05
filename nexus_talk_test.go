@@ -498,7 +498,10 @@ func TestNexusTalkFlows_WatchlistJustDownloadPresetCustomProfileAndSofaControl(t
 				case path == "/api/v3/customformat":
 					return jsonResponse(200, []any{}), nil
 				case path == "/api/v3/tag" && r.Method == http.MethodGet:
-					return jsonResponse(200, []arrTagRecord{{ID: 7, Label: AutomateTagLabel}}), nil
+					return jsonResponse(200, []arrTagRecord{
+						{ID: 7, Label: AutomateTagLabel},
+						{ID: 8, Label: NexusTalkTagLabel},
+					}), nil
 				case path == "/api/v3/movie/lookup/tmdb" || path == "/api/v3/movie/lookup":
 					return jsonResponse(200, radarrLookupMovie{
 						Title:  "Vertigo",
@@ -594,12 +597,12 @@ func TestNexusTalkFlows_WatchlistJustDownloadPresetCustomProfileAndSofaControl(t
 		t.Fatalf("expected custom profile 'Nexus Talk - UHD' created, got %+v", p2)
 	}
 
-	// Set p2 as /justdownload default
+	// Set p2 as /express default
 	app.mu.Lock()
 	app.state.NexusTalk.DefaultPresetID = p2.ID
 	app.mu.Unlock()
 
-	// 2. Share IMDb link -> sends preview card with [/download], [/justdownload], [/watchlist]
+	// 2. Share IMDb link -> sends preview card with [/download], [/express], [/watchlist]
 	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{
 		MessageID: 100,
 		Chat:      TelegramChat{ID: 1001, Type: "private"},
@@ -609,6 +612,12 @@ func TestNexusTalkFlows_WatchlistJustDownloadPresetCustomProfileAndSofaControl(t
 		t.Fatalf("expected 1 pending request, got %d", len(app.state.NexusTalk.PendingRequests))
 	}
 	reqID := app.state.NexusTalk.PendingRequests[0].ID
+	if !strings.Contains(nexusTalkText("en", "btn_express"), "/express") {
+		t.Fatalf("expected btn_express to render /express")
+	}
+	if !strings.Contains(nexusTalkText("en", "help_text"), "/express") || strings.Contains(nexusTalkText("en", "help_text"), "/justdownload") {
+		t.Fatalf("expected help_text to advertise /express rather than /justdownload")
+	}
 
 	// 3. Test /watchlist action (must NOT order in Radarr)
 	app.handleTelegramCallbackQuery(ctx, &TelegramCallbackQuery{
@@ -644,15 +653,27 @@ func TestNexusTalkFlows_WatchlistJustDownloadPresetCustomProfileAndSofaControl(t
 		t.Fatalf("expected Radarr order with preset 1, got %+v", addedRadarrMovies)
 	}
 
-	// 5. Test /justdownload <link> immediately uses p2 ("Nexus Talk - UHD") with zero prompts
+	// 5. Test /express <link> immediately uses p2 ("Nexus Talk - UHD") with zero prompts (and silent /justdownload alias compatibility)
 	radarrMovies = nil
 	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{
 		MessageID: 103,
 		Chat:      TelegramChat{ID: 1001, Type: "private"},
-		Text:      "/justdownload https://www.themoviedb.org/movie/426-vertigo",
+		Text:      "/express https://www.themoviedb.org/movie/426-vertigo",
 	})
 	if len(addedRadarrMovies) != 2 || addedRadarrMovies[1].QualityProfileID != p2.RadarrProfileID || addedRadarrMovies[1].RootFolderPath != "/movies-uhd" {
-		t.Fatalf("expected /justdownload order with UHD preset, got %+v", addedRadarrMovies)
+		t.Fatalf("expected /express order with UHD preset, got %+v", addedRadarrMovies)
+	}
+	// Legacy /justdownload command alias still resolves cleanly
+	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{
+		MessageID: 1103,
+		Chat:      TelegramChat{ID: 1001, Type: "private"},
+		Text:      "/justdownload",
+	})
+	app.mu.RLock()
+	promptModeAlias := app.state.NexusTalk.ChatPromptModes["1001"]
+	app.mu.RUnlock()
+	if promptModeAlias != "express" {
+		t.Fatalf("expected bare /justdownload alias to activate express prompt mode, got %q", promptModeAlias)
 	}
 
 	// 6. Test ETA calculation + delivered poster card + swipe-reply "keep" + [Delete]
@@ -1223,11 +1244,7 @@ func TestManifestRoutesMatchServeMux(t *testing.T) {
 		case "GET /locales/*":
 			samplePaths = []string{"/locales/en.json"}
 		case "GET /api/automate/lists/*":
-			samplePaths = []string{"/api/automate/lists/1/preview", "/api/automate/lists/1/tagged-movies"}
-		case "POST /api/automate/lists/*":
-			samplePaths = []string{"/api/automate/lists/1/delete-tagged"}
-		case "POST /api/automate/lab/*":
-			samplePaths = []string{"/api/automate/lab/clock", "/api/automate/lab/simulate"}
+			samplePaths = []string{"/api/automate/lists/1/preview"}
 		default:
 			sp := cr.Path
 			sp = strings.ReplaceAll(sp, "{list_id}", "1")

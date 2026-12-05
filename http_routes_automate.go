@@ -100,21 +100,16 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			GracePeriodMinutes *int    `json:"grace_period_minutes"`
 		}
 		var body struct {
-			Radarr             *arrConfigPatch     `json:"radarr"`
-			Sonarr             *arrConfigPatch     `json:"sonarr"`
-			AutomateDryRun     *bool               `json:"automate_dry_run"`
-			DisableGlobalQuota *bool               `json:"disable_global_quota"`
-			AutomateConfig     *globalConfigPatch  `json:"automate_config"`
-			AutomateWatched    *watchedConfigPatch `json:"automate_watched"`
+			Radarr          *arrConfigPatch     `json:"radarr"`
+			Sonarr          *arrConfigPatch     `json:"sonarr"`
+			AutomateConfig  *globalConfigPatch  `json:"automate_config"`
+			AutomateWatched *watchedConfigPatch `json:"automate_watched"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		isPrerelease := a.isPrereleaseBuild()
 		a.mu.Lock()
-		prevAutoDryRun := a.isAutomateDryRunLocked()
-		prevDisableGlobal := a.isDisableGlobalQuotaLocked()
 		radConnChanged := applyArrPatch("radarr", &a.state.Radarr, body.Radarr)
 		sonConnChanged := applyArrPatch("sonarr", &a.state.Sonarr, body.Sonarr)
 		if body.AutomateConfig != nil {
@@ -211,14 +206,6 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			}
 			a.state.AutomateWatched = normalizeAutomateWatchedSettings(ws)
 		}
-		if body.AutomateDryRun != nil {
-			a.state.AutomateDryRun = boolPtr(*body.AutomateDryRun)
-		}
-		if body.DisableGlobalQuota != nil {
-			a.state.DisableGlobalQuota = *body.DisableGlobalQuota
-		}
-		autoDryRunVal := a.effectiveAutomateDryRunLocked()
-		disableGlobalVal := a.effectiveDisableGlobalQuotaLocked()
 		a.cacheEpoch++
 		rawState, err := a.serializeStateLocked()
 		radCfg := a.state.Radarr
@@ -244,25 +231,16 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 		if body.AutomateWatched != nil || (body.AutomateConfig != nil && (body.AutomateConfig.MinKeepDays != nil || body.AutomateConfig.UnwatchedExpireDays != nil)) {
 			a.wakeWatchedMonitor()
 		}
-		if prevAutoDryRun != autoDryRunVal {
-			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Dry Run set to %v", autoDryRunVal), "")
-		}
-		if prevDisableGlobal != disableGlobalVal {
-			a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Automate Disable Global Quota set to %v", disableGlobalVal), "")
-		}
 		if body.Radarr != nil || body.Sonarr != nil || body.AutomateConfig != nil || body.AutomateWatched != nil {
 			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, pause=%v, settle=%dm, watched=%s/%dm)", radCfg.Enabled, sonCfg.Enabled, savedAutoCfg.PauseEnabled, savedAutoCfg.SettleMinutes, savedWatched.Mode, savedWatched.GracePeriodMinutes), "")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":                   true,
-			"radarr":               toPublicArrConfigForKind("radarr", radCfg, a.getArrProbeResult("radarr")),
-			"sonarr":               toPublicArrConfigForKind("sonarr", sonCfg, a.getArrProbeResult("sonarr")),
-			"automate_config":      savedAutoCfg,
-			"automate_watched":     savedWatched,
-			"is_prerelease":        isPrerelease,
-			"automate_dry_run":      autoDryRunVal,
-			"disable_global_quota":  disableGlobalVal,
+			"ok":                    true,
+			"radarr":                toPublicArrConfigForKind("radarr", radCfg, a.getArrProbeResult("radarr")),
+			"sonarr":                toPublicArrConfigForKind("sonarr", sonCfg, a.getArrProbeResult("sonarr")),
+			"automate_config":       savedAutoCfg,
+			"automate_watched":      savedWatched,
 			"automate_job_forecast": forecast,
 		})
 	})
@@ -406,7 +384,6 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			"ok":                true,
 			"summary":           summary,
 			"last_automate_run": summary,
-			"automate_dry_run":  summary.DryRun,
 			"notice":            summary.Notice,
 		})
 	})
@@ -656,166 +633,5 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			"ok":     true,
 			"report": report,
 		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lab/clock", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		var body struct {
-			Action       string `json:"action"`
-			DeltaSeconds int64  `json:"delta_seconds"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		offset, vNow, err := a.LabShiftClock(body.Action, body.DeltaSeconds)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusForbidden)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":                   true,
-			"lab_clock_offset_sec": offset,
-			"lab_virtual_now":      vNow,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lab/simulate", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		var body struct {
-			Action string `json:"action"`
-			ListID int    `json:"list_id"`
-			TMDBID int    `json:"tmdb_id"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-		defer cancel()
-		msg, err := a.LabSimulateScenario(ctx, body.Action, body.ListID, body.TMDBID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":      true,
-			"message": msg,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lab/delete-all-tagged", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-		defer cancel()
-		deleted, err := a.DeleteAllTaggedMovies(ctx)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if deleted == nil {
-			deleted = []AutomateTaggedMovie{}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":            true,
-			"deleted_count": len(deleted),
-			"deleted":       deleted,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lab/clear-simulated", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		ordersPurged, histPurged, err := a.ClearSimulatedAutomateData()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":             true,
-			"orders_purged":  ordersPurged,
-			"history_purged": histPurged,
-		})
-	})
-
-	mux.HandleFunc("GET /api/automate/lists/{list_id}/tagged-movies", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
-		if err != nil || listID == 0 {
-			http.Error(w, "invalid list_id", http.StatusBadRequest)
-			return
-		}
-		movies, err := a.GetListTaggedMovies(r.Context(), listID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if movies == nil {
-			movies = []AutomateTaggedMovie{}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":      true,
-			"list_id": listID,
-			"movies":  movies,
-		})
-	})
-
-	mux.HandleFunc("POST /api/automate/lists/{list_id}/delete-tagged", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isDebugSimulateEnabled() {
-			http.Error(w, "Debug and Simulate mode is disabled", http.StatusForbidden)
-			return
-		}
-		listID, err := strconv.Atoi(strings.TrimSpace(r.PathValue("list_id")))
-		if err != nil || listID == 0 {
-			http.Error(w, "invalid list_id", http.StatusBadRequest)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-		defer cancel()
-		deleted, err := a.DeleteListTaggedMovies(ctx, listID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if deleted == nil {
-			deleted = []AutomateTaggedMovie{}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":            true,
-			"list_id":       listID,
-			"deleted_count": len(deleted),
-			"deleted":       deleted,
-		})
-	})
-
-	mux.HandleFunc("GET /api/automate/statistics", func(w http.ResponseWriter, r *http.Request) {
-		a.mu.RLock()
-		nowUTC := a.nowUTCLocked()
-		overview := a.buildAutomateStatsOverviewLocked(nowUTC)
-		a.mu.RUnlock()
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		writeJSONWithGzip(w, r, overview)
 	})
 }

@@ -387,8 +387,8 @@ function populateGradientStyleSelect(selectEl) {
 }
 
 let activeEmojiPickerPrefix = null;
-let activeMasterTab = "poster";
-let activeProviderSubTab = "telegram";
+let activeMasterTab = "general";
+let activeProviderSubTab = "status";
 const stripLoadTokens = { master: 0, studio: 0 };
 const studioAutoSaveTimers = { master: null, studio: null };
 let masterSiloRegenTimer = null;

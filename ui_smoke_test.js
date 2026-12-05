@@ -109,7 +109,7 @@ function buildHarness(pathname, options = {}) {
   };
 
   const mockState = {
-    plugin_version: "1.6.0-beta.4",
+    plugin_version: "1.6.0-beta.5",
     is_prerelease: true,
     has_tmdb_key: true,
     is_supporter: true,
@@ -136,6 +136,16 @@ function buildHarness(pathname, options = {}) {
       two_way_verified_at: "2026-12-04T20:00:00Z",
       poller_running: true,
       authorized_chats: [{ chat_id: 2002, title: "Home Sofa", username: "homeuser", type: "private" }],
+    },
+    nexus_talk_status: {
+      connected: true,
+      bot_username: "home_nexus_bot",
+      two_way_verified: true,
+      active_orders: 0,
+      last_delivery_title: "Inception",
+      last_delivery_at: "2026-12-05T10:00:00Z",
+      total_ordered: 3,
+      total_delivered: 2,
     },
     nexus_talk: {
       presets: [
@@ -181,11 +191,13 @@ function buildHarness(pathname, options = {}) {
     },
     Intl,
     URL,
+    URLSearchParams,
     Blob,
     Map,
     Set,
     Math,
     Date,
+    performance,
     Promise,
     JSON,
     console,
@@ -215,6 +227,32 @@ function buildHarness(pathname, options = {}) {
       }
       if (String(url).includes("api/arr/probe")) {
         return { ok: true, status: 200, json: async () => ({ radarr: { ok: true, quality_profiles: [{ id: 1, name: "HD-1080p" }], root_folders: [{ path: "/movies" }] } }) };
+      }
+      if (String(url).includes("api/events")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            total: 1,
+            items: [{ event_id: 1, module: "nexus_talk", category: "delivered", title: "Inception", year: 2010, list_id: -2, list_name: "Nexus Talk", summary: "Delivered Inception", timestamp: "2026-12-05T10:00:00Z" }]
+          })
+        };
+      }
+      if (String(url).includes("api/statistics")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            module: "all",
+            window: "30d",
+            windows: { "30d": { runs_count: 4, ordered_count: 3, delivered_count: 2 } },
+            lists: [],
+            quality_tiers: {},
+            recent_events: []
+          })
+        };
       }
       return { ok: true, status: 200, json: async () => ({ ok: true }) };
     },
@@ -266,16 +304,49 @@ function buildHarness(pathname, options = {}) {
   assert.strictEqual(silo.sandbox.t("masterSettingsTitle"), enLocale.masterSettingsTitle);
   assert.strictEqual(silo.sandbox.t("notFetched"), enLocale.notFetched);
 
-  // 3. Verify 3-tab Nexus Talk Settings UI, green 2-Way Verified card, and pinned golden Nexus Talk card above Watchlist.
+  // 3. Verify Phase 3 3-block Settings, complete removal of Simulate/Dry-Run/Lab,
+  // 4-tab Nexus Talk UI (incl. History), balanced Frontpage STATUS, and Scheduler -> Statistics.
+  for (const deadId of ["dryRunTopbarPill", "swGeneralDebugSimulate", "automateSubTabLab", "betaDeleteModal", "histFilterLab", "masterTabDateTime", "masterTabUiLanguage"]) {
+    assert.strictEqual(silo.elements.get(deadId), undefined, `Expected purged DOM element ${deadId} to be absent`);
+  }
+  for (const tabId of [
+    "masterTabGeneral", "masterTabInterface", "masterTabProviders", "masterTabScheduler",
+    "masterTabAutomate", "masterTabNexusTalk", "masterTabPoster",
+    "masterTabLogs", "masterTabGithub", "masterTabWhatsNew", "masterTabAbout"
+  ]) {
+    assert(silo.elements.get(tabId), `Expected 3-block Settings tab ${tabId} to exist`);
+  }
+  assert(silo.elements.get("providerSubTabStatus") && silo.elements.get("providerPaneStatus"), "Expected Providers -> Status default subtab");
+  assert(silo.elements.get("schedulerSubTabConfig") && silo.elements.get("schedulerSubTabStatistics"), "Expected Scheduler Config & Statistics subtabs");
+  assert(silo.elements.get("btnExportAudit24h") && silo.elements.get("btnExportAudit48h"), "Expected 24h & 48h audit export buttons");
+
+  // Frontpage 2-row balanced STATUS card check (Nexus Sync + Nexus Talk top row, Nexus Automate bottom row).
+  silo.sandbox.renderFrontStatusSection();
+  assert(silo.elements.get("frontStatusSyncBox").innerHTML.includes("Nexus Sync"), "Expected Nexus Sync title on frontpage status");
+  assert(silo.elements.get("frontStatusNexusTalkBox").innerHTML.includes("Inception"), "Expected Nexus Talk latest delivery on frontpage status");
+  assert(silo.elements.get("frontStatusAutomateBox").innerHTML.includes("Nexus Automate"), "Expected Nexus Automate title on frontpage status");
+  assert(silo.elements.get("btnFrontStatusStatistics").textContent.includes("Statistics"), "Expected Statistics quick-jump button on frontpage status");
+
+  silo.sandbox.applyStaticTranslations();
   silo.sandbox.renderNexusTalkPanel();
   assert(silo.elements.get("ntSubTabPresets").classList.contains("active"), "Presets tab should be default active");
-  assert(silo.elements.get("ntSubTabNotifications") && silo.elements.get("ntSubTabProviders"), "Missing Notifications or Providers tabs");
+  assert(silo.elements.get("ntPresetsList").innerHTML.includes("/express"), "Expected /express badge on default preset card");
+  assert(!silo.elements.get("ntPresetsList").innerHTML.includes("/justdownload"), "Expected /justdownload purged from preset card");
+  assert(silo.elements.get("lblNtJustDownloadDefault").textContent.includes("/express"), "Expected /express Default Preset label");
+  assert(silo.elements.get("ntJustDownloadDefaultHint").innerHTML.includes("/express"), "Expected /express hint");
+  assert(!silo.elements.get("ntJustDownloadDefaultHint").innerHTML.includes("/justdownload"), "Expected /justdownload purged from UI hint");
+  assert(
+    silo.elements.get("ntSubTabNotifications") && silo.elements.get("ntSubTabProviders") && silo.elements.get("ntSubTabHistory"),
+    "Missing Notifications, Share Providers, or History tabs"
+  );
   assert(!silo.elements.get("ntPanePresets").classList.contains("hidden"), "Presets pane should be visible by default");
   assert(silo.elements.get("ntPaneNotifications").classList.contains("hidden"), "Notifications pane should start hidden");
   silo.sandbox.switchNexusTalkSubTab("notifications");
   assert(!silo.elements.get("ntPaneNotifications").classList.contains("hidden"), "Notifications pane should become visible");
   silo.sandbox.switchNexusTalkSubTab("providers");
   assert(!silo.elements.get("ntPaneProviders").classList.contains("hidden"), "Providers pane should become visible");
+  silo.sandbox.switchNexusTalkSubTab("history");
+  assert(!silo.elements.get("ntPaneHistory").classList.contains("hidden"), "History pane should become visible");
 
   silo.sandbox.populateTelegramSettingsUI();
   const badge = silo.elements.get("tgTwoWayBadge");
@@ -290,7 +361,7 @@ function buildHarness(pathname, options = {}) {
   assert(gridHtml.includes("nt-locked-title-input") && gridHtml.includes("readonly disabled"), "Expected locked golden Nexus Talk card");
   assert(wlCardPos > ntCardPos, "Expected Nexus Talk card pinned before Watchlist");
 
-  console.log("OK: ui_smoke_test.js passed all Silo path, locale fallback, 3-tab Nexus Talk, green verification, and golden card checks.");
+  console.log("OK: ui_smoke_test.js passed all Silo path, rebrand, simulate purge, 3-block Settings, 4-tab Nexus Talk, and STATUS checks.");
 })().catch((err) => {
   console.error(err);
   process.exit(1);

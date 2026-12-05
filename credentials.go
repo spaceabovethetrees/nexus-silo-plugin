@@ -356,7 +356,7 @@ func (a *App) ValidateAllCredentials(ctx context.Context) ([]CredentialStatus, s
 	a.credRunMu.Lock()
 	defer a.credRunMu.Unlock()
 
-	trace := a.StartRunTrace("CREDENTIALS", "validate", a.isDryRunMode())
+	trace := a.StartRunTrace("CREDENTIALS", "validate")
 
 	doneCh := make(chan struct{})
 	a.credFlightMu.Lock()

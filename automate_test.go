@@ -230,23 +230,29 @@ func TestAutomateTenListCapAndPermanentMonotonicID(t *testing.T) {
 	}
 }
 
-func TestAutomatePendingSetupSkippedAndDryRunCycle(t *testing.T) {
+func TestAutomatePendingSetupSkippedAndActiveCycle(t *testing.T) {
 	var mu sync.Mutex
-	var nonGetCalls []string
+	var postCalls []string
 	var getCalls []string
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		if r.Method != http.MethodGet {
-			nonGetCalls = append(nonGetCalls, r.Method+" "+r.URL.Path)
-		} else {
+		if r.Method == http.MethodPost {
+			postCalls = append(postCalls, r.Method+" "+r.URL.Path)
+		} else if r.Method == http.MethodGet {
 			getCalls = append(getCalls, r.URL.Path)
 		}
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.URL.Path == "/api/v3/movie":
+		case r.URL.Path == "/api/v3/tag" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
+		case r.URL.Path == "/api/v3/tag" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"id":42,"label":"nexus-automate"}`))
+		case r.URL.Path == "/api/v3/movie" && r.Method == http.MethodGet:
 			_, _ = w.Write([]byte(`[{"id":1,"tmdbId":999,"monitored":true}]`))
+		case r.URL.Path == "/api/v3/movie" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"id":105,"title":"Lookup Movie","year":2024,"tmdbId":550,"monitored":true,"tags":[42]}`))
 		case r.URL.Path == "/api/v3/movie/lookup/tmdb":
 			_, _ = w.Write([]byte(`{"title":"Lookup Movie","year":2024,"tmdbId":550,"status":"released","titleSlug":"lookup-movie-550","images":[]}`))
 		case strings.HasPrefix(r.URL.Path, "/lists/201/items"):
@@ -259,7 +265,6 @@ func TestAutomatePendingSetupSkippedAndDryRunCycle(t *testing.T) {
 	})
 
 	app := newTestAppForAutomate(t)
-	app.pluginVersionOverride = "1.4.0-beta.4"
 	app.httpCli = &http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			rec := httptest.NewRecorder()
@@ -270,10 +275,8 @@ func TestAutomatePendingSetupSkippedAndDryRunCycle(t *testing.T) {
 	app.siloCli = app.httpCli
 	app.mu.Lock()
 	app.state.DebugLogging = true
-	app.state.DebugAndSimulate = true
 	app.state.MDBListAPIKey = "mdb-key-test"
 	app.state.SiloAPIKey = "silo-key-test"
-	app.state.AutomateDryRun = boolPtr(true)
 	app.state.CachedLists = []MDBListMeta{{ID: 201, Name: "Pending List", Category: "own"}}
 	app.state.Radarr = ArrServerConfig{
 		Enabled:                 true,
@@ -305,7 +308,7 @@ func TestAutomatePendingSetupSkippedAndDryRunCycle(t *testing.T) {
 		t.Fatalf("expected 0 Arr calls when only Pending setup list exists, got %d", callsAfterPending)
 	}
 
-	// Activate list 201 via PUT /api/automate/rule -> Dry Run executes strictly GET-only calls.
+	// Activate list 201 via PUT /api/automate/rule -> live Automate cycle places 1 order.
 	mux := app.buildHTTPMux()
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/automate/rule", strings.NewReader(`{"list_id":201,"automate_enabled":true,"automate_daily_limit":4}`)))
@@ -313,20 +316,17 @@ func TestAutomatePendingSetupSkippedAndDryRunCycle(t *testing.T) {
 		t.Fatalf("PUT /api/automate/rule failed: %d", rec.Code)
 	}
 
-	sumDry, err := app.RunAutomateCycle(context.Background(), "test_active")
+	sumActive, err := app.RunAutomateCycle(context.Background(), "test_active")
 	if err != nil {
 		t.Fatalf("RunAutomateCycle failed: %v", err)
 	}
-	if !sumDry.DryRun || sumDry.TotalOrdered != 1 {
-		t.Fatalf("expected DryRun=true and TotalOrdered=1, got %+v", sumDry)
+	if sumActive.TotalOrdered != 1 {
+		t.Fatalf("expected TotalOrdered=1, got %+v", sumActive)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(nonGetCalls) != 0 {
-		t.Fatalf("forbidden non-GET requests sent during Dry Run: %v", nonGetCalls)
-	}
-	if len(getCalls) == 0 {
-		t.Fatal("expected read-only GET calls when active configured list runs")
+	if len(postCalls) == 0 {
+		t.Fatal("expected POST /api/v3/movie when active configured list runs")
 	}
 }
 
@@ -581,84 +581,7 @@ func TestLiveRadarrSonarrReadOnlyFromEnvOptional(t *testing.T) {
 		sonProbe.Version, sonProbe.IndexedCount, len(sonProbe.QualityProfiles), len(sonProbe.RootFolders), sonProbe.HasNexusTag)
 }
 
-func TestAutomateBuildChannelDetectionAndDryRunDefault(t *testing.T) {
-	if !isPrereleaseVersion("1.4.0-beta.4") || !isPrereleaseVersion("1.4.0-dev") {
-		t.Fatal("expected -beta and -dev versions to detect as prerelease")
-	}
-	if isPrereleaseVersion("1.4.0") || isPrereleaseVersion("2.0.1") {
-		t.Fatal("expected stable versions not to detect as prerelease")
-	}
 
-	// 1. Pre-release (-beta.4): DebugAndSimulate defaults to false, so effective AutomateDryRun=false until enabled.
-	betaApp := newTestAppForAutomate(t)
-	betaApp.pluginVersionOverride = "1.4.0-beta.4"
-	betaApp.loadState()
-	if !betaApp.isPrereleaseBuild() || betaApp.isDebugSimulateEnabled() || betaApp.isAutomateDryRun() {
-		t.Fatalf("expected beta build prerelease=true, debug_and_simulate=false, effective dry=false by default, got pre=%v sim=%v dry=%v", betaApp.isPrereleaseBuild(), betaApp.isDebugSimulateEnabled(), betaApp.isAutomateDryRun())
-	}
-
-	betaMux := betaApp.buildHTTPMux()
-	// Enable DebugAndSimulate -> stored beta AutomateDryRun=true immediately becomes effective.
-	enSimRec := httptest.NewRecorder()
-	betaMux.ServeHTTP(enSimRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":true}`)))
-	if enSimRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/settings/general failed: %d %s", enSimRec.Code, enSimRec.Body.String())
-	}
-	stRec := httptest.NewRecorder()
-	betaMux.ServeHTTP(stRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
-	if stRec.Code != http.StatusOK {
-		t.Fatalf("GET /api/state status=%d", stRec.Code)
-	}
-	var st StateResponse
-	if err := json.Unmarshal(stRec.Body.Bytes(), &st); err != nil {
-		t.Fatalf("decode /api/state: %v", err)
-	}
-	if !st.IsPrerelease || !st.DebugAndSimulate || !st.AutomateDryRun || !st.SonarrPaused {
-		t.Fatalf("expected is_prerelease=true, debug_and_simulate=true, automate_dry_run=true, sonarr_paused=true, got %+v", st)
-	}
-
-	// Toggle AutomateDryRun OFF via PUT /api/automate/config.
-	offRec := httptest.NewRecorder()
-	betaMux.ServeHTTP(offRec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"automate_dry_run":false}`)))
-	if offRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/automate/config failed: %d %s", offRec.Code, offRec.Body.String())
-	}
-	if betaApp.isAutomateDryRun() {
-		t.Fatal("expected automate_dry_run=false after toggling OFF on beta")
-	}
-
-	// Toggle back ON via PUT /api/settings.
-	onRec := httptest.NewRecorder()
-	betaMux.ServeHTTP(onRec, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"automate_dry_run":true}`)))
-	if onRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/settings failed: %d", onRec.Code)
-	}
-	if !betaApp.isAutomateDryRun() {
-		t.Fatal("expected automate_dry_run=true after toggling ON")
-	}
-
-	// 2. When DebugAndSimulate is toggled OFF (even on any build): effective automate_dry_run=false while raw state is preserved.
-	mainApp := newTestAppForAutomate(t)
-	mainApp.statePath = betaApp.statePath
-	mainApp.pluginVersionOverride = "1.5.0"
-	mainApp.loadState()
-	mainMux := mainApp.buildHTTPMux()
-	disRec := httptest.NewRecorder()
-	mainMux.ServeHTTP(disRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":false}`)))
-	if disRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/settings/general failed: %d", disRec.Code)
-	}
-	if mainApp.isPrereleaseBuild() || mainApp.isAutomateDryRun() {
-		t.Fatalf("expected main build prerelease=false and effective automate_dry_run=false when DebugAndSimulate=false, got pre=%v dry=%v", mainApp.isPrereleaseBuild(), mainApp.isAutomateDryRun())
-	}
-	mainStRec := httptest.NewRecorder()
-	mainMux.ServeHTTP(mainStRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
-	var mainSt StateResponse
-	_ = json.Unmarshal(mainStRec.Body.Bytes(), &mainSt)
-	if mainSt.IsPrerelease || mainSt.DebugAndSimulate || mainSt.AutomateDryRun {
-		t.Fatalf("expected /api/state is_prerelease=false, debug_and_simulate=false, automate_dry_run=false, got %+v", mainSt)
-	}
-}
 
 func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 	var mu sync.Mutex
@@ -671,7 +594,20 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/api/v3/tag":
+			if r.Method == http.MethodPost {
+				_, _ = w.Write([]byte(`{"id":42,"label":"nexus-automate"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
 		case "/api/v3/movie":
+			if r.Method == http.MethodPost {
+				var p radarrAddMoviePayload
+				_ = json.NewDecoder(r.Body).Decode(&p)
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 105, "title": p.Title, "year": p.Year, "tmdbId": p.TMDBID, "monitored": true, "tags": p.Tags})
+				return
+			}
 			// 102 is monitored=true, 103 is monitored=false (Unmonitored - MUST still be skipped!).
 			_, _ = w.Write([]byte(`[
 				{"id":1,"tmdbId":102,"title":"In Radarr Monitored","monitored":true},
@@ -767,8 +703,6 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 	app.state.SiloAPIKey = "silo-secret-key"
 	app.state.MDBListAPIKey = "mdb-secret-key"
 	app.state.DebugLogging = true
-	app.state.DebugAndSimulate = true
-	app.state.AutomateDryRun = boolPtr(true)
 	app.state.CachedLists = []MDBListMeta{{ID: 301, Name: "Top Mixed List", Category: "own"}}
 	app.state.Radarr = ArrServerConfig{
 		Enabled:                 true,
@@ -821,8 +755,8 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 	if !runResp.OK || sum.Error != "" {
 		t.Fatalf("expected ok=true without error, got %+v", runResp)
 	}
-	if !sum.DryRun || sum.Mode != "DRY RUN" || sum.TotalOrdered != 1 || len(sum.ListResults) != 1 {
-		t.Fatalf("unexpected Dry Run summary: %+v", sum)
+	if sum.TotalOrdered != 1 || len(sum.ListResults) != 1 {
+		t.Fatalf("unexpected Live summary: %+v", sum)
 	}
 	lr := sum.ListResults[0]
 	if lr.OrderedCount != 1 || len(lr.OrderedTitles) != 1 || lr.OrderedTitles[0] != "Candidate Beta (2025)" {
@@ -832,7 +766,7 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 		t.Fatalf("unexpected skip counts (expected immediate quota break with SkippedQuota=0): %+v", lr)
 	}
 
-	// Verify Dry Run made zero POSTs to Radarr, zero calls to Sonarr, and did NOT add to AutomateOrderHistory.
+	// Verify zero calls to Sonarr, lookup + POST for Candidate Beta (105), and >48h history pruned while adding 105.
 	mu.Lock()
 	radReqs := append([]string(nil), radarrRequests...)
 	sonReqs := append([]string(nil), sonarrRequests...)
@@ -841,46 +775,36 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 		t.Fatalf("expected 0 Sonarr calls while automateSonarrExecutionEnabled=false, got %v", sonReqs)
 	}
 	foundLookup := false
+	foundPost := false
 	for _, rq := range radReqs {
-		if !strings.HasPrefix(rq, "GET ") {
-			t.Fatalf("Dry Run issued non-GET request to Radarr: %s", rq)
-		}
 		if rq == "GET /api/v3/movie/lookup/tmdb?tmdbId=105" {
 			foundLookup = true
 		}
+		if rq == "POST /api/v3/movie" {
+			foundPost = true
+		}
 	}
-	if !foundLookup {
-		t.Fatalf("expected GET /api/v3/movie/lookup/tmdb?tmdbId=105, got %v", radReqs)
+	if !foundLookup || !foundPost {
+		t.Fatalf("expected GET lookup 105 and POST /api/v3/movie, got %v", radReqs)
 	}
 
 	app.mu.RLock()
 	hist := append([]AutomateOrderEntry(nil), app.state.AutomateOrderHistory[301]...)
 	app.mu.RUnlock()
-	if len(hist) != 2 {
-		t.Fatalf("expected Dry Run not to add quota entries and >48h entry pruned (2 remaining), got %+v", hist)
+	if len(hist) != 3 {
+		t.Fatalf("expected >48h entry pruned and 105 added (3 total), got %+v", hist)
 	}
 
-	// Verify RunTracer logs contain SKIP for Sonarr and DRY_RUN + DebugVar payload with required fields.
+	// Verify RunTracer logs contain SKIP for Sonarr.
 	logs := app.readLogs()
-	var sawSonarrSkip, sawDryRunAction, sawDebugPayload bool
+	var sawSonarrSkip bool
 	for _, entry := range logs {
 		if entry.Step == "SKIP" && strings.Contains(entry.Message, "Sonarr series automation paused in beta") {
 			sawSonarrSkip = true
 		}
-		if entry.Step == "DRY_RUN" && strings.Contains(entry.Message, "Candidate Beta (2025)") &&
-			strings.Contains(entry.Details, "qualityProfileId=4") &&
-			strings.Contains(entry.Details, "rootFolderPath=/movies") &&
-			strings.Contains(entry.Details, "minimumAvailability=released") &&
-			strings.Contains(entry.Details, "tag=nexus-automate") &&
-			strings.Contains(entry.Details, "searchForMovie=true") {
-			sawDryRunAction = true
-		}
-		if entry.Step == "VAR" && entry.Meta["var"] == "automate_dry_run_movie_payload" {
-			sawDebugPayload = true
-		}
 	}
-	if !sawSonarrSkip || !sawDryRunAction || !sawDebugPayload {
-		t.Fatalf("missing expected RunTracer logs: skip=%v dryRun=%v debugPayload=%v", sawSonarrSkip, sawDryRunAction, sawDebugPayload)
+	if !sawSonarrSkip {
+		t.Fatalf("missing expected Sonarr skip RunTracer log")
 	}
 }
 
@@ -983,7 +907,6 @@ func TestAutomateLiveExecutionAndSchedulerIntegration(t *testing.T) {
 	app.state.SiloAPIKey = "silo-live-key"
 	app.state.MDBListAPIKey = "mdb-live-key"
 	app.state.DebugLogging = true
-	app.state.AutomateDryRun = boolPtr(false) // LIVE execution!
 	app.state.NextScheduledSyncAt = time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339)
 	app.state.CachedLists = []MDBListMeta{{ID: 401, Name: "Live Queue", Category: "own"}}
 	app.state.LastRefreshAt = time.Now().UTC().Format(time.RFC3339)
@@ -1039,7 +962,7 @@ func TestAutomateLiveExecutionAndSchedulerIntegration(t *testing.T) {
 	if len(hist) != 1 || hist[0].TMDBID != 501 {
 		t.Fatalf("expected AutomateOrderHistory recorded for tmdb 501, got %+v", hist)
 	}
-	if lastRun == nil || lastRun.DryRun || lastRun.Mode != "LIVE" || lastRun.Trigger != "scheduled" || lastRun.TotalOrdered != 1 {
+	if lastRun == nil || lastRun.Trigger != "scheduled" || lastRun.TotalOrdered != 1 {
 		t.Fatalf("unexpected LastAutomateRun: %+v", lastRun)
 	}
 }
@@ -1104,48 +1027,15 @@ func TestLiveAutomateReadOnlyFromEnvOptional(t *testing.T) {
 		app.mdblistBaseURL = mdblistBase
 		app.mu.Lock()
 		app.state.MDBListAPIKey = mdbKey
-		app.state.DebugAndSimulate = true
-		app.state.AutomateDryRun = boolPtr(true)
 		app.mu.Unlock()
 		if err := app.RefreshUserAndLists(ctx); err != nil {
 			t.Fatalf("live RefreshUserAndLists failed: %s", sanitizeCredentialError(err.Error(), mdbKey))
 		}
-		var targetList MDBListMeta
-		for _, cl := range app.state.CachedLists {
-			if cl.Items > 0 {
-				targetList = cl
-				break
-			}
+		probe, pErr := app.ProbeArrServer(ctx, "radarr", app.state.Radarr)
+		if pErr != nil {
+			t.Fatalf("live ProbeArrServer failed: %v", pErr)
 		}
-		if targetList.ID == 0 && len(app.state.CachedLists) > 0 {
-			targetList = app.state.CachedLists[0]
-		}
-		if targetList.ID != 0 {
-			probe, pErr := app.ProbeArrServer(ctx, "radarr", app.state.Radarr)
-			if pErr != nil {
-				t.Fatalf("live ProbeArrServer failed: %v", pErr)
-			}
-			if probe != nil && len(probe.QualityProfiles) > 0 && len(probe.RootFolders) > 0 {
-				app.mu.Lock()
-				app.state.Radarr.DefaultQualityProfileID = probe.QualityProfiles[0].ID
-				app.state.Radarr.DefaultRootFolder = probe.RootFolders[0].Path
-				app.state.Rules[targetList.ID] = &ListSyncRule{
-					ListID:             targetList.ID,
-					SortOrder:          SortOrderMDBListDefault,
-					AutomateID:         1,
-					AutomateEnabled:    true,
-					AutomateConfigured: true,
-					AutomateDailyLimit: 2,
-				}
-				app.mu.Unlock()
-				sum, runErr := app.RunAutomateCycle(ctx, "live_readonly_verify")
-				if runErr != nil {
-					t.Fatalf("live GET-only RunAutomateCycle dry run failed: %v", runErr)
-				}
-				t.Logf("Live GET-only Dry Run candidate evaluation OK: list_id=%d mode=%s ordered=%d skipped=%d lists=%d",
-					targetList.ID, sum.Mode, sum.TotalOrdered, sum.TotalSkipped, len(sum.ListResults))
-			}
-		}
+		t.Logf("Live GET-only MDBList+Radarr check OK: lists=%d profiles=%d", len(app.state.CachedLists), len(probe.QualityProfiles))
 	}
 }
 
@@ -1250,7 +1140,16 @@ func TestAutomateEarlyLoopBreakOnQuotaCap(t *testing.T) {
 	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
 		case "/api/v3/movie":
+			if r.Method == http.MethodPost {
+				var p radarrAddMoviePayload
+				_ = json.NewDecoder(r.Body).Decode(&p)
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 100 + p.TMDBID, "title": p.Title, "tmdbId": p.TMDBID, "monitored": true, "tags": []int{42}})
+				return
+			}
 			_, _ = w.Write([]byte(`[]`))
 		case "/api/v3/movie/lookup/tmdb":
 			mu.Lock()
@@ -1292,8 +1191,6 @@ func TestAutomateEarlyLoopBreakOnQuotaCap(t *testing.T) {
 	app.mu.Lock()
 	app.state.MDBListAPIKey = "mdb"
 	app.state.SiloAPIKey = "silo"
-	app.state.DebugAndSimulate = true
-	app.state.AutomateDryRun = boolPtr(true)
 	app.state.CachedLists = []MDBListMeta{{ID: 501, Name: "Big List", Category: "own"}}
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
 	app.state.Rules[501] = &ListSyncRule{ListID: 501, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 2}
@@ -1314,7 +1211,7 @@ func TestAutomateEarlyLoopBreakOnQuotaCap(t *testing.T) {
 	}
 }
 
-func TestAutomateGlobalMasterQuotaAndBetaToggle(t *testing.T) {
+func TestAutomateGlobalMasterQuota(t *testing.T) {
 	var radMu sync.Mutex
 	var radMovies []radarrMovieRecord
 	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1377,7 +1274,6 @@ func TestAutomateGlobalMasterQuotaAndBetaToggle(t *testing.T) {
 	app.mu.Lock()
 	app.state.MDBListAPIKey = "mdb"
 	app.state.SiloAPIKey = "silo"
-	app.state.AutomateDryRun = boolPtr(false)
 	app.state.CachedLists = []MDBListMeta{{ID: 601, Name: "List One"}, {ID: 602, Name: "List Two"}}
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 3}
 	app.state.Rules[601] = &ListSyncRule{ListID: 601, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
@@ -1390,33 +1286,6 @@ func TestAutomateGlobalMasterQuotaAndBetaToggle(t *testing.T) {
 	}
 	if sum1.TotalOrdered != 3 || sum1.ListResults[0].OrderedCount != 3 || sum1.ListResults[1].OrderedCount != 0 {
 		t.Fatalf("expected global quota=3 to cap List1=3 and List2=0, got %+v", sum1)
-	}
-
-	// Enable DebugAndSimulate + DisableGlobalQuota -> List2 can now order its 3 items despite global quota=3 already used!
-	mux := app.buildHTTPMux()
-	simOnRec := httptest.NewRecorder()
-	mux.ServeHTTP(simOnRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":true}`)))
-	if simOnRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/settings/general failed: %d", simOnRec.Code)
-	}
-	togRec := httptest.NewRecorder()
-	mux.ServeHTTP(togRec, httptest.NewRequest(http.MethodPut, "/api/automate/config", strings.NewReader(`{"disable_global_quota":true}`)))
-	if togRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/automate/config failed: %d %s", togRec.Code, togRec.Body.String())
-	}
-	sum2, err := app.RunAutomateCycle(context.Background(), "manual")
-	if err != nil {
-		t.Fatalf("cycle 2 failed: %v", err)
-	}
-	if sum2.TotalOrdered != 4 || sum2.ListResults[0].OrderedCount != 1 || sum2.ListResults[1].OrderedCount != 3 {
-		t.Fatalf("expected List1=1 (remaining 4th item) and List2=3 when DisableGlobalQuota=true, got %+v", sum2)
-	}
-
-	// Turning DebugAndSimulate OFF forces effective DisableGlobalQuota=false while preserving raw state!
-	simOffRec := httptest.NewRecorder()
-	mux.ServeHTTP(simOffRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":false}`)))
-	if simOffRec.Code != http.StatusOK || app.isDisableGlobalQuota() || !app.state.DisableGlobalQuota {
-		t.Fatalf("expected effective DisableGlobalQuota=false and raw preserved=true when DebugAndSimulate=false, got eff=%v raw=%v", app.isDisableGlobalQuota(), app.state.DisableGlobalQuota)
 	}
 }
 
@@ -1438,7 +1307,16 @@ func TestAutomateGetModesMediaFilterAndSkipUnreleased(t *testing.T) {
 	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/api/v3/tag":
+			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
 		case "/api/v3/movie":
+			if r.Method == http.MethodPost {
+				var p radarrAddMoviePayload
+				_ = json.NewDecoder(r.Body).Decode(&p)
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 100 + p.TMDBID, "title": p.Title, "year": p.Year, "tmdbId": p.TMDBID, "monitored": true, "tags": []int{42}})
+				return
+			}
 			_, _ = w.Write([]byte(`[]`))
 		case "/api/v3/movie/lookup/tmdb":
 			id := r.URL.Query().Get("tmdbId")
@@ -1492,8 +1370,6 @@ func TestAutomateGetModesMediaFilterAndSkipUnreleased(t *testing.T) {
 	app.mu.Lock()
 	app.state.MDBListAPIKey = "mdb"
 	app.state.SiloAPIKey = "silo"
-	app.state.DebugAndSimulate = true
-	app.state.AutomateDryRun = boolPtr(true)
 	app.state.CachedLists = []MDBListMeta{{ID: 701, Name: "Modes List"}}
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
 	app.state.Rules[701] = &ListSyncRule{ListID: 701, SortOrder: SortOrderMDBListDefault, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 1, AutomateMedia: AutomateMediaMovies}
@@ -1508,6 +1384,7 @@ func TestAutomateGetModesMediaFilterAndSkipUnreleased(t *testing.T) {
 	}
 	for mode, wantTitle := range expected {
 		app.mu.Lock()
+		app.state.AutomateOrderHistory = map[int][]AutomateOrderEntry{}
 		app.state.Rules[701].AutomateGetMode = mode
 		app.mu.Unlock()
 		sum, err := app.RunAutomateCycle(context.Background(), "manual")
@@ -1521,6 +1398,7 @@ func TestAutomateGetModesMediaFilterAndSkipUnreleased(t *testing.T) {
 
 	// Random mode should pick one of the released movies (never unreleased 7001).
 	app.mu.Lock()
+	app.state.AutomateOrderHistory = map[int][]AutomateOrderEntry{}
 	app.state.Rules[701].AutomateGetMode = AutomateGetRandom
 	app.mu.Unlock()
 	sumRand, err := app.RunAutomateCycle(context.Background(), "manual")
@@ -1765,199 +1643,6 @@ func TestAutomateOrderLifecycleMonitorAndUnavailableRemoval(t *testing.T) {
 	mu.Unlock()
 }
 
-func TestBetaDeleteNexusAutomateTitlesFlow(t *testing.T) {
-	var mu sync.Mutex
-	var deletedCalls []string
-	var scanCalls int
-	var syncPutCount int
-	var siloPolls int
-	var radarrMovies = []radarrMovieRecord{
-		{ID: 201, Title: "Vertigo", Year: 1958, TMDBID: 501, Monitored: true, HasFile: true, Tags: []int{42}},
-		{ID: 202, Title: "Untagged Movie", Year: 1955, TMDBID: 502, Monitored: true, HasFile: true, Tags: []int{99}},
-		{ID: 203, Title: "Other List Movie", Year: 1960, TMDBID: 503, Monitored: true, HasFile: true, Tags: []int{42}},
-	}
-	siloStillHas501 := true
-
-	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/tag":
-			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"},{"id":99,"label":"manual"}]`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/movie":
-			mu.Lock()
-			movs := append([]radarrMovieRecord(nil), radarrMovies...)
-			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(movs)
-		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/movie/"):
-			idStr := strings.TrimPrefix(r.URL.Path, "/api/v3/movie/")
-			idInt, _ := strconv.Atoi(idStr)
-			mu.Lock()
-			deletedCalls = append(deletedCalls, idStr+"?"+r.URL.RawQuery)
-			var kept []radarrMovieRecord
-			for _, m := range radarrMovies {
-				if m.ID != idInt {
-					kept = append(kept, m)
-				}
-			}
-			radarrMovies = kept
-			mu.Unlock()
-			_, _ = w.Write([]byte(`{}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-
-	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/api/v2/admin/catalog/items":
-			mu.Lock()
-			siloPolls++
-			has501 := siloStillHas501
-			mu.Unlock()
-			if r.URL.Query().Get("type") == "movie" && has501 {
-				_, _ = w.Write([]byte(`{"items":[{"content_id":"movie-tmdb-501","type":"movie","tmdb_id":"501"}],"page":{"has_more":false}}`))
-			} else {
-				_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
-			}
-		case r.URL.Path == "/api/v2/libraries":
-			_, _ = w.Write([]byte(`{"items":[{"id":"lib-mov","name":"Movies","type":"movies","enabled":true}]}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v2/scan":
-			mu.Lock()
-			scanCalls++
-			siloStillHas501 = false
-			mu.Unlock()
-			w.WriteHeader(http.StatusAccepted)
-			_, _ = w.Write([]byte(`{}`))
-		case r.URL.Path == "/api/v2/admin/collections":
-			_, _ = w.Write([]byte(`{"items":[{"id":"col-901","title":"Test Col","management_key":"mdblist:901"}]}`))
-		case r.URL.Path == "/api/v2/admin/collections/col-901" && r.Method == http.MethodPatch:
-			_, _ = w.Write([]byte(`{"id":"col-901"}`))
-		case r.URL.Path == "/api/v2/admin/collections/col-901/items" && r.Method == http.MethodGet:
-			_, _ = w.Write([]byte(`{"items":[{"media_item_id":"movie-tmdb-501","position":0}],"page":{"has_more":false}}`))
-		case r.URL.Path == "/api/v2/admin/collections/col-901/items/movie-tmdb-501" && r.Method == http.MethodDelete:
-			mu.Lock()
-			syncPutCount++
-			mu.Unlock()
-			_, _ = w.Write([]byte(`{}`))
-		case r.URL.Path == "/api/v2/admin/tasks":
-			_, _ = w.Write([]byte(`{"items":[]}`))
-		default:
-			_, _ = w.Write([]byte(`{}`))
-		}
-	})
-
-	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/user" {
-			_, _ = w.Write([]byte(`{"user_id":1,"username":"tester","patron_status":"active_patron","plan":"Standard"}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"movies":[{"id":501,"title":"Vertigo","release_year":1958,"ids":{"tmdb":501}}],"shows":[],"pagination":{"has_more":false}}`))
-	})
-
-	app := newTestAppForAutomate(t)
-	app.siloScanWaitTimeout = 120 * time.Millisecond
-	cli := &http.Client{
-		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			rec := httptest.NewRecorder()
-			switch r.URL.Host {
-			case "radarr.mock.local":
-				radarrHandler.ServeHTTP(rec, r)
-			case "mock.silo.local":
-				siloHandler.ServeHTTP(rec, r)
-			default:
-				mdbHandler.ServeHTTP(rec, r)
-			}
-			return rec.Result(), nil
-		}),
-	}
-	app.httpCli = cli
-	app.siloCli = cli
-	now := time.Now().UTC()
-	app.mu.Lock()
-	app.state.SiloBaseURL = "https://mock.silo.local"
-	app.state.SiloAPIKey = "silo-key"
-	app.state.MDBListAPIKey = "mdb-key"
-	app.state.CachedLists = []MDBListMeta{{ID: 901, Name: "Test Col"}}
-	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies"}
-	app.state.Rules[901] = &ListSyncRule{ListID: 901, Enabled: true, SiloCollectionID: "col-901", AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
-	app.state.AutomateOrderHistory[901] = []AutomateOrderEntry{
-		{TMDBID: 501, Title: "Vertigo", Year: 1958, OrderedAt: now.Add(-1 * time.Hour).Format(time.RFC3339)},
-		{TMDBID: 502, Title: "Untagged Movie", Year: 1955, OrderedAt: now.Add(-1 * time.Hour).Format(time.RFC3339)},
-	}
-	app.state.AutomateOrderHistory[902] = []AutomateOrderEntry{
-		{TMDBID: 503, Title: "Other List Movie", Year: 1960, OrderedAt: now.Add(-1 * time.Hour).Format(time.RFC3339)},
-	}
-	app.state.AutomateOrders = []AutomateOrderRecord{
-		{ID: "ord-501", ListID: 901, AutomateID: 1, Title: "Vertigo", Year: 1958, TMDBID: 501, RadarrMovieID: 201, Status: AutomateOrderStatusComplete, OrderedAt: now.Add(-1 * time.Hour).Format(time.RFC3339)},
-	}
-	app.state.AutomateUnavailableCooldowns = map[int]string{
-		501: now.Add(24 * time.Hour).Format(time.RFC3339),
-	}
-	app.mu.Unlock()
-	_, _ = app.ValidateAllCredentials(context.Background())
-
-	mux := app.buildHTTPMux()
-
-	// 1. DebugAndSimulate OFF must forbid tagged delete endpoints.
-	forbRec := httptest.NewRecorder()
-	mux.ServeHTTP(forbRec, httptest.NewRequest(http.MethodGet, "/api/automate/lists/901/tagged-movies", nil))
-	if forbRec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 when DebugAndSimulate=false for tagged-movies, got %d", forbRec.Code)
-	}
-
-	// 2. Enable DebugAndSimulate: GET tagged-movies returns ONLY verified nexus-automate movie for list 901 (201).
-	app.mu.Lock()
-	app.state.DebugAndSimulate = true
-	app.mu.Unlock()
-	getRec := httptest.NewRecorder()
-	mux.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/automate/lists/901/tagged-movies", nil))
-	if getRec.Code != http.StatusOK {
-		t.Fatalf("GET tagged-movies failed: %d %s", getRec.Code, getRec.Body.String())
-	}
-	var getResp struct {
-		OK     bool                  `json:"ok"`
-		Movies []AutomateTaggedMovie `json:"movies"`
-	}
-	if err := json.Unmarshal(getRec.Body.Bytes(), &getResp); err != nil || len(getResp.Movies) != 1 || getResp.Movies[0].RadarrMovieID != 201 {
-		t.Fatalf("expected only movie 201 (Vertigo) for list 901, got %+v err=%v", getResp, err)
-	}
-
-	// 3. POST delete-tagged deletes ONLY 201 and resets quota & cooldowns immediately, then runs Silo scan & collection cleanup in background!
-	delRec := httptest.NewRecorder()
-	mux.ServeHTTP(delRec, httptest.NewRequest(http.MethodPost, "/api/automate/lists/901/delete-tagged", nil))
-	if delRec.Code != http.StatusOK {
-		t.Fatalf("POST delete-tagged failed: %d %s", delRec.Code, delRec.Body.String())
-	}
-	mu.Lock()
-	if len(deletedCalls) != 1 || deletedCalls[0] != "201?deleteFiles=true" {
-		t.Fatalf("expected ONLY Radarr movie 201 deleted, got %v", deletedCalls)
-	}
-	mu.Unlock()
-
-	app.mu.RLock()
-	for _, ent := range app.state.AutomateOrderHistory[901] {
-		if ent.TMDBID == 501 {
-			t.Fatalf("expected TMDB 501 removed from list 901 rolling 24h quota history, got %+v", app.state.AutomateOrderHistory[901])
-		}
-	}
-	if len(app.state.AutomateOrders) != 0 {
-		t.Fatalf("expected ord-501 removed from AutomateOrders immediately, got %+v", app.state.AutomateOrders)
-	}
-	if _, stillCD := app.state.AutomateUnavailableCooldowns[501]; stillCD {
-		t.Fatal("expected TMDB 501 removed from AutomateUnavailableCooldowns immediately")
-	}
-	app.mu.RUnlock()
-
-	app.deleteCleanupWG.Wait()
-	mu.Lock()
-	if scanCalls == 0 || syncPutCount == 0 {
-		t.Fatalf("expected background Silo scan (%d) and single-list collection cleanup (%d)", scanCalls, syncPutCount)
-	}
-	mu.Unlock()
-}
-
 func TestAutomateUnmatchedLocalIndexingAndTimeout(t *testing.T) {
 	var mu sync.Mutex
 	siloHasUnmatched := true
@@ -2154,7 +1839,6 @@ func TestAutomateZeroReleaseFillUpAndBannerPriority(t *testing.T) {
 	app.state.SiloBaseURL = "https://mock.silo.local"
 	app.state.SiloAPIKey = "silo-key"
 	app.state.MDBListAPIKey = "mdb-key"
-	app.state.AutomateDryRun = boolPtr(false)
 	app.state.CachedLists = []MDBListMeta{{ID: 860, Name: "Noir"}}
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
 	app.state.Rules[860] = &ListSyncRule{ListID: 860, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 2}
@@ -2484,16 +2168,16 @@ func TestAutomateHouseholdWatchedModesAndGraceCleanup(t *testing.T) {
 		t.Fatalf("expected revert to Complete when unmarked as watched, got %s", st3)
 	}
 
-	// Mark watched again and advance Virtual Clock past 3h grace -> deletes tagged Radarr item!
+	// Mark watched again and backdate grace window past 3h -> deletes tagged Radarr item!
 	mu.Lock()
 	ownerWatched = true
 	mu.Unlock()
 	_ = app.RunAutomateWatchedSweep(context.Background(), "test4")
 	app.mu.Lock()
-	app.state.DebugAndSimulate = true
-	app.state.LabClockOffsetSec = int64((4 * time.Hour).Seconds())
+	app.state.AutomateOrders[0].WatchedSatisfiedAt = now.Add(-4 * time.Hour).Format(time.RFC3339)
+	app.state.AutomateOrders[0].DeleteEligibleAt = now.Add(-1 * time.Hour).Format(time.RFC3339)
 	app.mu.Unlock()
-	_ = app.RunAutomateWatchedSweep(context.Background(), "lab_grace_done")
+	_ = app.RunAutomateWatchedSweep(context.Background(), "grace_done")
 
 	app.mu.RLock()
 	st4 := app.state.AutomateOrders[0].Status
@@ -2503,42 +2187,6 @@ func TestAutomateHouseholdWatchedModesAndGraceCleanup(t *testing.T) {
 	mu.Unlock()
 	if st4 != AutomateOrderStatusDeleted || nDel != 1 {
 		t.Fatalf("expected Deleted status and 1 Radarr delete after grace expiry, got status=%s deleted=%d", st4, nDel)
-	}
-}
-
-func TestAutomateBetaTestLabGatingAndVirtualClock(t *testing.T) {
-	app := newTestAppForAutomate(t)
-	mux := app.buildHTTPMux()
-
-	// DebugAndSimulate OFF must forbid all Test Lab endpoints with 403.
-	app.pluginVersionOverride = "1.5.0-beta.3"
-	for _, ep := range []string{"/api/automate/lab/clock", "/api/automate/lab/simulate", "/api/automate/lab/delete-all-tagged", "/api/automate/lab/clear-simulated"} {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, ep, strings.NewReader(`{}`)))
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 when DebugAndSimulate=false for %s, got %d", ep, rec.Code)
-		}
-	}
-
-	// Enabling DebugAndSimulate allows shifting Virtual Clock & resetting it cleanly.
-	enRec := httptest.NewRecorder()
-	mux.ServeHTTP(enRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate":true}`)))
-	if enRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 enabling DebugAndSimulate, got %d", enRec.Code)
-	}
-	shiftRec := httptest.NewRecorder()
-	mux.ServeHTTP(shiftRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clock", strings.NewReader(`{"action":"add","delta_seconds":3600}`)))
-	if shiftRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on lab clock add, got %d %s", shiftRec.Code, shiftRec.Body.String())
-	}
-	if app.state.LabClockOffsetSec != 3600 {
-		t.Fatalf("expected LabClockOffsetSec=3600, got %d", app.state.LabClockOffsetSec)
-	}
-
-	resetRec := httptest.NewRecorder()
-	mux.ServeHTTP(resetRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clock", strings.NewReader(`{"action":"reset"}`)))
-	if resetRec.Code != http.StatusOK || app.state.LabClockOffsetSec != 0 {
-		t.Fatalf("expected clock reset to 0, got code=%d offset=%d", resetRec.Code, app.state.LabClockOffsetSec)
 	}
 }
 
@@ -2804,10 +2452,10 @@ func TestAutomateMinuteGracePeriodsAndLocal404QuietSweep(t *testing.T) {
 		}
 	}
 
-	// Advance clock by 6 minutes -> 5m grace expires and Radarr movie is deleted!
+	// Backdate pending-delete timers by 6 minutes -> 5m grace expires and Radarr movie is deleted!
 	app.mu.Lock()
-	app.state.DebugAndSimulate = true
-	app.state.LabClockOffsetSec = 6 * 60
+	app.state.AutomateOrders[0].WatchedSatisfiedAt = now.Add(-6 * time.Minute).Format(time.RFC3339)
+	app.state.AutomateOrders[0].DeleteEligibleAt = now.Add(-1 * time.Minute).Format(time.RFC3339)
 	app.mu.Unlock()
 	if err := app.RunAutomateWatchedSweep(context.Background(), "sweep_6m"); err != nil {
 		t.Fatalf("RunAutomateWatchedSweep 6m failed: %v", err)
@@ -2823,115 +2471,11 @@ func TestAutomateMinuteGracePeriodsAndLocal404QuietSweep(t *testing.T) {
 	}
 }
 
-func TestAutomateSimulatedPurgeAndClearEndpoint(t *testing.T) {
-	app := newTestAppForAutomate(t)
-	app.pluginVersionOverride = "1.5.0-beta.1"
-	mux := app.buildHTTPMux()
-
-	radarrHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/api/v3/tag":
-			_, _ = w.Write([]byte(`[{"id":42,"label":"nexus-automate"}]`))
-		case r.URL.Path == "/api/v3/movie" && r.Method == http.MethodGet:
-			_, _ = w.Write([]byte(`[]`))
-		case r.URL.Path == "/api/v3/rootfolder":
-			_, _ = w.Write([]byte(`[{"id":1,"path":"/movies","freeSpace":500000000000}]`))
-		case strings.HasPrefix(r.URL.Path, "/api/v3/movie/lookup"):
-			_, _ = w.Write([]byte(`[{"title":"Live Film","year":2022,"tmdbId":55501,"titleSlug":"live-film","status":"released"}]`))
-		case r.URL.Path == "/api/v3/movie" && r.Method == http.MethodPost:
-			_, _ = w.Write([]byte(`{"id":901,"title":"Live Film","year":2022,"tmdbId":55501,"monitored":true,"tags":[42]}`))
-		default:
-			_, _ = w.Write([]byte(`{}`))
-		}
-	})
-	mdbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"movies":[{"id":55501,"mediatype":"movie","title":"Live Film","release_year":2022,"ids":{"tmdb":55501}}],"shows":[]}`))
-	})
-	siloHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"items":[]}`))
-	})
-	cli := &http.Client{
-		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			rec := httptest.NewRecorder()
-			switch r.URL.Host {
-			case "radarr.mock.local":
-				radarrHandler.ServeHTTP(rec, r)
-			case "mock.silo.local":
-				siloHandler.ServeHTTP(rec, r)
-			default:
-				mdbHandler.ServeHTTP(rec, r)
-			}
-			return rec.Result(), nil
-		}),
-	}
-	app.httpCli = cli
-	app.siloCli = cli
-	app.mdblistBaseURL = "https://mock.mdblist.local"
-	now := time.Now().UTC()
-
-	app.mu.Lock()
-	app.state.MDBListAPIKey = "mdb-key"
-	app.state.SiloBaseURL = "https://mock.silo.local"
-	app.state.SiloAPIKey = "silo-key"
-	app.state.DebugAndSimulate = true
-	app.state.AutomateDryRun = boolPtr(false)
-	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 1, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
-	app.state.CachedLists = []MDBListMeta{{ID: 930, Name: "Live List", Category: "own"}}
-	app.state.Rules[930] = &ListSyncRule{ListID: 930, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 3}
-	app.state.AutomateOrders = []AutomateOrderRecord{
-		{ID: "sim-930-990001", ListID: 930, AutomateID: 1, Title: "Simulated Noir", TMDBID: 990001, Status: AutomateOrderStatusUnavailable, Simulated: true, OrderedAt: now.Format(time.RFC3339)},
-		{ID: "sim-931-990002", ListID: 931, AutomateID: 2, Title: "Other List Sim", TMDBID: 990002, Status: AutomateOrderStatusFailed, Simulated: true, OrderedAt: now.Format(time.RFC3339)},
-	}
-	app.state.AutomateOrderHistory[930] = []AutomateOrderEntry{
-		{TMDBID: 990001, Title: "Simulated Noir", OrderedAt: now.Format(time.RFC3339), CycleID: "lab-sim", Simulated: true},
-	}
-	app.mu.Unlock()
-
-	// Live RunAutomateCycle purges simulated records for target list 930 while keeping list 931 simulated record until Clear Simulated Data.
-	sum, err := app.RunAutomateCycle(context.Background(), "manual")
-	if err != nil {
-		t.Fatalf("live RunAutomateCycle failed: %v", err)
-	}
-	if sum.TotalOrdered != 1 {
-		t.Fatalf("expected 1 live order placed, got %+v", sum)
-	}
-	app.mu.RLock()
-	for _, ord := range app.state.AutomateOrders {
-		if ord.ListID == 930 && ord.Simulated {
-			t.Fatalf("expected simulated order purged for target list 930, still present: %+v", ord)
-		}
-	}
-	for _, ent := range app.state.AutomateOrderHistory[930] {
-		if ent.Simulated {
-			t.Fatalf("expected simulated order history purged for list 930, still present: %+v", ent)
-		}
-	}
-	app.mu.RUnlock()
-
-	// POST /api/automate/lab/clear-simulated clears remaining simulated data across all lists & history.
-	clrRec := httptest.NewRecorder()
-	mux.ServeHTTP(clrRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clear-simulated", nil))
-	if clrRec.Code != http.StatusOK {
-		t.Fatalf("clear-simulated failed: %d %s", clrRec.Code, clrRec.Body.String())
-	}
-	app.mu.RLock()
-	for _, ord := range app.state.AutomateOrders {
-		if ord.Simulated {
-			t.Fatalf("expected all simulated orders cleared, found %+v", ord)
-		}
-	}
-	app.mu.RUnlock()
-}
-
 func TestAutomateCycleDeletedProgressAndQuotaQuietNotice(t *testing.T) {
 	app := newTestAppForAutomate(t)
 	now := time.Now().UTC()
 
 	app.mu.Lock()
-	app.state.AutomateDryRun = boolPtr(false)
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 1, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
 	app.state.Rules[940] = &ListSyncRule{ListID: 940, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
 	app.state.AutomateOrders = []AutomateOrderRecord{
@@ -2964,146 +2508,25 @@ func TestAutomateCycleDeletedProgressAndQuotaQuietNotice(t *testing.T) {
 	}
 }
 
-func TestDebugAndSimulateNonDestructiveToggleAndGating(t *testing.T) {
-	app := newTestAppForAutomate(t)
-	app.loadState()
-	mux := app.buildHTTPMux()
-
-	// By default DebugAndSimulate is OFF and /api/automate/lab/* returns 403 Forbidden.
-	if app.isDebugSimulateEnabled() {
-		t.Fatalf("expected DebugAndSimulate default false")
-	}
-	labBlockedRec := httptest.NewRecorder()
-	mux.ServeHTTP(labBlockedRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clock", strings.NewReader(`{"offset_seconds":3600}`)))
-	if labBlockedRec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 on lab endpoint while DebugAndSimulate is OFF, got %d", labBlockedRec.Code)
-	}
-
-	// Turn DebugAndSimulate ON and configure DryRunMode, AutomateDryRun, DisableGlobalQuota, DebugLogging, and LabClockOffsetSec.
-	onReq := httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{
-		"debug_and_simulate": true,
-		"dry_run_mode": true,
-		"automate_dry_run": true,
-		"disable_global_quota": true,
-		"debug_logging": true
-	}`))
-	onRec := httptest.NewRecorder()
-	mux.ServeHTTP(onRec, onReq)
-	if onRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/settings/general failed: %d %s", onRec.Code, onRec.Body.String())
-	}
-
-	clkRec := httptest.NewRecorder()
-	mux.ServeHTTP(clkRec, httptest.NewRequest(http.MethodPost, "/api/automate/lab/clock", strings.NewReader(`{"action":"add","delta_seconds":7200}`)))
-	if clkRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on lab clock while DebugAndSimulate is ON, got %d %s", clkRec.Code, clkRec.Body.String())
-	}
-	if !app.effectiveDryRun() || !app.effectiveAutomateDryRun() || !app.effectiveDisableGlobalQuota() || app.effectiveLabClockOffsetSec() != 7200 || !app.isDebugLogging() {
-		t.Fatalf("expected all effective debug states active, got dry=%v autoDry=%v noQuota=%v clk=%d debugLog=%v",
-			app.effectiveDryRun(), app.effectiveAutomateDryRun(), app.effectiveDisableGlobalQuota(), app.effectiveLabClockOffsetSec(), app.isDebugLogging())
-	}
-
-	// Toggle DebugAndSimulate OFF: effective helpers return normal production values, Lab returns 403,
-	// DebugLogging stays independent (true), and raw fields remain preserved in state.json.
-	offRec := httptest.NewRecorder()
-	mux.ServeHTTP(offRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate": false}`)))
-	if offRec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/settings/general off failed: %d %s", offRec.Code, offRec.Body.String())
-	}
-	if app.effectiveDryRun() || app.effectiveAutomateDryRun() || app.effectiveDisableGlobalQuota() || app.effectiveLabClockOffsetSec() != 0 {
-		t.Fatalf("expected effective debug helpers false/0 when DebugAndSimulate=false")
-	}
-	if !app.isDebugLogging() {
-		t.Fatalf("expected DebugLogging to remain independent when DebugAndSimulate=false")
-	}
-	for _, ep := range []string{"/api/automate/lab/clock", "/api/automate/lab/simulate", "/api/automate/lab/clear-simulated"} {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, ep, strings.NewReader(`{}`)))
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 on %s while DebugAndSimulate=false, got %d", ep, rec.Code)
-		}
-	}
-
-	// Verify GET /api/state exposes effective production values while DebugAndSimulate=false.
-	stOffRec := httptest.NewRecorder()
-	mux.ServeHTTP(stOffRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
-	if stOffRec.Code != http.StatusOK {
-		t.Fatalf("GET /api/state failed: %d", stOffRec.Code)
-	}
-	var stOff StateResponse
-	if err := json.Unmarshal(stOffRec.Body.Bytes(), &stOff); err != nil {
-		t.Fatalf("decode state: %v", err)
-	}
-	if stOff.DebugAndSimulate || stOff.DryRunMode || stOff.AutomateDryRun || stOff.DisableGlobalQuota || stOff.LabClockOffsetSec != 0 || !stOff.DebugLogging {
-		t.Fatalf("unexpected effective state when DebugAndSimulate=false: %+v", stOff)
-	}
-
-	// Reload from state.json on disk to verify raw simulation states survived non-destructively.
-	reloaded := newTestAppForAutomate(t)
-	reloaded.statePath = app.statePath
-	reloaded.logPath = app.logPath
-	reloaded.logDir = app.logDir
-	reloaded.loadState()
-	if reloaded.state.DebugAndSimulate {
-		t.Fatalf("expected DebugAndSimulate=false after reload")
-	}
-	if !reloaded.state.DryRunMode || reloaded.state.AutomateDryRun == nil || !*reloaded.state.AutomateDryRun || !reloaded.state.DisableGlobalQuota || reloaded.state.LabClockOffsetSec != 7200 || !reloaded.state.DebugLogging {
-		t.Fatalf("expected raw debug fields preserved across state.json reload, got dry=%v autoDry=%v noQuota=%v clk=%d debug=%v",
-			reloaded.state.DryRunMode, reloaded.state.AutomateDryRun, reloaded.state.DisableGlobalQuota, reloaded.state.LabClockOffsetSec, reloaded.state.DebugLogging)
-	}
-
-	// Re-enabling DebugAndSimulate immediately restores remembered settings without reconfiguring them.
-	reloadedMux := reloaded.buildHTTPMux()
-	reOnRec := httptest.NewRecorder()
-	reloadedMux.ServeHTTP(reOnRec, httptest.NewRequest(http.MethodPut, "/api/settings/general", strings.NewReader(`{"debug_and_simulate": true}`)))
-	if reOnRec.Code != http.StatusOK {
-		t.Fatalf("re-enable DebugAndSimulate failed: %d %s", reOnRec.Code, reOnRec.Body.String())
-	}
-	stOnRec := httptest.NewRecorder()
-	reloadedMux.ServeHTTP(stOnRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
-	var stOn StateResponse
-	if err := json.Unmarshal(stOnRec.Body.Bytes(), &stOn); err != nil {
-		t.Fatalf("decode restored state: %v", err)
-	}
-	if !stOn.DebugAndSimulate || !stOn.DryRunMode || !stOn.AutomateDryRun || !stOn.DisableGlobalQuota || stOn.LabClockOffsetSec != 7200 {
-		t.Fatalf("expected remembered debug settings restored immediately on re-enable, got %+v", stOn)
-	}
-}
-
 func TestRecentAutomateRunsPersistenceAndFiltering(t *testing.T) {
 	app := newTestAppForAutomate(t)
 	app.loadState()
 	mux := app.buildHTTPMux()
 
 	app.mu.Lock()
-	app.state.DebugAndSimulate = false
 	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
 		RunID:        "run-1-live-ok",
 		Timestamp:    "2026-12-03T08:00:00Z",
 		Trigger:      "schedule",
-		Mode:         "LIVE",
 		TotalOrdered: 2,
 		ListResults: []AutomateListRunResult{
 			{ListID: 1, ListName: "Noir", OrderedCount: 2, DeliveredCount: 2, DeletedCount: 1},
 		},
 	}, true)
 	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
-		RunID:        "run-2-sim",
-		Timestamp:    "2026-12-03T08:10:00Z",
-		Trigger:      "lab_sim",
-		Mode:         "DRY RUN",
-		DryRun:       true,
-		Simulated:    true,
-		TotalOrdered: 3,
-		ListResults: []AutomateListRunResult{
-			{ListID: 1, ListName: "Noir", OrderedCount: 3},
-		},
-	}, true)
-	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
 		RunID:        "run-3-warn",
 		Timestamp:    "2026-12-03T08:20:00Z",
 		Trigger:      "manual",
-		Mode:         "LIVE",
 		TotalOrdered: 4,
 		ListResults: []AutomateListRunResult{
 			{ListID: 2, ListName: "Sci-Fi", OrderedCount: 4, DeliveredCount: 3, ReplacementsCount: 1, DeletedCount: 2},
@@ -3113,7 +2536,6 @@ func TestRecentAutomateRunsPersistenceAndFiltering(t *testing.T) {
 		RunID:        "run-4-err",
 		Timestamp:    "2026-12-03T08:30:00Z",
 		Trigger:      "manual",
-		Mode:         "LIVE",
 		Error:        "radarr unreachable",
 		ListResults: []AutomateListRunResult{
 			{ListID: 3, ListName: "Horror", Error: "radarr unreachable"},
@@ -3123,7 +2545,6 @@ func TestRecentAutomateRunsPersistenceAndFiltering(t *testing.T) {
 		RunID:        "run-5-live",
 		Timestamp:    "2026-12-03T08:40:00Z",
 		Trigger:      "schedule",
-		Mode:         "LIVE",
 		TotalOrdered: 1,
 		ListResults: []AutomateListRunResult{
 			{ListID: 4, ListName: "Action", OrderedCount: 1, DeliveredCount: 1},
@@ -3133,7 +2554,6 @@ func TestRecentAutomateRunsPersistenceAndFiltering(t *testing.T) {
 		RunID:        "run-6-live",
 		Timestamp:    "2026-12-03T08:50:00Z",
 		Trigger:      "schedule",
-		Mode:         "LIVE",
 		TotalOrdered: 1,
 		ListResults: []AutomateListRunResult{
 			{ListID: 5, ListName: "Drama", OrderedCount: 1, DeliveredCount: 1},
@@ -3143,7 +2563,6 @@ func TestRecentAutomateRunsPersistenceAndFiltering(t *testing.T) {
 		RunID:        "run-7-live",
 		Timestamp:    "2026-12-03T09:00:00Z",
 		Trigger:      "schedule",
-		Mode:         "LIVE",
 		TotalOrdered: 2,
 		ListResults: []AutomateListRunResult{
 			{ListID: 6, ListName: "Comedy", OrderedCount: 2, DeliveredCount: 2},
@@ -3151,56 +2570,28 @@ func TestRecentAutomateRunsPersistenceAndFiltering(t *testing.T) {
 	}, true)
 	app.mu.Unlock()
 
-	// With DebugAndSimulate=false: simulated run-2-sim is filtered out, and newest 5 live runs remain.
-	stOffRec := httptest.NewRecorder()
-	mux.ServeHTTP(stOffRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
-	if stOffRec.Code != http.StatusOK {
-		t.Fatalf("GET /api/state failed: %d", stOffRec.Code)
+	stRec := httptest.NewRecorder()
+	mux.ServeHTTP(stRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	if stRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state failed: %d", stRec.Code)
 	}
-	var stOff StateResponse
-	if err := json.Unmarshal(stOffRec.Body.Bytes(), &stOff); err != nil {
+	var st StateResponse
+	if err := json.Unmarshal(stRec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("decode state: %v", err)
 	}
-	if len(stOff.RecentAutomateRuns) != 5 {
-		t.Fatalf("expected 5 recent runs (capped), got %d", len(stOff.RecentAutomateRuns))
+	if len(st.RecentAutomateRuns) != 5 {
+		t.Fatalf("expected 5 recent runs (capped), got %d", len(st.RecentAutomateRuns))
 	}
-	if stOff.RecentAutomateRuns[0].RunID != "run-7-live" || stOff.RecentAutomateRuns[0].StatusTone != "success" {
-		t.Fatalf("expected newest run-7-live success first, got %+v", stOff.RecentAutomateRuns[0])
+	if st.RecentAutomateRuns[0].RunID != "run-7-live" || st.RecentAutomateRuns[0].StatusTone != "success" {
+		t.Fatalf("expected newest run-7-live success first, got %+v", st.RecentAutomateRuns[0])
 	}
-	for _, run := range stOff.RecentAutomateRuns {
-		if run.Simulated || run.DryRun || run.RunID == "run-2-sim" {
-			t.Fatalf("expected simulated/dry-run filtered when DebugAndSimulate=false, got %+v", run)
-		}
+	for _, run := range st.RecentAutomateRuns {
 		if run.RunID == "run-3-warn" && (run.StatusTone != "warning" || run.DeletedCount != 2 || run.ReplacementsCount != 1) {
 			t.Fatalf("expected warning tone + counts on run-3-warn, got %+v", run)
 		}
 		if run.RunID == "run-4-err" && run.StatusTone != "error" {
 			t.Fatalf("expected error tone on run-4-err, got %+v", run)
 		}
-	}
-
-	// With DebugAndSimulate=true: simulated runs are visible in StateResponse (newest 5).
-	app.mu.Lock()
-	app.state.DebugAndSimulate = true
-	app.recordAutomateRunSummaryLocked(AutomateRunSummary{
-		RunID:        "run-8-sim-top",
-		Timestamp:    "2026-12-03T09:10:00Z",
-		Trigger:      "lab_sim",
-		Mode:         "DRY RUN",
-		DryRun:       true,
-		Simulated:    true,
-		TotalOrdered: 1,
-	}, true)
-	app.mu.Unlock()
-
-	stOnRec := httptest.NewRecorder()
-	mux.ServeHTTP(stOnRec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
-	var stOn StateResponse
-	if err := json.Unmarshal(stOnRec.Body.Bytes(), &stOn); err != nil {
-		t.Fatalf("decode state on: %v", err)
-	}
-	if len(stOn.RecentAutomateRuns) != 5 || stOn.RecentAutomateRuns[0].RunID != "run-8-sim-top" {
-		t.Fatalf("expected run-8-sim-top visible first when DebugAndSimulate=true, got %+v", stOn.RecentAutomateRuns)
 	}
 }
 
@@ -3503,20 +2894,6 @@ func TestAutomateStatsRollingWindowsFrontCardVisibilityAndSimExclusion(t *testin
 		t.Fatalf("expected 50%% watch_through_pct for 1/2 delivered, got %.1f", ov.Windows["24h"].WatchThroughPct)
 	}
 
-	// Simulated lab event must NEVER pollute real AutomateStats.
-	app.mu.Lock()
-	app.state.DebugAndSimulate = true
-	app.mu.Unlock()
-	if _, err := app.LabSimulateScenario(context.Background(), "mark_watched", 101, 0); err != nil {
-		t.Fatalf("LabSimulateScenario failed: %v", err)
-	}
-	app.mu.RLock()
-	ovAfterSim := app.buildAutomateStatsOverviewLocked(now)
-	app.mu.RUnlock()
-	if ovAfterSim.Windows["all_time"].OrderedCount != 20 || ovAfterSim.Windows["all_time"].WatchedCount != 6 {
-		t.Fatalf("simulated lab event mutated real stats: %+v", ovAfterSim.Windows["all_time"])
-	}
-
 	// Verify 30d expiry: when advancing 45 days forward with no new activity, show_front_card becomes false.
 	futureNow := now.Add(45 * 24 * time.Hour)
 	app.mu.RLock()
@@ -3713,7 +3090,6 @@ func TestAutomateImportBlockedRecoveryAndQuarantineFillUp(t *testing.T) {
 	app.state.SiloBaseURL = "https://mock.silo.local"
 	app.state.SiloAPIKey = "silo-key"
 	app.state.MDBListAPIKey = "mdb-key"
-	app.state.AutomateDryRun = boolPtr(false)
 	app.state.CachedLists = []MDBListMeta{{ID: 910, Name: "Test Collection"}}
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
 	app.state.Rules[910] = &ListSyncRule{ListID: 910, Enabled: true, SiloCollectionID: "col-910", AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 1}
@@ -4539,10 +3915,10 @@ func TestWatchedBaselineProtectionAndKeepExpireSweep(t *testing.T) {
 		t.Fatalf("expected Untagged Manual movie 404 NEVER to be deleted")
 	}
 
-	// Advance +10m: 5m watched grace has passed, but 402 is only 24h old vs MinKeepDays=3 -> MUST STILL BE KEPT!
+	// Backdate pending-delete timers by +10m: 5m watched grace has passed, but 402 is only 24h old vs MinKeepDays=3 -> MUST STILL BE KEPT!
 	app.mu.Lock()
-	app.state.DebugAndSimulate = true
-	app.state.LabClockOffsetSec = 10 * 60
+	app.state.AutomateOrders[1].WatchedSatisfiedAt = now.Add(-10 * time.Minute).Format(time.RFC3339)
+	app.state.AutomateOrders[1].DeleteEligibleAt = now.Add(-5 * time.Minute).Format(time.RFC3339)
 	app.mu.Unlock()
 	if err := app.RunAutomateWatchedSweep(context.Background(), "sweep2"); err != nil {
 		t.Fatalf("RunAutomateWatchedSweep sweep2 failed: %v", err)
@@ -4554,9 +3930,12 @@ func TestWatchedBaselineProtectionAndKeepExpireSweep(t *testing.T) {
 		t.Fatalf("expected Fresh Watch 402 protected by min_keep_days=3 at 24h")
 	}
 
-	// Advance +72h: past MinKeepDays=3 -> Fresh Watch 402 deletes cleanly!
+	// Backdate OrderedAt & DeliveredAt by +72h: past MinKeepDays=3 -> Fresh Watch 402 deletes cleanly!
 	app.mu.Lock()
-	app.state.LabClockOffsetSec = 72 * 3600
+	app.state.AutomateOrders[1].OrderedAt = now.Add(-97 * time.Hour).Format(time.RFC3339)
+	app.state.AutomateOrders[1].DeliveredAt = now.Add(-96 * time.Hour).Format(time.RFC3339)
+	app.state.AutomateOrders[1].WatchedSatisfiedAt = now.Add(-72 * time.Hour).Format(time.RFC3339)
+	app.state.AutomateOrders[1].DeleteEligibleAt = now.Add(-71 * time.Hour).Format(time.RFC3339)
 	app.mu.Unlock()
 	if err := app.RunAutomateWatchedSweep(context.Background(), "sweep3"); err != nil {
 		t.Fatalf("RunAutomateWatchedSweep sweep3 failed: %v", err)

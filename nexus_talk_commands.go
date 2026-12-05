@@ -87,7 +87,7 @@ func (a *App) handleTelegramJobsCommand(ctx context.Context, chatID int64) {
 	tzLoc := resolveDateTimeLocation(a.effectiveTimezoneLocked())
 	var activeLines []string
 	for _, o := range a.state.AutomateOrders {
-		if !isAutomateOrderActiveStatus(o.Status) || isSimulatedOrderRecord(o) {
+		if !isAutomateOrderActiveStatus(o.Status) {
 			continue
 		}
 		activeLines = append(activeLines, fmt.Sprintf("• <b>%s</b> — %s (%.0f%%)", escapeTelegramHTML(formatMovieTitleYear(o.Title, o.Year)), escapeTelegramHTML(o.Status), o.ProgressPct))
@@ -115,7 +115,7 @@ func (a *App) handleTelegramRecentCommand(ctx context.Context, chatID int64) {
 	a.mu.RLock()
 	var completed []AutomateOrderRecord
 	for _, o := range a.state.AutomateOrders {
-		if isAutomateOrderCompleteStatus(o.Status) && !isSimulatedOrderRecord(o) {
+		if isAutomateOrderCompleteStatus(o.Status) {
 			completed = append(completed, o)
 		}
 	}
@@ -163,7 +163,7 @@ func (a *App) handleTelegramQueueCommand(ctx context.Context, chatID int64) {
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "err_radarr_disabled"), false, false, nil)
 		return
 	}
-	trace := a.StartRunTrace("NEXUS_TALK", "telegram_queue", false)
+	trace := a.StartRunTrace("NEXUS_TALK", "telegram_queue")
 	qItems, err := a.fetchRadarrQueue(ctx, trace, radarrCfg)
 	trace.Finish("Fetched Radarr queue", err)
 	if err != nil {
@@ -214,14 +214,14 @@ func (a *App) handleTelegramPresetsCommand(ctx context.Context, chatID int64) {
 	defID := a.state.NexusTalk.DefaultPresetID
 	a.mu.RUnlock()
 	if len(presets) == 0 {
-		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "🎛 No custom presets configured yet — using Radarr defaults for <code>/justdownload</code>.", false, false, nil)
+		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "🎛 No custom presets configured yet — using Radarr defaults for <code>/express</code>.", false, false, nil)
 		return
 	}
 	var lines []string
 	for i, p := range presets {
 		defBadge := ""
 		if p.ID == defID {
-			defBadge = " ⭐ <i>(/justdownload default)</i>"
+			defBadge = " ⭐ <i>(/express default)</i>"
 		}
 		lines = append(lines, fmt.Sprintf("%d. <b>%s</b> — %s%s", i+1, escapeTelegramHTML(p.Name), escapeTelegramHTML(p.RadarrProfileName), defBadge))
 	}
@@ -319,6 +319,19 @@ func (a *App) handleTelegramRunAllCommand(ctx context.Context, chatID int64) {
 		return active[i].id < active[j].id
 	})
 	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, fmt.Sprintf("⚡ Triggering Automate pass across <b>%d</b> active list(s)…", len(active)), true, false, nil)
+	if a.eventStore != nil {
+		a.eventStore.RecordEvent(LedgerEvent{
+			Module:      "nexus_talk",
+			Provider:    "telegram",
+			MediaType:   "mixed",
+			Category:    "command",
+			Severity:    "info",
+			ListID:      NexusTalkListID,
+			ListName:    "Nexus Talk",
+			Summary:     fmt.Sprintf("Telegram /run all triggered (%d list(s))", len(active)),
+			TimestampMs: time.Now().UTC().UnixMilli(),
+		})
+	}
 	go func() {
 		runCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -371,6 +384,19 @@ func (a *App) handleTelegramRunListCommand(ctx context.Context, chatID int64, ta
 		return
 	}
 	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, fmt.Sprintf("⚡ Triggering Automate pass for <b>%s</b>…", escapeTelegramHTML(matchedName)), true, false, nil)
+	if a.eventStore != nil {
+		a.eventStore.RecordEvent(LedgerEvent{
+			Module:      "nexus_talk",
+			Provider:    "telegram",
+			MediaType:   "mixed",
+			Category:    "command",
+			Severity:    "info",
+			ListID:      matchedListID,
+			ListName:    matchedName,
+			Summary:     fmt.Sprintf("Telegram /run #%d (%s) triggered", matchedListID, matchedName),
+			TimestampMs: time.Now().UTC().UnixMilli(),
+		})
+	}
 	go func() {
 		runCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -98,7 +97,7 @@ func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID str
 	defer a.fillUpMu.Unlock()
 
 	now := a.nowUTC()
-	if a.isAutomateDryRun() || a.isInQuietHours(now) {
+	if a.isInQuietHours(now) {
 		return
 	}
 	a.mu.Lock()
@@ -129,8 +128,22 @@ func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID str
 		return
 	}
 	a.state.AutomatePacer.ActiveCycleReplacements[repKey] = usedRep + needed
-	_ = a.saveStateLocked()
 	a.mu.Unlock()
+	if a.eventStore != nil {
+		a.eventStore.RecordEvent(LedgerEvent{
+			DedupeKey:   fmt.Sprintf("fillup:%s:%d:%d", cycleID, listID, failedTMDBID),
+			RunID:       cycleID,
+			Module:      "nexus_automate",
+			Provider:    "radarr",
+			MediaType:   "movie",
+			Category:    "fillup",
+			Severity:    "info",
+			ListID:      listID,
+			TMDBID:      failedTMDBID,
+			Summary:     fmt.Sprintf("Triggered replacement fill-up for list #%d (slot count=%d)", listID, needed),
+			TimestampMs: now.UTC().UnixMilli(),
+		})
+	}
 
 	_, _ = a.runAutomateSingleList(ctx, listID, "fillup", cycleID, needed, usedRep+2, failedTMDBID)
 }
@@ -138,11 +151,7 @@ func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID str
 // --- Lightweight Active-Order Lifecycle Monitor & Beta Tagged Cleanup ---
 
 func (a *App) hasActiveAutomateOrdersLocked() bool {
-	debugSim := a.isDebugSimulateEnabledLocked()
 	for _, ord := range a.state.AutomateOrders {
-		if !debugSim && isSimulatedOrderRecord(ord) {
-			continue
-		}
 		if isAutomateOrderActiveStatus(ord.Status) {
 			return true
 		}
@@ -233,20 +242,63 @@ func (a *App) runOrderMonitorLoop(stopCh <-chan struct{}) {
 	}
 }
 
-func (a *App) fetchRadarrTagsMap(ctx context.Context, trace *RunTrace, cfg ArrServerConfig) (map[int]string, int, error) {
-	var tags []arrTagRecord
-	if err := a.arrGetJSON(ctx, trace, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, "/api/v3/tag", &tags); err != nil {
-		return nil, 0, err
+// NexusArrTags maps resolved Radarr/Sonarr tag IDs for Nexus ownership isolation.
+type NexusArrTags struct {
+	ByID       map[int]string
+	AutomateID int // nexus-automate
+	TalkID     int // nexus-talk
+}
+
+func (t NexusArrTags) TagIDForOwner(ownerTag string) int {
+	if strings.EqualFold(strings.TrimSpace(ownerTag), NexusTalkTagLabel) {
+		return t.TalkID
 	}
-	byID := make(map[int]string, len(tags))
-	nexusTagID := 0
+	return t.AutomateID
+}
+
+func (t NexusArrTags) AllowedTagIDs() []int {
+	var out []int
+	if t.AutomateID > 0 {
+		out = append(out, t.AutomateID)
+	}
+	if t.TalkID > 0 {
+		out = append(out, t.TalkID)
+	}
+	return out
+}
+
+func (t NexusArrTags) MatchesOwner(tags []int, ownerTag string) bool {
+	want := t.TagIDForOwner(ownerTag)
+	return want > 0 && hasArrTag(tags, want)
+}
+
+func (t NexusArrTags) HasAnyManagedTag(tags []int) (bool, string) {
+	if t.AutomateID > 0 && hasArrTag(tags, t.AutomateID) {
+		return true, AutomateTagLabel
+	}
+	if t.TalkID > 0 && hasArrTag(tags, t.TalkID) {
+		return true, NexusTalkTagLabel
+	}
+	return false, ""
+}
+
+func (a *App) fetchRadarrTagsMap(ctx context.Context, trace *RunTrace, cfg ArrServerConfig) (NexusArrTags, error) {
+	var tags []arrTagRecord
+	res := NexusArrTags{}
+	if err := a.arrGetJSON(ctx, trace, "Radarr", cfg.URL, cfg.APIKey, cfg.AllowInsecureSSL, "/api/v3/tag", &tags); err != nil {
+		return res, err
+	}
+	res.ByID = make(map[int]string, len(tags))
 	for _, tg := range tags {
-		byID[tg.ID] = tg.Label
-		if strings.EqualFold(strings.TrimSpace(tg.Label), AutomateTagLabel) {
-			nexusTagID = tg.ID
+		res.ByID[tg.ID] = tg.Label
+		lbl := strings.TrimSpace(tg.Label)
+		if strings.EqualFold(lbl, AutomateTagLabel) {
+			res.AutomateID = tg.ID
+		} else if strings.EqualFold(lbl, NexusTalkTagLabel) {
+			res.TalkID = tg.ID
 		}
 	}
-	return byID, nexusTagID, nil
+	return res, nil
 }
 
 func (a *App) fetchRadarrMoviesAll(ctx context.Context, trace *RunTrace, cfg ArrServerConfig) ([]radarrMovieRecord, error) {
@@ -417,9 +469,9 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		return nil
 	}
 
-	trace := a.StartRunTrace("AUTOMATE", "order_monitor", false)
+	trace := a.StartBufferedRunTrace("AUTOMATE", "order_monitor")
 
-	_, nexusTagID, tagErr := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
+	tagsInfo, tagErr := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
 	if tagErr != nil {
 		trace.Warn("Order monitor failed fetching Radarr tags (aborting delete/unavailable checks this poll)", tagErr.Error())
 	}
@@ -478,7 +530,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 
 	needsSiloLookup := false
 	for _, ord := range ordersSnapshot {
-		if !isAutomateOrderActiveStatus(ord.Status) || isSimulatedOrderRecord(ord) {
+		if !isAutomateOrderActiveStatus(ord.Status) {
 			continue
 		}
 		if hasSiloKey {
@@ -505,6 +557,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	completedListsMap := make(map[int]bool)
 	fillUpRequests := make(map[int]automateFillUpRequest)
 	var historyEvents []automateHistoryPending
+	var ledgerEvents []LedgerEvent
 	var outcomeUpdates []struct {
 		listID  int
 		tmdbID  int
@@ -571,7 +624,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				}
 			}
 		}
-		if hasSiloKey && !ord.Simulated {
+		if hasSiloKey {
 			if !profilesLoaded {
 				profilesLoaded = true
 				if fetched, pErr := a.FetchAllSiloProfiles(ctx, trace); pErr == nil {
@@ -585,12 +638,10 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		if ord.TMDBID > 0 {
 			quarantineClears = append(quarantineClears, ord.TMDBID)
 		}
-		if !ord.Simulated {
-			a.mu.Lock()
-			a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
-			a.mu.Unlock()
-			deliveredOrders = append(deliveredOrders, *ord)
-		}
+		a.mu.Lock()
+		a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{DeliveredCount: 1})
+		a.mu.Unlock()
+		deliveredOrders = append(deliveredOrders, *ord)
 		durText := ""
 		if ordAt, okOrd := parseFlexTime(ord.OrderedAt); okOrd {
 			if sec := now.UTC().Sub(ordAt.UTC()).Seconds(); sec > 0 {
@@ -628,19 +679,18 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			historyEvents = append(historyEvents, automateHistoryPending{"completed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, compHist})
 			trace.Step(fmt.Sprintf("Order complete: %s (list #%d, tmdb=%d)", label, ord.ListID, ord.TMDBID), note)
 		}
-		if !ord.Simulated {
-			tgNotifyQueue = append(tgNotifyQueue, struct {
-				ord  AutomateOrderRecord
-				kind string
-				arg  string
-			}{*ord, "delivered", note})
-		}
+		tgNotifyQueue = append(tgNotifyQueue, struct {
+			ord  AutomateOrderRecord
+			kind string
+			arg  string
+		}{*ord, "delivered", note})
 	}
 
 	markRemovedFromRadarr := func(ord *AutomateOrderRecord, radMov radarrMovieRecord, isUnavailable bool, reason string) bool {
 		if tagErr != nil {
 			return false
 		}
+		expectedOwner := ownerTagForOrder(*ord)
 		targetStatus := AutomateOrderStatusFailed
 		histKind := "failed"
 		qReason := AutomateQuarantineReasonImportFailed
@@ -651,9 +701,9 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			qReason = AutomateQuarantineReasonNotFound
 			msg = fmt.Sprintf("Title %s was not available — removed from Radarr", formatMovieTitleYear(ord.Title, ord.Year))
 		}
-		if nexusTagID <= 0 || !hasArrTag(radMov.Tags, nexusTagID) {
+		if !tagsInfo.MatchesOwner(radMov.Tags, expectedOwner) {
 			ord.Status = targetStatus
-			ord.StatusDetail = fmt.Sprintf("Title %s (%s; kept in Radarr: missing %s tag)", formatMovieTitleYear(ord.Title, ord.Year), reason, AutomateTagLabel)
+			ord.StatusDetail = fmt.Sprintf("Title %s (%s; kept in Radarr: missing %s tag)", formatMovieTitleYear(ord.Title, ord.Year), reason, expectedOwner)
 			ord.FailureReason = reason
 			ord.CompletedAt = nowStr
 			ord.UpdatedAt = nowStr
@@ -706,21 +756,48 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			outcome string
 		}{ord.ListID, ord.TMDBID, ord.CycleID, targetStatus})
 		historyEvents = append(historyEvents, automateHistoryPending{histKind, ord.ListID, ord.Title, ord.Year, ord.TMDBID, histMsg})
-		if _, exists := fillUpRequests[ord.ListID]; !exists {
+		if a.eventStore != nil {
+			cat := targetStatus
+			if cat != AutomateOrderStatusUnavailable {
+				cat = AutomateOrderStatusFailed
+			}
+			mod := "nexus_automate"
+			ln := listNames[ord.ListID]
+			if expectedOwner == NexusTalkTagLabel {
+				mod = "nexus_talk"
+				ln = "Nexus Talk"
+			}
+			ledgerEvents = append(ledgerEvents, LedgerEvent{
+				DedupeKey:   fmt.Sprintf("terminal:%s:%s", ord.ID, cat),
+				RunID:       ord.CycleID,
+				OrderID:     ord.ID,
+				Module:      mod,
+				Provider:    "radarr",
+				MediaType:   "movie",
+				Category:    cat,
+				Severity:    "warn",
+				ListID:      ord.ListID,
+				ListName:    ln,
+				TMDBID:      ord.TMDBID,
+				Title:       ord.Title,
+				Year:        ord.Year,
+				Summary:     msg,
+				TimestampMs: now.UTC().UnixMilli(),
+			})
+		}
+		if _, exists := fillUpRequests[ord.ListID]; !exists && expectedOwner == AutomateTagLabel {
 			fillUpRequests[ord.ListID] = automateFillUpRequest{ListID: ord.ListID, CycleID: ord.CycleID, FailedTMDBID: ord.TMDBID}
 		}
-		trace.Warn(msg, fmt.Sprintf("list=#%d tmdb=%d radarrMovieId=%d", ord.ListID, ord.TMDBID, radMov.ID))
-		if !ord.Simulated {
-			tgKind := "failed"
-			if isUnavailable {
-				tgKind = "unavailable"
-			}
-			tgNotifyQueue = append(tgNotifyQueue, struct {
-				ord  AutomateOrderRecord
-				kind string
-				arg  string
-			}{*ord, tgKind, reason})
+		trace.Warn(msg, fmt.Sprintf("list=#%d tmdb=%d radarrMovieId=%d owner=%s", ord.ListID, ord.TMDBID, radMov.ID, expectedOwner))
+		tgKind := "failed"
+		if isUnavailable {
+			tgKind = "unavailable"
 		}
+		tgNotifyQueue = append(tgNotifyQueue, struct {
+			ord  AutomateOrderRecord
+			kind string
+			arg  string
+		}{*ord, tgKind, reason})
 		return true
 	}
 
@@ -771,8 +848,10 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					}
 					return "Downloaded and indexed in Silo"
 				}())
-				if unmonitorLists[ord.ListID] && radMov.Monitored && tagErr == nil && nexusTagID > 0 && hasArrTag(radMov.Tags, nexusTagID) {
-					if uErr := a.unmonitorRadarrMovie(ctx, trace, radarrCfg, radMov.ID, nexusTagID); uErr != nil {
+				ownerTag := ownerTagForOrder(*ord)
+				ownerTagID := tagsInfo.TagIDForOwner(ownerTag)
+				if unmonitorLists[ord.ListID] && radMov.Monitored && tagErr == nil && ownerTagID > 0 && hasArrTag(radMov.Tags, ownerTagID) {
+					if uErr := a.unmonitorRadarrMovie(ctx, trace, radarrCfg, radMov.ID, []int{ownerTagID}); uErr != nil {
 						trace.Warn(fmt.Sprintf("Failed unmonitoring completed movie %s in Radarr", label), uErr.Error())
 					} else {
 						trace.Step(fmt.Sprintf("Unmonitored completed movie in Radarr: %s", label), fmt.Sprintf("radarrMovieId=%d", radMov.ID))
@@ -801,6 +880,30 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					ord.SiloScanSent = true
 					changed = true
 					trace.Step(fmt.Sprintf("Triggered fallback Silo library scan for %s", label), "awaiting Silo catalog indexing >45s")
+					if a.eventStore != nil {
+						mod := "nexus_automate"
+						if ownerTagForOrder(*ord) == NexusTalkTagLabel {
+							mod = "nexus_talk"
+						}
+						ledgerEvents = append(ledgerEvents, LedgerEvent{
+							DedupeKey:   fmt.Sprintf("fallback_scan:%s", ord.ID),
+							RunID:       ord.CycleID,
+							OrderID:     ord.ID,
+							Module:      mod,
+							Provider:    "silo",
+							MediaType:   "movie",
+							Category:    "fallback_scan",
+							Severity:    "warn",
+							ListID:      ord.ListID,
+							ListName:    listNames[ord.ListID],
+							TMDBID:      ord.TMDBID,
+							Title:       ord.Title,
+							Year:        ord.Year,
+							Summary:     fmt.Sprintf("Triggered fallback Silo scan for %s (>45s indexing wait)", label),
+							TimestampMs: now.UTC().UnixMilli(),
+							StatsDelta:  &LedgerStatsDelta{WarningsCount: 1},
+						})
+					}
 				}
 			}
 			if ok && now.UTC().Sub(idxSince) >= siloIndexingTimeout {
@@ -825,6 +928,30 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					outcome string
 				}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusFailed})
 				historyEvents = append(historyEvents, automateHistoryPending{"failed", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.FailureReason})
+				if a.eventStore != nil {
+					mod := "nexus_automate"
+					if ownerTagForOrder(*ord) == NexusTalkTagLabel {
+						mod = "nexus_talk"
+					}
+					ledgerEvents = append(ledgerEvents, LedgerEvent{
+						DedupeKey:   fmt.Sprintf("terminal:%s:indexing_timeout", ord.ID),
+						RunID:       ord.CycleID,
+						OrderID:     ord.ID,
+						Module:      mod,
+						Provider:    "silo",
+						MediaType:   "movie",
+						Category:    "failed",
+						Severity:    "error",
+						ListID:      ord.ListID,
+						ListName:    listNames[ord.ListID],
+						TMDBID:      ord.TMDBID,
+						Title:       ord.Title,
+						Year:        ord.Year,
+						Summary:     ord.StatusDetail,
+						TimestampMs: now.UTC().UnixMilli(),
+						StatsDelta:  &LedgerStatsDelta{ErrorsCount: 1},
+					})
+				}
 				if _, exists := fillUpRequests[ord.ListID]; !exists {
 					fillUpRequests[ord.ListID] = automateFillUpRequest{ListID: ord.ListID, CycleID: ord.CycleID, FailedTMDBID: ord.TMDBID}
 				}
@@ -873,6 +1000,30 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 							histDetail = fmt.Sprintf("Rejected release (%s) — blocklisted & re-searching (%d/%d)", blockReason, ord.BlocklistRetryCount, maxBlocklistRetries)
 						}
 						historyEvents = append(historyEvents, automateHistoryPending{"import_blocked_retry", ord.ListID, ord.Title, ord.Year, ord.TMDBID, histDetail})
+						if a.eventStore != nil {
+							mod := "nexus_automate"
+							if ownerTagForOrder(*ord) == NexusTalkTagLabel {
+								mod = "nexus_talk"
+							}
+							ledgerEvents = append(ledgerEvents, LedgerEvent{
+								DedupeKey:   fmt.Sprintf("import_retry:%s:%d", ord.ID, ord.BlocklistRetryCount),
+								RunID:       ord.CycleID,
+								OrderID:     ord.ID,
+								Module:      mod,
+								Provider:    "radarr",
+								MediaType:   "movie",
+								Category:    "replaced",
+								Severity:    "warn",
+								ListID:      ord.ListID,
+								ListName:    listNames[ord.ListID],
+								TMDBID:      ord.TMDBID,
+								Title:       ord.Title,
+								Year:        ord.Year,
+								Summary:     histDetail,
+								TimestampMs: now.UTC().UnixMilli(),
+								StatsDelta:  &LedgerStatsDelta{WarningsCount: 1},
+							})
+						}
 						trace.Warn(histDetail, fmt.Sprintf("queueId=%d radarrMovieId=%d", qi.ID, radMov.ID))
 						if ord.NexusTalkRequest && !ord.NexusTalkFallbackNotified {
 							ord.NexusTalkFallbackNotified = true
@@ -1000,13 +1151,49 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					changed = true
 				}
 				newDetail := fmt.Sprintf("Currently downloading %s (%.0f%%)", label, pct)
-				if ord.Status != AutomateOrderStatusDownloading || ord.StatusDetail != newDetail || int(ord.ProgressPct) != int(pct) || ord.TimeLeft != timeLeft {
+				prevStatus := ord.Status
+				prevPct := int(ord.ProgressPct)
+				if ord.Status != AutomateOrderStatusDownloading || ord.StatusDetail != newDetail || prevPct != int(pct) || ord.TimeLeft != timeLeft {
 					ord.Status = AutomateOrderStatusDownloading
 					ord.ProgressPct = pct
 					ord.TimeLeft = timeLeft
 					ord.StatusDetail = newDetail
 					ord.UpdatedAt = nowStr
 					changed = true
+					if a.eventStore != nil {
+						mod := "nexus_automate"
+						if ownerTagForOrder(*ord) == NexusTalkTagLabel {
+							mod = "nexus_talk"
+						}
+						var milestoneTag string
+						switch {
+						case prevStatus != AutomateOrderStatusDownloading:
+							milestoneTag = "start"
+						case prevPct < 75 && int(pct) >= 75:
+							milestoneTag = "m75"
+						case prevPct < 25 && int(pct) >= 25:
+							milestoneTag = "m25"
+						}
+						if milestoneTag != "" {
+							ledgerEvents = append(ledgerEvents, LedgerEvent{
+								DedupeKey:   fmt.Sprintf("dl:%s:%s", ord.ID, milestoneTag),
+								RunID:       ord.CycleID,
+								OrderID:     ord.ID,
+								Module:      mod,
+								Provider:    "radarr",
+								MediaType:   "movie",
+								Category:    "downloading",
+								Severity:    "info",
+								ListID:      ord.ListID,
+								ListName:    listNames[ord.ListID],
+								TMDBID:      ord.TMDBID,
+								Title:       ord.Title,
+								Year:        ord.Year,
+								Summary:     newDetail,
+								TimestampMs: now.UTC().UnixMilli(),
+							})
+						}
+					}
 				}
 				if ord.NexusTalkRequest && !ord.NexusTalkETASent {
 					if strings.TrimSpace(ord.NexusTalkDownloadStartedAt) == "" {
@@ -1161,6 +1348,30 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				outcome string
 			}{ord.ListID, ord.TMDBID, ord.CycleID, AutomateOrderStatusUnavailable})
 			historyEvents = append(historyEvents, automateHistoryPending{"unavailable", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+			if a.eventStore != nil {
+				mod := "nexus_automate"
+				if ownerTagForOrder(*ord) == NexusTalkTagLabel {
+					mod = "nexus_talk"
+				}
+				ledgerEvents = append(ledgerEvents, LedgerEvent{
+					DedupeKey:   fmt.Sprintf("terminal:%s:unavailable", ord.ID),
+					RunID:       ord.CycleID,
+					OrderID:     ord.ID,
+					Module:      mod,
+					Provider:    "radarr",
+					MediaType:   "movie",
+					Category:    "unavailable",
+					Severity:    "warn",
+					ListID:      ord.ListID,
+					ListName:    listNames[ord.ListID],
+					TMDBID:      ord.TMDBID,
+					Title:       ord.Title,
+					Year:        ord.Year,
+					Summary:     ord.StatusDetail,
+					TimestampMs: now.UTC().UnixMilli(),
+					StatsDelta:  &LedgerStatsDelta{WarningsCount: 1},
+				})
+			}
 			if _, exists := fillUpRequests[ord.ListID]; !exists {
 				fillUpRequests[ord.ListID] = automateFillUpRequest{ListID: ord.ListID, CycleID: ord.CycleID, FailedTMDBID: ord.TMDBID}
 			}
@@ -1171,7 +1382,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	refinedRemSec, refinedActiveCnt := refineInFlightJobRemainingSeconds(ordersSnapshot, queueByMovieID, timingArchSnap, currentPacerListID, pacerFallbackPerTitle)
 	estChanged := (refinedActiveCnt == 0 && prevActiveEstRemaining > 0) ||
 		(refinedActiveCnt > 0 && math.Abs(refinedRemSec-prevActiveEstRemaining) >= 30)
-	if refinedActiveCnt > 0 && estChanged {
+	if refinedActiveCnt > 0 && estChanged && (changed || len(deliveredOrders) > 0) {
 		trace.DebugVar("automate_stage2_inflight_refinement", map[string]any{
 			"current_list_id":       currentPacerListID,
 			"active_orders":         refinedActiveCnt,
@@ -1181,6 +1392,9 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	}
 
 	if changed || len(deliveredOrders) > 0 || estChanged {
+		if changed || len(deliveredOrders) > 0 {
+			trace.Promote()
+		}
 		a.mu.Lock()
 		a.state.AutomateOrders = ordersSnapshot
 		for _, delOrd := range deliveredOrders {
@@ -1211,7 +1425,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			a.markOrderHistoryOutcomeLocked(upd.listID, upd.tmdbID, upd.cycleID, upd.outcome)
 		}
 		for _, he := range historyEvents {
-			a.appendAutomateHistoryLocked(now, he.Kind, he.ListID, listNames[he.ListID], he.Title, he.Year, he.TMDBID, he.Detail, false)
+			a.appendAutomateHistoryLocked(now, he.Kind, he.ListID, listNames[he.ListID], he.Title, he.Year, he.TMDBID, he.Detail)
 		}
 		for listID := range completedListsMap {
 			if r := a.state.Rules[listID]; r != nil && a.CountEffectiveOrdersLocked(listID, now) >= normalizeListDailyLimit(r.AutomateDailyLimit) {
@@ -1221,10 +1435,50 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		a.refreshRecentAutomateRunStatsLocked(now)
 		a.pruneAutomateLifecycleLocked(now)
 		a.cacheEpoch++
-		rawState, serErr := a.serializeStateLocked()
+		if len(quarantineClears) > 0 || len(quarantineUpdates) > 0 {
+			a.markStateDirtyLocked()
+		}
 		a.mu.Unlock()
-		if serErr == nil {
-			_ = a.writeSerializedState(rawState)
+		if a.eventStore != nil {
+			for _, ord := range ordersSnapshot {
+				lo := orderToLedgerOrder(ord, ord.CycleID)
+				a.eventStore.EnqueueOrderUpsert(lo)
+			}
+			for _, lev := range ledgerEvents {
+				a.eventStore.RecordEvent(lev)
+			}
+			for _, delOrd := range deliveredOrders {
+				lo := orderToLedgerOrder(delOrd, delOrd.CycleID)
+				_ = a.eventStore.UpsertOrderSync(ctx, lo)
+				var delSec float64
+				var delCnt int
+				if ordAt, okO := parseFlexTime(delOrd.OrderedAt); okO && !now.Before(ordAt) {
+					delSec = now.UTC().Sub(ordAt.UTC()).Seconds()
+					delCnt = 1
+				}
+				_ = a.eventStore.RecordCriticalEventSync(ctx, LedgerEvent{
+					DedupeKey:   fmt.Sprintf("delivered:%s", lo.OrderID),
+					RunID:       delOrd.CycleID,
+					OrderID:     lo.OrderID,
+					Module:      lo.Module,
+					Provider:    lo.Provider,
+					MediaType:   lo.MediaType,
+					Category:    "delivered",
+					Severity:    "info",
+					ListID:      delOrd.ListID,
+					ListName:    listNames[delOrd.ListID],
+					TMDBID:      delOrd.TMDBID,
+					Title:       delOrd.Title,
+					Year:        delOrd.Year,
+					Summary:     fmt.Sprintf("Delivered %s (%s)", formatMovieTitleYear(delOrd.Title, delOrd.Year), strings.TrimSpace(delOrd.QualityName)),
+					TimestampMs: now.UTC().UnixMilli(),
+					StatsDelta: &LedgerStatsDelta{
+						DeliveredCount:   1,
+						DeliverySecSum:   delSec,
+						DeliverySecCount: delCnt,
+					},
+				})
+			}
 		}
 	}
 
@@ -1250,255 +1504,4 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 
 	trace.Finish("Order monitor poll complete", nil)
 	return nil
-}
-
-// GetListTaggedMovies queries live Radarr and returns movies tracked for listID that exist in Radarr AND carry the nexus-automate tag.
-func (a *App) GetListTaggedMovies(ctx context.Context, listID int) ([]AutomateTaggedMovie, error) {
-	a.mu.RLock()
-	radarrCfg := a.state.Radarr
-	trackedTMDB := make(map[int]bool)
-	trackedRadarrID := make(map[int]bool)
-	for _, ent := range a.state.AutomateOrderHistory[listID] {
-		if ent.TMDBID > 0 {
-			trackedTMDB[ent.TMDBID] = true
-		}
-	}
-	for _, ord := range a.state.AutomateOrders {
-		if ord.ListID != listID {
-			continue
-		}
-		if ord.TMDBID > 0 {
-			trackedTMDB[ord.TMDBID] = true
-		}
-		if ord.RadarrMovieID > 0 {
-			trackedRadarrID[ord.RadarrMovieID] = true
-		}
-	}
-	a.mu.RUnlock()
-
-	if NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
-		return nil, fmt.Errorf("Radarr URL and API key must be configured")
-	}
-	if len(trackedTMDB) == 0 && len(trackedRadarrID) == 0 {
-		return []AutomateTaggedMovie{}, nil
-	}
-
-	trace := a.StartRunTrace("AUTOMATE", "list_tagged_movies", false)
-	_, nexusTagID, err := a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
-	if err != nil {
-		trace.Finish("Failed fetching Radarr tags", err)
-		return nil, err
-	}
-	if nexusTagID <= 0 {
-		trace.Finish("No nexus-automate tag found in Radarr", nil)
-		return []AutomateTaggedMovie{}, nil
-	}
-
-	movies, err := a.fetchRadarrMoviesAll(ctx, trace, radarrCfg)
-	if err != nil {
-		trace.Finish("Failed fetching Radarr movies", err)
-		return nil, err
-	}
-
-	var matched []AutomateTaggedMovie
-	for _, m := range movies {
-		if !hasArrTag(m.Tags, nexusTagID) {
-			continue
-		}
-		if !trackedTMDB[m.TMDBID] && !trackedRadarrID[m.ID] {
-			continue
-		}
-		matched = append(matched, AutomateTaggedMovie{
-			RadarrMovieID: m.ID,
-			TMDBID:        m.TMDBID,
-			Title:         m.Title,
-			Year:          m.Year,
-		})
-	}
-	sort.Slice(matched, func(i, j int) bool {
-		if matched[i].Title != matched[j].Title {
-			return matched[i].Title < matched[j].Title
-		}
-		return matched[i].TMDBID < matched[j].TMDBID
-	})
-	trace.Finish(fmt.Sprintf("Found %d verified %s movies for list #%d", len(matched), AutomateTagLabel, listID), nil)
-	return matched, nil
-}
-
-// DeleteListTaggedMovies deletes all verified nexus-automate movies for listID from Radarr disk
-// and immediately resets list state/orders/quotas synchronously so the UI responds right away,
-// while running Silo catalog removal polling, fallback scan, and single-list collection sync
-// asynchronously in the background.
-func (a *App) DeleteListTaggedMovies(ctx context.Context, listID int) ([]AutomateTaggedMovie, error) {
-	trace := a.StartRunTrace("AUTOMATE", "beta_delete_tagged", false)
-	tagged, err := a.GetListTaggedMovies(ctx, listID)
-	if err != nil {
-		trace.Finish("Failed listing tagged movies for deletion", err)
-		return nil, err
-	}
-
-	a.mu.RLock()
-	radarrCfg := a.state.Radarr
-	hasSiloKey := strings.TrimSpace(a.state.SiloAPIKey) != ""
-	rule := a.state.Rules[listID]
-	listMetaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
-	for _, cl := range a.state.CachedLists {
-		listMetaMap[cl.ID] = cl
-	}
-	listName := fmt.Sprintf("List #%d", listID)
-	if rule != nil {
-		listName, _, _ = resolveAutomateRuleTitle(rule, listMetaMap)
-	}
-	a.mu.RUnlock()
-
-	deletedTMDB := make(map[int]bool, len(tagged))
-	type deletedTitleKey struct {
-		tmdbID int
-		title  string
-		year   int
-	}
-	var deletedKeys []deletedTitleKey
-
-	if len(tagged) > 0 {
-		for _, m := range tagged {
-			delEndpoint := fmt.Sprintf("/api/v3/movie/%d?deleteFiles=true", m.RadarrMovieID)
-			if delErr := a.arrDelete(ctx, trace, "Radarr", radarrCfg.URL, radarrCfg.APIKey, radarrCfg.AllowInsecureSSL, delEndpoint); delErr != nil {
-				trace.Finish(fmt.Sprintf("Failed deleting Radarr movie %d (%s)", m.RadarrMovieID, m.Title), delErr)
-				return nil, delErr
-			}
-			deletedTMDB[m.TMDBID] = true
-			deletedKeys = append(deletedKeys, deletedTitleKey{tmdbID: m.TMDBID, title: m.Title, year: m.Year})
-			trace.Step(fmt.Sprintf("Deleted %s from Radarr disk", formatMovieTitleYear(m.Title, m.Year)), fmt.Sprintf("radarrMovieId=%d tmdb=%d", m.RadarrMovieID, m.TMDBID))
-		}
-	}
-
-	// Full state reset for listID immediately: clear ALL orders (including stale unavailable/failed),
-	// rolling quota history, cooldowns, exhausted marker, pacer cycle counters, and LastAutomateRun slice.
-	now := a.nowUTC()
-	a.mu.Lock()
-	for _, ent := range a.state.AutomateOrderHistory[listID] {
-		if ent.TMDBID > 0 {
-			deletedTMDB[ent.TMDBID] = true
-		}
-	}
-	delete(a.state.AutomateOrderHistory, listID)
-
-	if len(a.state.AutomateOrders) > 0 {
-		keptOrders := a.state.AutomateOrders[:0]
-		for _, ord := range a.state.AutomateOrders {
-			if ord.ListID == listID {
-				if ord.TMDBID > 0 {
-					deletedTMDB[ord.TMDBID] = true
-				}
-				continue
-			}
-			keptOrders = append(keptOrders, ord)
-		}
-		a.state.AutomateOrders = append([]AutomateOrderRecord(nil), keptOrders...)
-	}
-	for tid := range deletedTMDB {
-		a.clearAutomateQuarantineLocked("movie", tid)
-	}
-	delete(a.state.AutomateListExhausted, listID)
-	delete(a.state.AutomatePacer.ActiveCycleReplacements, strconv.Itoa(listID))
-	if a.state.AutomatePacer.CurrentListID == listID {
-		a.state.AutomatePacer.CurrentListID = 0
-		a.state.AutomatePacer.CurrentCycleID = ""
-		a.state.AutomatePacer.ListStartedAt = ""
-		a.state.AutomatePacer.SettleDeadlineAt = ""
-	}
-	if a.state.LastAutomateRun != nil && len(a.state.LastAutomateRun.ListResults) > 0 {
-		keptRes := a.state.LastAutomateRun.ListResults[:0]
-		for _, lr := range a.state.LastAutomateRun.ListResults {
-			if lr.ListID == listID {
-				continue
-			}
-			keptRes = append(keptRes, lr)
-		}
-		a.state.LastAutomateRun.ListResults = append([]AutomateListRunResult(nil), keptRes...)
-	}
-	a.appendAutomateHistoryLocked(now, "deleted", listID, listName, "", 0, 0, fmt.Sprintf("Cleared %d tagged movie(s) and reset list state", len(tagged)), false)
-	a.cacheEpoch++
-	rawState, serErr := a.serializeStateLocked()
-	a.mu.Unlock()
-	if serErr == nil {
-		_ = a.writeSerializedState(rawState)
-	}
-	a.invalidateSiloMovieLookupCache()
-
-	waitWindow := a.siloScanWaitTimeout
-	a.deleteCleanupWG.Add(1)
-	go func() {
-		defer a.deleteCleanupWG.Done()
-		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		bgTrace := a.StartRunTrace("AUTOMATE", "beta_delete_silo_cleanup", false)
-
-		if len(deletedKeys) > 0 && hasSiloKey {
-			w := waitWindow
-			if w <= 0 {
-				w = 30 * time.Second
-			}
-			pollInterval := 2 * time.Second
-			if w < 2*time.Second {
-				pollInterval = 50 * time.Millisecond
-			}
-			checkAllGoneFromSilo := func() (bool, error) {
-				lookup, sErr := a.buildSiloMovieCatalogLookupFresh(bgCtx, bgTrace)
-				if sErr != nil {
-					return false, sErr
-				}
-				for _, dk := range deletedKeys {
-					if _, found := findMovieInSiloLookup(lookup, dk.tmdbID, "", dk.title, dk.year); found {
-						return false, nil
-					}
-				}
-				return true, nil
-			}
-			deadline := time.Now().Add(w)
-			allGone := false
-			for {
-				gone, cErr := checkAllGoneFromSilo()
-				if cErr == nil && gone {
-					allGone = true
-					break
-				}
-				if time.Now().After(deadline) {
-					break
-				}
-				select {
-				case <-bgCtx.Done():
-					bgTrace.Finish("Background Silo cleanup cancelled", bgCtx.Err())
-					return
-				case <-time.After(pollInterval):
-				}
-			}
-			if !allGone {
-				bgTrace.Step("Deleted titles still present in Silo after wait window — triggering Silo library scan", fmt.Sprintf("list_id=%d", listID))
-				_ = a.triggerSiloLibraryScan(bgCtx, bgTrace)
-				postScanDeadline := time.Now().Add(w)
-				for {
-					gone, cErr := checkAllGoneFromSilo()
-					if cErr == nil && gone {
-						break
-					}
-					if time.Now().After(postScanDeadline) {
-						break
-					}
-					select {
-					case <-bgCtx.Done():
-						bgTrace.Finish("Background Silo cleanup cancelled", bgCtx.Err())
-						return
-					case <-time.After(pollInterval):
-					}
-				}
-			}
-		}
-
-		a.syncSingleList(bgCtx, listID, "automate_cleanup")
-		bgTrace.Finish(fmt.Sprintf("Background Silo cleanup completed for list #%d", listID), nil)
-	}()
-
-	trace.Finish(fmt.Sprintf("Deleted %d %s movie(s) and reset Automate state for list #%d (Silo cleanup running in background)", len(tagged), AutomateTagLabel, listID), nil)
-	return tagged, nil
 }

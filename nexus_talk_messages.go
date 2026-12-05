@@ -31,12 +31,13 @@ var nexusTalkMessagesEN = map[string]string{
 	"test_verified_toast":   "2-Way Verification confirmed!",
 
 	// Link preview card & actions
-	"preview_in_silo":       "✅ <b>Already in Silo</b>",
-	"preview_in_radarr":     "⏳ <b>Already queued in Radarr</b>",
+	"preview_in_silo":         "✅ <b>Already in Silo</b>",
+	"preview_in_silo_quality": "✅ <b>Already in Silo</b> · %s",
+	"preview_in_radarr":       "⏳ <b>Already queued in Radarr</b>",
 	"preview_via_provider":  "via %s",
 	"preview_tv_paused":     "📺 TV show automation via Sonarr is paused in this beta, so downloads are movies-only. You can still tap <b>/watchlist</b> to add it to MDBList.",
 	"btn_download":          "/download",
-	"btn_justdownload":      "/justdownload",
+	"btn_express":           "/express",
 	"btn_watchlist":         "/watchlist",
 	"btn_cancel":            "Cancel",
 
@@ -54,16 +55,18 @@ var nexusTalkMessagesEN = map[string]string{
 	"status_unavailable":    "⚠️ Could not find any matching release for %s.",
 	"status_failed":         "❌ Download failed for %s (%s).",
 	"status_downloading":    "⬇️ Now downloading %s · Estimated delivery %s",
-	"status_ready":          "✅ %s is ready in Silo (delivered in %s)",
-	"status_already_silo":   "✅ %s is already in Silo.",
-	"status_already_radarr": "⏳ %s is already in Radarr — searching/monitoring active.",
+	"status_ready":                "✅ %s is ready in Silo (delivered in %s)",
+	"status_already_silo":         "✅ %s is already in Silo.",
+	"status_already_silo_quality": "✅ %s is already in Silo (%s).",
+	"status_already_radarr":       "⏳ %s is already in Radarr — searching/monitoring active.",
 
 	// Post-download sofa control card
 	"btn_keep":              "Keep",
 	"btn_delete":            "Delete",
 	"kept_confirmed":        "🔒 <b>%s</b> is protected — Watched Cleanup and Auto-expire will never delete it.",
+	"keep_missing_tag":      "⚠️ Cannot mark <b>%s</b> as Keep because it is a read-only library title without a Nexus tag (<code>nexus-talk</code>).",
 	"deleted_confirmed":     "🗑️ Deleted <b>%s</b> from Radarr and Silo.",
-	"delete_missing_tag":    "⚠️ Refused to delete <b>%s</b> because it does not carry the internal <code>nexus-automate</code> tag.",
+	"delete_missing_tag":    "⚠️ Refused to delete <b>%s</b> because it does not carry the internal <code>nexus-talk</code> tag.",
 	"delete_failed":         "⚠️ Could not delete <b>%s</b>: %s",
 
 	// Proactive Automate notifications
@@ -73,16 +76,16 @@ var nexusTalkMessagesEN = map[string]string{
 	"notify_daily_summary":      "☀️ <b>Nexus Morning Summary</b>\n%s",
 
 	// Errors & general replies
-	"err_radarr_disabled":   "⚠️ Radarr is not enabled or configured in <b>Nexus → Settings → Automate → Servers</b>.",
+	"err_radarr_disabled":   "⚠️ Radarr is not enabled or configured in <b>Nexus → Settings → Nexus Automate → Servers</b>.",
 	"err_lookup_failed":     "⚠️ Could not resolve that link in Radarr/TMDb (%s).",
 	"err_no_pending":        "Send an IMDb, TMDb, Rotten Tomatoes, or Letterboxd link first (or try <code>/search title</code>).",
 	"prompt_search_title":   "🔍 What movie would you like to search for?",
-	"prompt_justdownload":   "⚡ Paste a link or type a title to quick-download:",
+	"prompt_express":        "⚡ Paste a link or type a title to start an express download:",
 	"prompt_cancelled":      "✖️ Cancelled.",
 	"run_choose_list":       "⚡ <b>Run Automate List</b>\nTap a list below to start an immediate pass:",
 	"run_choose_list_quiet": "🌙 <b>Quiet Hours are active until %s</b> — scheduled runs are paused, or tap a list below to run manually now:",
 	"run_no_lists":          "⚠️ No active Automate lists are currently enabled.",
-	"help_text":             "🤖 <b>Nexus Talk Commands</b>\n• Paste any <b>IMDb</b>, <b>TMDb</b>, <b>Rotten Tomatoes</b>, or <b>Letterboxd</b> link to preview, download, or watchlist\n• <code>/search &lt;title&gt;</code> — Search movies by title\n• <code>/justdownload &lt;link or title&gt;</code> — Instant download with default preset\n• <code>/status</code> — Nexus, Radarr &amp; active order overview\n• <code>/lists</code> — Synced MDBList collections\n• <code>/jobs</code> — Active jobs &amp; next schedule\n• <code>/recent</code> — Recent deliveries\n• <code>/queue</code> — Active Nexus Radarr queue\n• <code>/run</code> — Trigger an Automate list pass interactively\n• <code>/presets</code> — Configured download presets\n• Swipe-reply <code>keep</code> or <code>delete</code> on any delivered poster card",
+	"help_text":             "🤖 <b>Nexus Talk Commands</b>\n• Paste any <b>IMDb</b>, <b>TMDb</b>, <b>Rotten Tomatoes</b>, or <b>Letterboxd</b> link to preview, download, or watchlist\n• <code>/search &lt;title&gt;</code> — Search movies by title\n• <code>/express &lt;link or title&gt;</code> — Instant download with default preset\n• <code>/status</code> — Nexus, Radarr &amp; active order overview\n• <code>/lists</code> — Synced MDBList collections\n• <code>/jobs</code> — Active jobs &amp; next schedule\n• <code>/recent</code> — Recent deliveries\n• <code>/queue</code> — Active Nexus Radarr queue\n• <code>/run</code> — Trigger an Automate list pass interactively\n• <code>/presets</code> — Configured download presets\n• Swipe-reply <code>keep</code> or <code>delete</code> on any delivered poster card",
 }
 
 func escapeTelegramHTML(s string) string {

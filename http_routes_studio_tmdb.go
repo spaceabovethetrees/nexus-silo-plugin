@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (a *App) registerStudioTMDBRoutes(mux *http.ServeMux) {
@@ -309,20 +310,36 @@ func (a *App) registerStudioTMDBRoutes(mux *http.ServeMux) {
 			}
 		}
 
-		if a.isDryRunMode() {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-
 		a.mu.Lock()
+		var listName string
 		if r := a.state.Rules[listID]; r != nil {
+			listName = strings.TrimSpace(r.CustomTitle)
 			r.LastPosterHash = ""
 			r.PendingPosterPush = false
 			r.SiloPosterIsCollage = true
 			_ = a.saveStateLocked()
 		}
+		for _, cl := range a.state.CachedLists {
+			if cl.ID == listID && listName == "" {
+				listName = cl.Name
+				break
+			}
+		}
 		a.cacheEpoch++
 		a.mu.Unlock()
+		if a.eventStore != nil {
+			a.eventStore.RecordEvent(LedgerEvent{
+				Module:      "nexus_poster",
+				Provider:    "silo",
+				MediaType:   "mixed",
+				Category:    "poster",
+				Severity:    "info",
+				ListID:      listID,
+				ListName:    listName,
+				Summary:     fmt.Sprintf("Deleted custom collection poster for list #%d", listID),
+				TimestampMs: time.Now().UTC().UnixMilli(),
+			})
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 

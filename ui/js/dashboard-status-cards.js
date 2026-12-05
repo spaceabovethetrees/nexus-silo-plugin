@@ -17,15 +17,6 @@ function renderAutoEventSwitch() {
   }
 }
 
-function renderDryRunPill() {
-  const pill = document.getElementById("dryRunTopbarPill");
-  if (!pill) return;
-  const active = Boolean(isDebugSimulateEnabled() && state && state.dry_run_mode);
-  pill.textContent = t("dryRunTopbarPill");
-  pill.title = t("dryRunTopbarTitle");
-  pill.classList.toggle("hidden", !active);
-}
-
 function isLogsPanelOpen() {
   return Boolean(document.getElementById("masterSettingsModal")?.classList.contains("open") && activeMasterTab === "logs");
 }
@@ -39,21 +30,7 @@ function renderLogsHeaderDebugSwitch() {
 }
 
 function renderGeneralPanel() {
-  const debugSimOn = isDebugSimulateEnabled();
   const debugOn = Boolean(state && state.debug_logging);
-  const dryRunOn = Boolean(state && state.dry_run_mode);
-
-  const swSim = document.getElementById("swGeneralDebugSimulate");
-  if (swSim) {
-    swSim.classList.toggle("on", debugSimOn);
-    swSim.setAttribute("aria-checked", String(debugSimOn));
-  }
-  const simBadge = document.getElementById("generalDebugSimulateBadge");
-  if (simBadge) {
-    simBadge.textContent = debugSimOn ? t("generalDebugSimulateOn") : t("generalDebugSimulateOff");
-    simBadge.classList.toggle("warn", debugSimOn);
-  }
-
   renderAutoEventSwitch();
 
   const swDbg = document.getElementById("swGeneralDebugLogging");
@@ -66,58 +43,10 @@ function renderGeneralPanel() {
     dbgBadge.textContent = debugOn ? t("generalDebugOn") : t("generalDebugOff");
     dbgBadge.classList.toggle("ok", debugOn);
   }
-
-  const dryCard = document.getElementById("generalDryRunCard");
-  if (dryCard) {
-    dryCard.classList.toggle("hidden", !debugSimOn);
-  }
-  const swDry = document.getElementById("swGeneralDryRunMode");
-  if (swDry) {
-    swDry.classList.toggle("on", dryRunOn);
-    swDry.setAttribute("aria-checked", String(dryRunOn));
-  }
-  const dryBadge = document.getElementById("generalDryRunBadge");
-  if (dryBadge) {
-    dryBadge.textContent = dryRunOn ? t("generalDryRunOn") : t("generalDryRunOff");
-    dryBadge.classList.toggle("warn", dryRunOn);
-  }
 }
 
 function openMasterSettingsGeneral() {
   openMasterSettingsModal("general");
-}
-
-async function toggleDebugAndSimulate() {
-  const prev = isDebugSimulateEnabled();
-  const next = !prev;
-  state.debug_and_simulate = next;
-  renderGeneralPanel();
-  renderDryRunPill();
-  updateAutomateLabTabVisibility();
-  try {
-    const res = await apiFetch("api/settings/general", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ debug_and_simulate: next })
-    });
-    if (!res.ok) {
-      throw new Error(await res.text());
-    }
-    await loadState(false, { skipJobPollKick: true, refreshArrConfig: true });
-    renderGeneralPanel();
-    renderDryRunPill();
-    renderAutomatePanel();
-    renderFrontStatusSection();
-    if (isLogsPanelOpen()) {
-      await loadLogs();
-    }
-  } catch (e) {
-    state.debug_and_simulate = prev;
-    renderGeneralPanel();
-    renderDryRunPill();
-    updateAutomateLabTabVisibility();
-    setActionStatus(e.message || t("requestFailed"), "err", false);
-  }
 }
 
 async function toggleDebugLogging() {
@@ -142,34 +71,6 @@ async function toggleDebugLogging() {
     state.debug_logging = prev;
     renderGeneralPanel();
     renderLogsHeaderDebugSwitch();
-    setActionStatus(e.message || t("requestFailed"), "err", false);
-  }
-}
-
-async function toggleDryRunMode() {
-  if (!isDebugSimulateEnabled()) return;
-  const prev = Boolean(state && state.dry_run_mode);
-  const next = !prev;
-  state.dry_run_mode = next;
-  renderGeneralPanel();
-  renderDryRunPill();
-  try {
-    const res = await apiFetch("api/settings/general", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dry_run_mode: next })
-    });
-    if (!res.ok) {
-      throw new Error(await res.text());
-    }
-    renderFrontStatusSection();
-    if (isLogsPanelOpen()) {
-      await loadLogs();
-    }
-  } catch (e) {
-    state.dry_run_mode = prev;
-    renderGeneralPanel();
-    renderDryRunPill();
     setActionStatus(e.message || t("requestFailed"), "err", false);
   }
 }
@@ -369,7 +270,6 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   }
   safeUiCall("updateBackLink", () => updateBackLink());
   safeUiCall("renderAutoEventSwitch", () => renderAutoEventSwitch());
-  safeUiCall("renderDryRunPill", () => renderDryRunPill());
   safeUiCall("renderLogsHeaderDebugSwitch", () => renderLogsHeaderDebugSwitch());
   safeUiCall("renderStatusFilter", () => renderStatusFilter());
   safeUiCall("renderHeroBackdrop", () => renderHeroBackdrop());
@@ -388,12 +288,14 @@ async function loadState(captureInitialOrder = false, opts = {}) {
     safeUiCall("renderGeneralPanel", () => renderGeneralPanel());
   }
   if (activeMasterTab === "scheduler") {
-    safeUiCall("renderSchedulerPanel", () => renderSchedulerPanel());
+    if (activeSchedulerSubTab === "statistics" && typeof renderStatisticsPanel === "function") {
+      safeUiCall("renderStatisticsPanel", () => renderStatisticsPanel(false));
+    } else {
+      safeUiCall("renderSchedulerPanel", () => renderSchedulerPanel());
+    }
   }
   if (activeMasterTab === "automate") {
     safeUiCall("renderAutomateTabLive", () => {
-      renderAutomateDryRunCard();
-      updateAutomateLabTabVisibility();
       if (activeAutomateSubTab === "overview") {
         if (opts.refreshArrConfig && typeof populateOverviewUI === "function") {
           populateOverviewUI();
@@ -407,15 +309,13 @@ async function loadState(captureInitialOrder = false, opts = {}) {
       } else if (activeAutomateSubTab === "lists") {
         patchAutomateListsLiveUI();
       } else if (activeAutomateSubTab === "history") {
-        renderAutomateHistoryTab();
-      } else if (activeAutomateSubTab === "lab") {
-        renderAutomateLabTab();
+        renderAutomateHistoryTab(false);
       } else if (activeAutomateSubTab === "servers" && opts.refreshArrConfig) {
         populateArrConfigUI();
       }
     });
   }
-  if (activeMasterTab === "status") {
+  if (activeMasterTab === "providers" && activeProviderSubTab === "status") {
     safeUiCall("renderStatusPanel", () => renderStatusPanel());
   }
   if (activeMasterTab === "providers" && activeProviderSubTab === "telegram" && typeof populateTelegramSettingsUI === "function") {
@@ -423,9 +323,6 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   }
   if (activeMasterTab === "nexustalk" && typeof renderNexusTalkPanel === "function") {
     safeUiCall("renderNexusTalkPanel", () => renderNexusTalkPanel());
-  }
-  if (activeMasterTab === "statistics" && typeof renderStatisticsPanel === "function") {
-    safeUiCall("renderStatisticsPanel", () => renderStatisticsPanel());
   }
   if (typeof patchAutomateSetupModalLiveUI === "function") {
     safeUiCall("patchAutomateSetupModalLiveUI", () => patchAutomateSetupModalLiveUI());
@@ -553,7 +450,7 @@ async function runLiveCredentialValidation() {
   credentialsValidating = true;
   const prevReqValid = areRequiredCredentialsValid();
   renderRequiredCredentialsGate();
-  if (activeMasterTab === "status") renderStatusPanel();
+  if (activeMasterTab === "providers" && activeProviderSubTab === "status") renderStatusPanel();
 
   try {
     const res = await apiFetch("api/credentials/validate", { method: "POST" });
@@ -575,7 +472,7 @@ async function runLiveCredentialValidation() {
   } finally {
     credentialsValidating = false;
     renderSupporterGate();
-    if (activeMasterTab === "status") renderStatusPanel();
+    if (activeMasterTab === "providers" && activeProviderSubTab === "status") renderStatusPanel();
     if (activeMasterTab === "providers" && activeProviderSubTab === "tmdb") populateTMDBSettingsUI();
     populateArtworkSourceSelect("master");
     updateArtworkControlsAvailability("master");
@@ -1010,12 +907,11 @@ function isMasterAutomateTabOpen() {
 }
 
 function hasActiveAutomatePollingWork() {
-  const debugSim = isDebugSimulateEnabled();
   const orders = Array.isArray(state?.automate_orders) ? state.automate_orders : [];
-  const activeOrders = orders.some(o => (debugSim || !o.simulated) && ["ordered", "searching", "downloading", "importing", "indexing"].includes(String(o.status || "").toLowerCase()));
+  const activeOrders = orders.some(o => ["ordered", "searching", "downloading", "importing", "indexing"].includes(String(o.status || "").toLowerCase()));
   const jobAuto = Boolean(state?.job?.running && state?.job?.kind === "automate");
   if (activeOrders || jobAuto) return true;
-  if (isMasterAutomateTabOpen() && (state?.automate_has_active_orders || activeAutomateSubTab === "jobs" || activeAutomateSubTab === "history" || activeAutomateSubTab === "lab")) {
+  if (isMasterAutomateTabOpen() && (state?.automate_has_active_orders || activeAutomateSubTab === "jobs" || activeAutomateSubTab === "history")) {
     return true;
   }
   return false;
@@ -1153,11 +1049,19 @@ function renderFrontAutomateStatsSection() {
   `;
 }
 
+function isNexusTalkOrderRecord(ord) {
+  if (!ord) return false;
+  if (String(ord.owner_tag || "").toLowerCase() === "nexus-talk") return true;
+  if (Number(ord.list_id) === NEXUS_TALK_LIST_ID) return true;
+  return Boolean(ord.nexus_talk_request);
+}
+
 function renderFrontStatusSection() {
   setTextById("frontStatusTitle", t("frontStatusTitle"));
-  const debugSim = isDebugSimulateEnabled();
+  const activeStatusSet = new Set(["ordered", "searching", "downloading", "importing", "indexing"]);
+  const allOrders = Array.isArray(state?.automate_orders) ? state.automate_orders : [];
 
-  // --- Subsection 1: MDBList Sync ---
+  // --- Top Left: Nexus Sync ---
   const syncBox = document.getElementById("frontStatusSyncBox");
   if (syncBox) {
     const job = state?.job || {};
@@ -1165,13 +1069,9 @@ function renderFrontStatusSection() {
     const sc = state?.scheduler || {};
     const intervalMins = typeof sc.interval_minutes === "number" ? sc.interval_minutes : 60;
     const schedLabel = getScheduleIntervalLabel(intervalMins);
-    const drySyncBadge = (debugSim && state?.dry_run_mode)
-      ? `<span class="badge general-status-badge warn">${escapeHtml(t("dryRunTopbarPill"))}</span>`
-      : "";
 
     const badgesHTML = `
       <div class="front-status-badges">
-        ${drySyncBadge}
         <span class="badge ${autoOn ? "ok" : ""}">${escapeHtml(autoOn ? t("statusSyncAutoOnBadge") : t("statusSyncAutoOffBadge"))}</span>
         <span class="badge">${escapeHtml(schedLabel)}</span>
       </div>
@@ -1204,7 +1104,7 @@ function renderFrontStatusSection() {
       `;
     } else if (state?.last_full_sync) {
       syncStateCls = "is-ok";
-      const enabledRules = Object.values(state?.rules || {}).filter(r => r && r.enabled);
+      const enabledRules = Object.values(state?.rules || {}).filter(r => r && r.enabled && r.list_id !== NEXUS_TALK_LIST_ID);
       const totalMatched = enabledRules.reduce((sum, r) => sum + Number(r.last_matched_count || 0), 0);
       const timeStr = formatDateTime(state.last_full_sync);
       const msg = t("statusSyncIdleSummary", {
@@ -1236,21 +1136,103 @@ function renderFrontStatusSection() {
     `;
   }
 
-  // --- Subsection 2: MDBList Automate ---
+  // --- Top Right: Nexus Talk ---
+  const talkBox = document.getElementById("frontStatusNexusTalkBox");
+  if (talkBox) {
+    const tg = state?.telegram || {};
+    const ntStat = state?.nexus_talk_status || {};
+    const connected = Boolean(ntStat.connected || tg.configured);
+    const twoWay = Boolean(ntStat.two_way_verified || tg.two_way_verified);
+    const botUname = String(ntStat.bot_username || tg.bot_username || "").trim();
+    const talkActiveOrders = allOrders.filter(o => isNexusTalkOrderRecord(o) && activeStatusSet.has(String(o.status || "").toLowerCase()));
+    const isTalkActive = talkActiveOrders.length > 0 || Number(ntStat.active_orders || 0) > 0;
+
+    let statusPillHTML = `<span class="badge">${escapeHtml(t("tgStatusNotConnected"))}</span>`;
+    if (connected && twoWay) {
+      statusPillHTML = `<span class="badge ok">✓ ${escapeHtml(t("tgTwoWayVerified"))}</span>`;
+    } else if (connected) {
+      statusPillHTML = `<span class="badge automate-pending">${escapeHtml(t("tgTwoWayUnverified"))}</span>`;
+    }
+    const botBadgeHTML = botUname
+      ? `<span class="badge">@${escapeHtml(botUname)}</span>`
+      : "";
+
+    let talkBodyHTML = "";
+    let talkCls = "";
+    if (isTalkActive && talkActiveOrders.length > 0) {
+      talkCls = "is-running";
+      const lead = pickPriorityBannerOrder(talkActiveOrders) || talkActiveOrders[0];
+      const qualTxt = String(lead.quality_name || lead.quality_tier || "").trim();
+      const pct = ["downloading", "importing", "indexing"].includes(String(lead.status || "").toLowerCase())
+        ? Math.max(0, Math.min(100, Number(lead.progress_pct || 0)))
+        : null;
+      const etaTxt = lead.time_left ? ` · ${lead.time_left}` : "";
+      const progressBar = pct !== null
+        ? `<div class="automate-live-progress"><div class="automate-live-progress-bar" style="width:${pct.toFixed(0)}%"></div></div>`
+        : `<div class="front-sync-marquee"><div class="front-sync-marquee-bar"></div></div>`;
+      const chips = `<div class="automate-order-chips">${talkActiveOrders.map(formatOrderChipLabel).join("")}</div>`;
+      talkBodyHTML = `
+        <div class="front-nt-progress-wrap">
+          <div class="front-nt-line">
+            <span class="front-sync-line is-running">${spinnerHTML()} <span>${escapeHtml((lead.status_detail || lead.title || "Downloading") + etaTxt)}</span></span>
+            ${qualTxt ? `<span class="badge">${escapeHtml(qualTxt)}</span>` : ""}
+          </div>
+          ${progressBar}
+          ${chips}
+        </div>
+      `;
+    } else if (!connected) {
+      talkBodyHTML = `
+        <div class="front-sync-line is-idle">
+          <span class="front-sync-text">${escapeHtml(t("statusNexusTalkDisconnected"))}</span>
+        </div>
+      `;
+    } else {
+      talkCls = twoWay ? "is-ok" : "";
+      const totalOrd = Number(ntStat.total_ordered || 0);
+      const totalDel = Number(ntStat.total_delivered || 0);
+      const lastTitle = String(ntStat.last_delivery_title || "").trim();
+      const lastAt = ntStat.last_delivery_at ? formatDateTime(ntStat.last_delivery_at) : "";
+      const summaryLine = lastTitle
+        ? t("statusNexusTalkLatestDelivery", { title: lastTitle, time: lastAt || "—" })
+        : t("statusNexusTalkReadyIdle");
+      talkBodyHTML = `
+        <div class="front-sync-line ${twoWay ? "is-ok" : "is-idle"}">
+          ${twoWay ? `<span class="front-status-dot ok" aria-hidden="true">✓</span>` : ""}
+          <span class="front-sync-text">${escapeHtml(summaryLine)}</span>
+        </div>
+        <div class="front-nt-meta">${escapeHtml(t("statusNexusTalkTotals", { ordered: totalOrd.toLocaleString(currentLang), delivered: totalDel.toLocaleString(currentLang) }))}</div>
+      `;
+    }
+
+    talkBox.className = `front-status-subcard ${talkCls}`;
+    talkBox.innerHTML = `
+      <div class="front-subcard-head">
+        <span class="front-subcard-title">${escapeHtml(t("masterTabNexusTalk"))}</span>
+        <div class="front-status-badges">
+          ${botBadgeHTML}
+          ${statusPillHTML}
+        </div>
+      </div>
+      <div class="front-subcard-body">${talkBodyHTML}</div>
+    `;
+  }
+
+  // --- Bottom Row (Full Width): Nexus Automate ---
   const autoBox = document.getElementById("frontStatusAutomateBox");
   if (autoBox) {
-    const orders = Array.isArray(state?.automate_orders) ? state.automate_orders : [];
-    const activeOrders = orders.filter(o =>
-      (debugSim || !o.simulated) &&
-      ["ordered", "searching", "downloading", "importing", "indexing"].includes(String(o.status || "").toLowerCase())
+    const activeOrders = allOrders.filter(o =>
+      !isNexusTalkOrderRecord(o) &&
+      activeStatusSet.has(String(o.status || "").toLowerCase())
     );
     const jobRunningAutomate = Boolean(state?.job?.running && state?.job?.kind === "automate");
 
     const quietBadge = state?.automate_quiet_hours_active
       ? `<span class="badge automate-quiet-badge">${escapeHtml(state.automate_quiet_hours_until ? t("automateQuietActiveUntil", { time: formatDateTime(state.automate_quiet_hours_until) }) : t("automateQuietActive"))}</span>`
       : "";
-    const globalDisabledBadge = (debugSim && state?.disable_global_quota)
-      ? `<span class="badge automate-global-quota-badge beta-disabled">${escapeHtml(t("automateGlobalQuotaDisabledBeta"))}</span>`
+    const nextRunAt = state?.automate_pacer?.next_run_at || "";
+    const nextJobBadge = nextRunAt
+      ? `<span class="badge">${escapeHtml(t("automateNextRunLbl"))} ${escapeHtml(formatDateTime(nextRunAt))}</span>`
       : "";
 
     let activeBannerHTML = "";
@@ -1292,23 +1274,15 @@ function renderFrontStatusSection() {
     if (rawRuns.length === 0 && state?.last_automate_run && state.last_automate_run.timestamp) {
       rawRuns = [state.last_automate_run];
     }
-    const visibleRuns = rawRuns.filter(run => {
-      if (!run || !run.timestamp) return false;
-      if (!debugSim && (run.simulated || run.dry_run || String(run.trigger || "").toLowerCase().startsWith("lab_"))) {
-        return false;
-      }
-      return true;
-    }).slice(0, 5);
+    const visibleRuns = rawRuns.filter(run => Boolean(run && run.timestamp)).slice(0, 5);
 
     let runsHTML = "";
-    const allOrders = Array.isArray(state?.automate_orders) ? state.automate_orders : [];
-    const activeStatuses = new Set(["ordered", "searching", "downloading", "importing", "indexing"]);
     if (visibleRuns.length === 0) {
       runsHTML = `<div class="front-automate-empty">${escapeHtml(t("statusAutomateNone"))}</div>`;
     } else {
       runsHTML = `<div class="front-automate-runs-list">${visibleRuns.map(run => {
         const activeForRun = run.run_id
-          ? allOrders.filter(o => o && (o.cycle_id === run.run_id || o.run_id === run.run_id) && activeStatuses.has(String(o.status || "").toLowerCase())).length
+          ? allOrders.filter(o => o && (o.cycle_id === run.run_id || o.run_id === run.run_id) && activeStatusSet.has(String(o.status || "").toLowerCase())).length
           : 0;
         const inProgressCnt = Math.max(Number(run.in_progress_count || 0), activeForRun);
         const rawTone = String(run.status_tone || "");
@@ -1321,7 +1295,7 @@ function renderFrontStatusSection() {
         const timeRange = formatFrontRunTimeRange(run.started_at || run.timestamp, run.ended_at || run.timestamp);
 
         const listResults = Array.isArray(run.list_results) ? run.list_results : [];
-        let listLabel = "Automate";
+        let listLabel = t("masterTabAutomate");
         if (listResults.length === 1) {
           listLabel = listResults[0].list_name || `#${listResults[0].list_id || 0}`;
         } else if (listResults.length > 1) {
@@ -1336,9 +1310,7 @@ function renderFrontStatusSection() {
         }
         const orderedCnt = Number(run.total_ordered || 0);
         const deliveredCnt = Number(run.delivered_count || 0);
-        if (run.dry_run) {
-          parts.push(t("statusAutomateSimulatedCount", { count: orderedCnt }));
-        } else if (orderedCnt > 0 && deliveredCnt > 0) {
+        if (orderedCnt > 0 && deliveredCnt > 0) {
           parts.push(t("statusAutomateDownloadedRatio", { done: deliveredCnt, total: orderedCnt }));
         } else if (orderedCnt > 0) {
           parts.push(t("statusAutomateOrderedCount", { count: orderedCnt }));
@@ -1356,27 +1328,22 @@ function renderFrontStatusSection() {
         }
         parts.push(outcomeText);
 
-        const dryPill = (debugSim && run.dry_run)
-          ? `<span class="badge automate-mode-dry">${escapeHtml(t("automateModeDryRun"))}</span>`
-          : "";
-
         return `
           <div class="front-automate-run-row tone-${escapeHtml(tone)}">
             <span class="front-run-dot tone-${escapeHtml(tone)}" aria-hidden="true"></span>
             <span class="front-run-summary">${escapeHtml(parts.join(" · "))}</span>
-            ${dryPill}
           </div>
         `;
       }).join("")}</div>`;
     }
 
-    autoBox.className = "front-status-subcard";
+    autoBox.className = "front-status-subcard front-status-automate-row";
     autoBox.innerHTML = `
       <div class="front-subcard-head">
         <span class="front-subcard-title">${escapeHtml(t("statusMdblistAutomateTitle"))}</span>
         <div class="front-status-badges">
           ${quietBadge}
-          ${globalDisabledBadge}
+          ${nextJobBadge}
         </div>
       </div>
       <div class="front-subcard-body">
@@ -1998,11 +1965,6 @@ document.addEventListener("keydown", ev => {
     const confirmModal = document.getElementById("confirmModal");
     if (confirmModal && confirmModal.classList.contains("open")) {
       closeConfirmModal();
-      return;
-    }
-    const betaDelModal = document.getElementById("betaDeleteModal");
-    if (betaDelModal && betaDelModal.classList.contains("open")) {
-      closeBetaDeleteModal();
       return;
     }
     const candModal = document.getElementById("candidatePreviewModal");

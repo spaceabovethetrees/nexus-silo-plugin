@@ -213,7 +213,7 @@ func (a *App) SaveNexusTalkPreset(ctx context.Context, incoming NexusTalkPreset)
 		if prevPreset != nil && prevPreset.ProfileMode == "custom" {
 			existingProfileID = prevPreset.RadarrProfileID
 		}
-		trace := a.StartRunTrace("NEXUS_TALK", "preset_profile_build", false)
+		trace := a.StartRunTrace("NEXUS_TALK", "preset_profile_build")
 		built, err := a.buildOrUpdateNamedRadarrProfile(ctx, trace, "Nexus Talk - "+out.Name, existingProfileID, RadarrProfileBuildRequest{
 			MinQuality:        out.MinQuality,
 			MaxQuality:        out.MaxQuality,
@@ -306,7 +306,7 @@ func (a *App) DeleteNexusTalkPreset(ctx context.Context, presetID string) (bool,
 	var profileDeleted bool
 	var skipReason string
 	if removed.ProfileMode == "custom" && removed.RadarrProfileID > 0 {
-		trace := a.StartRunTrace("NEXUS_TALK", "preset_profile_cleanup", false)
+		trace := a.StartRunTrace("NEXUS_TALK", "preset_profile_cleanup")
 		delOK, reason, err := a.DeleteRadarrQualityProfileIfUnused(ctx, trace, removed.RadarrProfileID, id)
 		profileDeleted = delOK
 		skipReason = reason

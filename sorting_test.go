@@ -663,7 +663,7 @@ func TestPreviewPostersRefreshEndpoint(t *testing.T) {
 	}
 }
 
-func TestOver200DryRunTraceAndSortOrderLogging(t *testing.T) {
+func TestOver200SortOrderLogging(t *testing.T) {
 	const totalItems = 205
 	var mdbMovies []map[string]any
 	var catItems []map[string]any
@@ -677,12 +677,9 @@ func TestOver200DryRunTraceAndSortOrderLogging(t *testing.T) {
 		})
 	}
 
-	mutated := false
+	reordered := false
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.Method != http.MethodGet && strings.Contains(r.URL.Path, "/collections") {
-			mutated = true
-		}
 		switch {
 		case r.URL.Path == "/lists/950/items/":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -690,8 +687,15 @@ func TestOver200DryRunTraceAndSortOrderLogging(t *testing.T) {
 				"shows":      []any{},
 				"pagination": map[string]any{"offset": 0, "limit": 1000, "total": totalItems, "has_more": false},
 			})
-		case r.URL.Path == "/api/v2/admin/collections":
+		case r.URL.Path == "/api/v2/admin/collections" && r.Method == http.MethodGet:
 			_, _ = w.Write([]byte(`{"items":[]}`))
+		case r.URL.Path == "/api/v2/admin/collections" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"id":"col-950"}`))
+		case r.URL.Path == "/api/v2/admin/collections/col-950/items/order" && (r.Method == http.MethodPut || r.Method == http.MethodPost):
+			reordered = true
+			_, _ = w.Write([]byte(`{}`))
+		case r.URL.Path == "/api/v2/admin/collections/col-950/items" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
 		case r.URL.Path == "/api/v2/admin/catalog/items":
 			if r.URL.Query().Get("type") == "series" {
 				_, _ = w.Write([]byte(`{"items":[],"page":{"has_more":false}}`))
@@ -709,37 +713,31 @@ func TestOver200DryRunTraceAndSortOrderLogging(t *testing.T) {
 	app.state.MDBListAPIKey = "mdb-key"
 	app.state.SiloAPIKey = "silo-key"
 	app.state.SiloBaseURL = "https://silo.mock"
-	app.state.DebugAndSimulate = true
-	app.state.DryRunMode = true
 	app.state.DebugLogging = true
 	disabledPoster := false
 	app.state.PosterSettings.EnabledByDefault = &disabledPoster
-	app.state.CachedLists = []MDBListMeta{{ID: 950, Name: "DryRun 205", Category: "own"}}
+	app.state.CachedLists = []MDBListMeta{{ID: 950, Name: "Sort 205", Category: "own"}}
 	app.state.Rules = map[int]*ListSyncRule{
 		950: {ListID: 950, Enabled: true, LibraryIDs: []string{"lib1"}, SortOrder: SortOrderTitleDesc},
 	}
 	app.mu.Unlock()
 
 	if err := app.SyncAllEnabled(context.Background(), 950, "manual"); err != nil {
-		t.Fatalf("dry-run sync 205 failed: %v", err)
+		t.Fatalf("sync 205 failed: %v", err)
 	}
-	if mutated {
-		t.Fatal("dry-run mode must not mutate Silo collections")
+	if !reordered {
+		t.Fatal("expected collection reorder endpoint to be called")
 	}
 
 	logs := app.readLogs()
-	foundReorder := false
 	foundSortOrderEval := false
 	for _, entry := range logs {
-		if entry.Step == "DRY_RUN" && strings.Contains(entry.Message, "REORDER_ITEMS") && strings.Contains(entry.Details, "200+") && strings.Contains(entry.Details, "title_desc") {
-			foundReorder = true
-		}
 		if entry.Step == "EVAL_RULE" && entry.Meta["sort_order"] == SortOrderTitleDesc {
 			foundSortOrderEval = true
 		}
 	}
-	if !foundReorder || !foundSortOrderEval {
-		t.Fatalf("expected Dry-Run 200+ REORDER_ITEMS and sort_order EVAL_RULE in RunTracer logs (foundReorder=%v foundSortOrderEval=%v)", foundReorder, foundSortOrderEval)
+	if !foundSortOrderEval {
+		t.Fatalf("expected sort_order EVAL_RULE in RunTracer logs")
 	}
 }
 
@@ -878,7 +876,7 @@ func TestLiveSortingAndOver200VerificationOptional(t *testing.T) {
 		}
 	}
 
-	trace := app.StartRunTrace("SYNC", "live_verify", false)
+	trace := app.StartRunTrace("SYNC", "live_verify")
 	app.applyCollectionOrder(ctx, trace, colID, "__nexus_live_200plus_verify__", tmpListID, SortOrderMDBListDefault, sampleCIDs, map[string]int{})
 
 	// Read back all items across cursor pages and confirm exact order + contiguous 0..N-1 positions

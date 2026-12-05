@@ -24,17 +24,71 @@ func (a *App) scheduleDebouncedWatchedSweep(delay time.Duration) {
 
 // NotifyAutomateCatalogEvent wakes active order monitoring and schedules a debounced watched check when Silo
 // emits catalog.library.changed, catalog.item.changed, or scan.completed.
+// Bursts are coalesced with a 2.5-second trailing debounce and 5-second minimum cooldown (bypassed
+// immediately when scan.completed arrives while active orders are awaiting Silo indexing).
 func (a *App) NotifyAutomateCatalogEvent(eventType string) {
 	a.invalidateSiloMovieLookupCache()
+	evName := strings.TrimSpace(eventType)
 	a.mu.RLock()
 	hasOrders := len(a.state.AutomateOrders) > 0
+	hasIndexingOrder := false
+	for _, ord := range a.state.AutomateOrders {
+		if strings.EqualFold(ord.Status, AutomateOrderStatusIndexing) ||
+			strings.EqualFold(ord.Status, AutomateOrderStatusImporting) {
+			hasIndexingOrder = true
+			break
+		}
+	}
 	a.mu.RUnlock()
 	if !hasOrders {
 		return
 	}
-	a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Received Silo %s event; waking order monitor", strings.TrimSpace(eventType)), "")
-	a.wakeOrderMonitor()
-	a.scheduleDebouncedWatchedSweep(15 * time.Second)
+
+	const catalogDebounce = 2500 * time.Millisecond
+	const catalogCooldown = 5 * time.Second
+
+	if strings.EqualFold(evName, "scan.completed") && hasIndexingOrder {
+		a.catalogEventMu.Lock()
+		if a.catalogEventTimer != nil {
+			a.catalogEventTimer.Stop()
+			a.catalogEventTimer = nil
+		}
+		a.catalogEventPending = ""
+		a.catalogEventLastWake = time.Now()
+		a.catalogEventMu.Unlock()
+		a.writeLog("DEBUG", "AUTOMATE", "Received Silo scan.completed while indexing order awaits; waking order monitor immediately", "")
+		a.wakeOrderMonitor()
+		a.scheduleDebouncedWatchedSweep(15 * time.Second)
+		return
+	}
+
+	a.catalogEventMu.Lock()
+	defer a.catalogEventMu.Unlock()
+	a.catalogEventPending = evName
+	delay := catalogDebounce
+	if !a.catalogEventLastWake.IsZero() {
+		sinceLast := time.Since(a.catalogEventLastWake)
+		if sinceLast < catalogCooldown {
+			rem := catalogCooldown - sinceLast
+			if rem > delay {
+				delay = rem
+			}
+		}
+	}
+	if a.catalogEventTimer != nil {
+		a.catalogEventTimer.Stop()
+	}
+	a.catalogEventTimer = time.AfterFunc(delay, func() {
+		a.catalogEventMu.Lock()
+		pendingEv := a.catalogEventPending
+		a.catalogEventPending = ""
+		a.catalogEventTimer = nil
+		a.catalogEventLastWake = time.Now()
+		a.catalogEventMu.Unlock()
+		a.writeLog("DEBUG", "AUTOMATE", fmt.Sprintf("Coalesced Silo %s event; waking order monitor", pendingEv), "")
+		a.wakeOrderMonitor()
+		a.scheduleDebouncedWatchedSweep(15 * time.Second)
+	})
 }
 
 // HandleSiloSessionStopped reacts to Silo session.stopped events (3s debounce to coalesce bursts).
@@ -270,7 +324,7 @@ func isNewPostDeliveryWatch(ord *AutomateOrderRecord, watched bool, watchedAt ti
 }
 
 func (a *App) snapshotOrderDeliveryBaseline(ctx context.Context, trace *RunTrace, ord *AutomateOrderRecord, watchedCfg AutomateWatchedSettings, profiles []SiloProfileRef) {
-	if ord == nil || ord.Simulated || isSimulatedOrderRecord(*ord) {
+	if ord == nil {
 		return
 	}
 	if strings.TrimSpace(ord.SiloContentID) == "" || len(profiles) == 0 {
@@ -364,7 +418,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		return nil
 	}
 
-	trace := a.StartRunTrace("AUTOMATE", "watched_sweep_"+trig, false)
+	trace := a.StartRunTrace("AUTOMATE", "watched_sweep_"+trig)
 
 	// Ensure multi-list Keep-Wins membership is populated for active Automate lists that forbid watched deletion.
 	protectMembership := make(map[int]map[int]bool, len(protectRules))
@@ -434,7 +488,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 	nowStr := now.UTC().Format(time.RFC3339)
 
 	radarrLoaded := false
-	var nexusTagID int
+	var tagsInfo NexusArrTags
 	var radarrTagErr error
 	var radarrByID map[int]radarrMovieRecord
 	var radarrByTMDB map[int]radarrMovieRecord
@@ -451,7 +505,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			trace.Warn("Watched cleanup deferred Radarr delete due to active server cooldown", fmt.Sprintf("%ds", int(rem.Seconds())))
 			return false
 		}
-		_, nexusTagID, radarrTagErr = a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
+		tagsInfo, radarrTagErr = a.fetchRadarrTagsMap(ctx, trace, radarrCfg)
 		if radarrTagErr != nil {
 			trace.Warn("Watched cleanup aborted Radarr deletion due to tag lookup error", radarrTagErr.Error())
 			return false
@@ -472,15 +526,12 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		return true
 	}
 
-	debugSim := a.isDebugSimulateEnabled()
 	profileQueryCount := 0
 	for i := range ordersSnap {
 		ord := &ordersSnap[i]
-		if !debugSim && isSimulatedOrderRecord(*ord) {
-			continue
-		}
-		// Permanently exempt Nexus Talk requests and Keep-protected titles from Watched Cleanup and Auto-expire.
-		if ord.NexusTalkRequest || ord.ListID == NexusTalkListID || ord.ProtectedKeep {
+		// Strictly scoped: autonomous Watched Cleanup / Auto-expire applies ONLY to owner_tag = 'nexus-automate'
+		// (never Nexus Talk orders and never Keep-protected titles).
+		if ownerTagForOrder(*ord) != AutomateTagLabel || ord.ProtectedKeep {
 			continue
 		}
 		isComp := isAutomateOrderCompleteStatus(ord.Status)
@@ -495,7 +546,6 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		}
 
 		label := formatMovieTitleYear(ord.Title, ord.Year)
-		isLabSim := ord.FailureReason == "lab_sim_watched"
 
 		refDelivAt, hasDelivAt := resolveOrderDeliveredTime(*ord)
 		if !hasDelivAt {
@@ -507,7 +557,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 
 		// Multi-List Overlap Keep-Wins Protection: never delete if another active enabled Automate list containing
 		// this movie has Remove Watched disabled.
-		if protListName, protected := findProtectingListName(ord.TMDBID, ord.ListID); protected && !isLabSim {
+		if protListName, protected := findProtectingListName(ord.TMDBID, ord.ListID); protected {
 			protDetail := fmt.Sprintf("Protected — active on %q with Remove watched disabled", protListName)
 			if isPendingDel || ord.StatusDetail != protDetail {
 				if isPendingDel {
@@ -524,12 +574,32 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 				changed = true
 				historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, protDetail})
 				trace.Step(fmt.Sprintf("Multi-list Keep-Wins protected %s", label), protDetail)
+				if a.eventStore != nil {
+					a.eventStore.RecordEvent(LedgerEvent{
+						DedupeKey:   fmt.Sprintf("keep_prot:%s:%s", ord.ID, now.UTC().Format("2006-01-02")),
+						RunID:       trace.RunID(),
+						OrderID:     ord.ID,
+						Module:      "nexus_automate",
+						Provider:    "radarr",
+						MediaType:   "movie",
+						Category:    "keep_protected",
+						Severity:    "info",
+						ListID:      ord.ListID,
+						ListName:    listNames[ord.ListID],
+						TMDBID:      ord.TMDBID,
+						Title:       ord.Title,
+						Year:        ord.Year,
+						Summary:     protDetail,
+						TimestampMs: now.UTC().UnixMilli(),
+						StatsDelta:  &LedgerStatsDelta{ProtectedKeepCount: 1},
+					})
+				}
 			}
 			continue
 		}
 
 		// For Auto-expire-only orders (Remove watched OFF), skip Silo per-item lookups until unwatched_expire_days elapses.
-		if isComp && !wantDeleteWatched && wantUnwatchedExpire && hasDelivAt && !isLabSim {
+		if isComp && !wantDeleteWatched && wantUnwatchedExpire && hasDelivAt {
 			expireAt := refDelivAt.Add(time.Duration(autoCfg.UnwatchedExpireDays) * 24 * time.Hour)
 			if autoCfg.MinKeepDays > 0 {
 				minKeepUntil := refDelivAt.Add(time.Duration(autoCfg.MinKeepDays) * 24 * time.Hour)
@@ -542,7 +612,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			}
 		}
 
-		if strings.TrimSpace(ord.SiloContentID) == "" && !isLabSim {
+		if strings.TrimSpace(ord.SiloContentID) == "" {
 			ensureLookup()
 			if ci, found := findMovieInSiloLookup(siloLookup, ord.TMDBID, ord.IMDBID, ord.Title, ord.Year); found {
 				ord.SiloContentID = ci.ContentID
@@ -550,9 +620,9 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			}
 		}
 
-		watched := isLabSim
+		watched := false
 		var watchedAt time.Time
-		if !isLabSim && strings.TrimSpace(ord.SiloContentID) != "" {
+		if strings.TrimSpace(ord.SiloContentID) != "" {
 			if profileQueryCount > 2 {
 				select {
 				case <-ctx.Done():
@@ -608,17 +678,37 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 				}
 				ord.UpdatedAt = nowStr
 				changed = true
-				if !ord.Simulated && !isLabSim {
-					a.mu.Lock()
-					a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{WatchedCount: 1})
-					a.mu.Unlock()
+				a.mu.Lock()
+				a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{WatchedCount: 1})
+				a.mu.Unlock()
+				if a.eventStore != nil {
+					lo := orderToLedgerOrder(*ord, ord.CycleID)
+					a.eventStore.EnqueueOrderUpsert(lo)
+					a.eventStore.RecordEvent(LedgerEvent{
+						DedupeKey:   fmt.Sprintf("watched_marked:%s:%d", lo.OrderID, now.UTC().Unix()),
+						RunID:       ord.CycleID,
+						OrderID:     lo.OrderID,
+						Module:      "nexus_automate",
+						Provider:    "silo",
+						MediaType:   "movie",
+						Category:    "watched_marked",
+						Severity:    "info",
+						ListID:      ord.ListID,
+						ListName:    listNames[ord.ListID],
+						TMDBID:      ord.TMDBID,
+						Title:       ord.Title,
+						Year:        ord.Year,
+						Summary:     ord.StatusDetail,
+						TimestampMs: now.UTC().UnixMilli(),
+						StatsDelta:  &LedgerStatsDelta{WatchedCount: 1},
+					})
 				}
 				historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
 				a.mu.RLock()
 				notifyDelWarn := a.state.NexusTalk.Notifications.NotifyDeletionWarning == nil || *a.state.NexusTalk.Notifications.NotifyDeletionWarning
 				hasTG := strings.TrimSpace(a.state.Telegram.BotToken) != ""
 				a.mu.RUnlock()
-				if notifyDelWarn && hasTG && !ord.Simulated && !isLabSim {
+				if notifyDelWarn && hasTG {
 					go a.sendTelegramToChatOrAll(context.Background(), 0, nexusTalkText("en", "notify_deletion_warning", escapeTelegramHTML(label), escapeTelegramHTML(ord.StatusDetail)), false, true, nil)
 				}
 			}
@@ -637,16 +727,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 				}
 			}
 			if ord.Status == AutomateOrderStatusPendingDelete && hasDelAt && !now.UTC().Before(delAt.UTC()) {
-				if !strings.HasPrefix(trig, "lab_") && a.isInQuietHours(now) {
-					continue
-				}
-				if isLabSim && ord.RadarrMovieID == 0 {
-					ord.Status = AutomateOrderStatusDeleted
-					ord.StatusDetail = fmt.Sprintf("Simulated watched cleanup completed for %s", label)
-					ord.CompletedAt = nowStr
-					ord.UpdatedAt = nowStr
-					changed = true
-					historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+				if a.isInQuietHours(now) {
 					continue
 				}
 				if !loadRadarr() || radarrTagErr != nil {
@@ -666,7 +747,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 					historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
 					continue
 				}
-				if nexusTagID <= 0 || !hasArrTag(radMov.Tags, nexusTagID) {
+				if tagsInfo.AutomateID <= 0 || !hasArrTag(radMov.Tags, tagsInfo.AutomateID) {
 					trace.Warn(fmt.Sprintf("Skipped watched cleanup for %s: missing %s tag", label, AutomateTagLabel), fmt.Sprintf("radarrMovieId=%d", radMov.ID))
 					continue
 				}
@@ -682,17 +763,37 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 				ord.UpdatedAt = nowStr
 				changed = true
 				deletedLists[ord.ListID] = true
-				if !ord.Simulated && !isLabSim {
-					freed := radMov.SizeOnDisk
-					if freed <= 0 {
-						freed = ord.SizeBytes
-					}
-					a.mu.Lock()
-					a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{
-						DeletedWatchedCount: 1,
-						FreedBytes:          freed,
+				freed := radMov.SizeOnDisk
+				if freed <= 0 {
+					freed = ord.SizeBytes
+				}
+				a.mu.Lock()
+				a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{
+					DeletedWatchedCount: 1,
+					FreedBytes:          freed,
+				})
+				a.mu.Unlock()
+				if a.eventStore != nil {
+					lo := orderToLedgerOrder(*ord, ord.CycleID)
+					_ = a.eventStore.UpsertOrderSync(ctx, lo)
+					_ = a.eventStore.RecordCriticalEventSync(ctx, LedgerEvent{
+						DedupeKey:   fmt.Sprintf("watched_deleted:%s", lo.OrderID),
+						RunID:       ord.CycleID,
+						OrderID:     lo.OrderID,
+						Module:      "nexus_automate",
+						Provider:    "radarr",
+						MediaType:   "movie",
+						Category:    "deleted",
+						Severity:    "info",
+						ListID:      ord.ListID,
+						ListName:    listNames[ord.ListID],
+						TMDBID:      ord.TMDBID,
+						Title:       ord.Title,
+						Year:        ord.Year,
+						Summary:     ord.StatusDetail,
+						TimestampMs: now.UTC().UnixMilli(),
+						StatsDelta:  &LedgerStatsDelta{DeletedCount: 1, FreedBytes: freed},
 					})
-					a.mu.Unlock()
 				}
 				historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
 				trace.Step(fmt.Sprintf("Watched cleanup deleted %s from Radarr", label), fmt.Sprintf("list=#%d radarrMovieId=%d", ord.ListID, radMov.ID))
@@ -700,7 +801,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			continue
 		}
 
-		if isPendingDel && !watched && !isLabSim {
+		if isPendingDel && !watched {
 			if strings.HasPrefix(ord.SiloContentID, "local-") {
 				ord.Status = AutomateOrderStatusCompleteUnmatched
 				ord.StatusDetail = fmt.Sprintf("%s indexed in Silo (unmatched local file)", label)
@@ -712,13 +813,34 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			ord.DeleteEligibleAt = ""
 			ord.UpdatedAt = nowStr
 			changed = true
+			if a.eventStore != nil {
+				lo := orderToLedgerOrder(*ord, ord.CycleID)
+				a.eventStore.EnqueueOrderUpsert(lo)
+				a.eventStore.RecordEvent(LedgerEvent{
+					RunID:       ord.CycleID,
+					OrderID:     lo.OrderID,
+					Module:      "nexus_automate",
+					Provider:    "silo",
+					MediaType:   "movie",
+					Category:    "watched_reverted",
+					Severity:    "info",
+					ListID:      ord.ListID,
+					ListName:    listNames[ord.ListID],
+					TMDBID:      ord.TMDBID,
+					Title:       ord.Title,
+					Year:        ord.Year,
+					Summary:     "Unmarked as watched — cancelled deletion",
+					TimestampMs: now.UTC().UnixMilli(),
+					StatsDelta:  &LedgerStatsDelta{RevertedCount: 1},
+				})
+			}
 			historyEvents = append(historyEvents, automateHistoryPending{"watched_cleanup", ord.ListID, ord.Title, ord.Year, ord.TMDBID, "Unmarked as watched — cancelled deletion"})
 			trace.Step(fmt.Sprintf("Reverted pending deletion for %s (no longer watched)", label), fmt.Sprintf("list=#%d", ord.ListID))
 			continue
 		}
 
 		// Auto-expire unwatched Automate-fetched titles past unwatched_expire_days since delivered_at.
-		if isComp && !watched && wantUnwatchedExpire && hasDelivAt && !isLabSim {
+		if isComp && !watched && wantUnwatchedExpire && hasDelivAt {
 			expireAt := refDelivAt.Add(time.Duration(autoCfg.UnwatchedExpireDays) * 24 * time.Hour)
 			if autoCfg.MinKeepDays > 0 {
 				minKeepUntil := refDelivAt.Add(time.Duration(autoCfg.MinKeepDays) * 24 * time.Hour)
@@ -729,7 +851,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			if now.UTC().Before(expireAt) {
 				continue
 			}
-			if !strings.HasPrefix(trig, "lab_") && a.isInQuietHours(now) {
+			if a.isInQuietHours(now) {
 				continue
 			}
 			if !loadRadarr() || radarrTagErr != nil {
@@ -749,7 +871,7 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 				historyEvents = append(historyEvents, automateHistoryPending{"expired", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
 				continue
 			}
-			if nexusTagID <= 0 || !hasArrTag(radMov.Tags, nexusTagID) {
+			if tagsInfo.AutomateID <= 0 || !hasArrTag(radMov.Tags, tagsInfo.AutomateID) {
 				trace.Warn(fmt.Sprintf("Skipped unwatched expiry for %s: missing %s tag", label, AutomateTagLabel), fmt.Sprintf("radarrMovieId=%d", radMov.ID))
 				continue
 			}
@@ -768,16 +890,36 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			if ord.TMDBID > 0 {
 				expiredTMDBs = append(expiredTMDBs, ord.TMDBID)
 			}
-			if !ord.Simulated {
-				freed := radMov.SizeOnDisk
-				if freed <= 0 {
-					freed = ord.SizeBytes
-				}
-				if freed > 0 {
-					a.mu.Lock()
-					a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{FreedBytes: freed})
-					a.mu.Unlock()
-				}
+			freed := radMov.SizeOnDisk
+			if freed <= 0 {
+				freed = ord.SizeBytes
+			}
+			if freed > 0 {
+				a.mu.Lock()
+				a.recordAutomateStatEventLocked(now, ord.ListID, AutomateStatCounters{FreedBytes: freed})
+				a.mu.Unlock()
+			}
+			if a.eventStore != nil {
+				lo := orderToLedgerOrder(*ord, ord.CycleID)
+				_ = a.eventStore.UpsertOrderSync(ctx, lo)
+				_ = a.eventStore.RecordCriticalEventSync(ctx, LedgerEvent{
+					DedupeKey:   fmt.Sprintf("expired:%s", lo.OrderID),
+					RunID:       ord.CycleID,
+					OrderID:     lo.OrderID,
+					Module:      "nexus_automate",
+					Provider:    "radarr",
+					MediaType:   "movie",
+					Category:    "expired",
+					Severity:    "info",
+					ListID:      ord.ListID,
+					ListName:    listNames[ord.ListID],
+					TMDBID:      ord.TMDBID,
+					Title:       ord.Title,
+					Year:        ord.Year,
+					Summary:     ord.StatusDetail,
+					TimestampMs: now.UTC().UnixMilli(),
+					StatsDelta:  &LedgerStatsDelta{DeletedCount: 1, FreedBytes: freed},
+				})
 			}
 			historyEvents = append(historyEvents, automateHistoryPending{"expired", ord.ListID, ord.Title, ord.Year, ord.TMDBID, fmt.Sprintf("Auto-expired — unwatched for %d days", autoCfg.UnwatchedExpireDays)})
 			trace.Step(fmt.Sprintf("Keep & Expire deleted unwatched %s from Radarr (%dd)", label, autoCfg.UnwatchedExpireDays), fmt.Sprintf("list=#%d radarrMovieId=%d", ord.ListID, radMov.ID))
@@ -791,16 +933,36 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 			a.setTMDBUnavailableCooldownLocked(tid, now, automateUnavailableCooldownDur)
 		}
 		for _, he := range historyEvents {
-			a.appendAutomateHistoryLocked(now, he.Kind, he.ListID, listNames[he.ListID], he.Title, he.Year, he.TMDBID, he.Detail, false)
+			a.appendAutomateHistoryLocked(now, he.Kind, he.ListID, listNames[he.ListID], he.Title, he.Year, he.TMDBID, he.Detail)
 		}
 		a.refreshRecentAutomateRunStatsLocked(now)
 		a.pruneAutomateLifecycleLocked(now)
 		a.cacheEpoch++
-		rawState, serErr := a.serializeStateLocked()
 		a.mu.Unlock()
-		if serErr == nil {
-			_ = a.writeSerializedState(rawState)
+	}
+
+	if a.eventStore != nil {
+		finMs := time.Now().UTC().UnixMilli()
+		delCount := len(expiredTMDBs)
+		for _, he := range historyEvents {
+			if he.Kind == "deleted" {
+				delCount++
+			}
 		}
+		a.eventStore.EnqueueRunFinish(LedgerRun{
+			RunID:        trace.RunID(),
+			Module:       "nexus_automate",
+			Provider:     "silo",
+			MediaType:    "movie",
+			Trigger:      "watched_sweep_" + trig,
+			Status:       "success",
+			StatusTone:   "ok",
+			DeletedCount: delCount,
+			Summary:      fmt.Sprintf("Watched sweep complete (deleted=%d)", delCount),
+			StartedAt:    now.UTC().UnixMilli(),
+			FinishedAt:   finMs,
+			DurationMs:   finMs - now.UTC().UnixMilli(),
+		})
 	}
 
 	if len(deletedLists) > 0 && hasSilo {

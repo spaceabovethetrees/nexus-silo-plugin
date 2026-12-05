@@ -1059,7 +1059,8 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 	a.state.Stats = statsPtr
 	a.state.Achievements = achPtr
 	a.state.CachedLists = allLists
-	a.state.LastRefreshAt = time.Now().UTC().Format(time.RFC3339)
+	refAt := time.Now().UTC().Format(time.RFC3339)
+	a.state.LastRefreshAt = refAt
 	a.state.AutomateListExhausted = make(map[int]bool)
 	for _, l := range allLists {
 		if _, exists := a.state.Rules[l.ID]; !exists {
@@ -1078,6 +1079,7 @@ func (a *App) RefreshUserAndLists(ctx context.Context) error {
 	}
 	err := a.saveStateLocked()
 	a.mu.Unlock()
+	a.setRuntimeKVAsync("last_refresh_at", refAt)
 
 	a.writeLog("INFO", "REFRESH", fmt.Sprintf("Loaded %d lists from MDBList (plan=%s, used=%d/%d)", len(allLists), userResp.Plan, userResp.APIRequestsCount, userResp.RateLimit), "")
 	go a.StartBackgroundPosterBackfill()

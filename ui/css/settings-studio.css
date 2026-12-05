@@ -94,26 +94,6 @@
   color: var(--muted-foreground);
 }
 
-.general-debug-sim-banner {
-  padding: 12px 16px;
-  border-radius: 10px;
-  border: 1px solid rgba(234, 179, 8, 0.55);
-  background: rgba(234, 179, 8, 0.13);
-}
-
-html.light .general-debug-sim-banner {
-  border-color: rgba(202, 138, 4, 0.48);
-  background: rgba(250, 204, 21, 0.18);
-}
-
-.general-debug-sim-banner .general-card-title {
-  color: #fbbf24;
-}
-
-html.light .general-debug-sim-banner .general-card-title {
-  color: #92400e;
-}
-
 .general-setting-card {
   padding: 16px 18px;
 }

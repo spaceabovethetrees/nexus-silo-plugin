@@ -281,7 +281,7 @@ func (a *App) telegramSetupBotIdentity(ctx context.Context, token string, mdblis
 		{Command: "queue", Description: "Live Radarr queue for Nexus requests"},
 		{Command: "search", Description: "Search for a movie to download or watchlist"},
 		{Command: "run", Description: "Run an active Automate list pass"},
-		{Command: "justdownload", Description: "Quick download using default preset"},
+		{Command: "express", Description: "Instant download using default preset"},
 		{Command: "presets", Description: "Show configured download presets"},
 		{Command: "help", Description: "Show commands & supported share sites"},
 	}

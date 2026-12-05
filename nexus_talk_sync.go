@@ -45,7 +45,7 @@ func (a *App) maybeSendTelegramDailySummary(ctx context.Context) {
 
 // --- Pinned "Nexus Talk" Silo Collection Sync ---
 
-func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, dryRun bool, catalog []siloCatalogItem, byMgmtKey map[string]string) {
+func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, catalog []siloCatalogItem, byMgmtKey map[string]string) {
 	a.mu.RLock()
 	rulePtr := a.state.Rules[NexusTalkListID]
 	if rulePtr == nil {
@@ -154,14 +154,6 @@ func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, dryR
 		PreviewPosters: previewPosters,
 	}
 
-	if dryRun {
-		if trace != nil {
-			trace.DryRunAction("SYNC_NEXUS_TALK", title, fmt.Sprintf("matched %d/%d items", len(orderedContentIDs), len(items)))
-		}
-		a.recordDryRunRuleStatus(NexusTalkListID, "nexus_talk", len(orderedContentIDs), len(items), previewPosters, fmt.Sprintf("Dry-Run (%d/%d)", len(orderedContentIDs), len(items)))
-		return
-	}
-
 	var err error
 	if colID == "" {
 		colID, title, err = a.saveCollectionWithFallback(ctx, trace, "", &rule, title, sanitizeRuleDescription(rule.Description), visibility, mgmtKey, primaryLib)
@@ -215,7 +207,7 @@ func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, dryR
 	if len(orderedContentIDs) > 1 {
 		a.applyCollectionOrder(ctx, trace, colID, title, NexusTalkListID, SortOrderAddedDesc, orderedContentIDs, memberPos)
 	}
-	_ = a.syncCollectionPosterIfNeededWithTrace(ctx, trace, NexusTalkListID, meta, true, colID, isNew, false, false)
+	_ = a.syncCollectionPosterIfNeededWithTrace(ctx, trace, NexusTalkListID, meta, true, colID, isNew, false)
 	a.recordRuleStatus(NexusTalkListID, "nexus_talk", colID, len(orderedContentIDs), len(items), previewPosters, "OK")
 }
 
