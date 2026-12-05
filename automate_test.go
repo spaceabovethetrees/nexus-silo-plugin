@@ -1385,6 +1385,7 @@ func TestAutomateGetModesMediaFilterAndSkipUnreleased(t *testing.T) {
 	for mode, wantTitle := range expected {
 		app.mu.Lock()
 		app.state.AutomateOrderHistory = map[int][]AutomateOrderEntry{}
+		app.state.AutomateOrders = nil
 		app.state.Rules[701].AutomateGetMode = mode
 		app.mu.Unlock()
 		sum, err := app.RunAutomateCycle(context.Background(), "manual")
@@ -4343,6 +4344,125 @@ func TestAutomate48hForecastEndpointProfileBuilderAndFrontTone(t *testing.T) {
 	}
 	if fc.GeneratedAt == "" || len(fc.Jobs) == 0 {
 		t.Fatalf("expected 48h forecast with upcoming jobs, got %+v", fc)
+	}
+}
+
+func TestUnifiedOrderDedupeAndTagPrecedenceZeroPingPong(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	store, sErr := NewSQLiteEventStore(filepath.Join(filepath.Dir(app.statePath), "nexus.db"))
+	if sErr != nil {
+		t.Fatalf("NewSQLiteEventStore failed: %v", sErr)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	app.eventStore = store
+	ctx := context.Background()
+
+	// 1. Atomic CreateOrAttachActiveOrder prevents duplicate active orders on the same tmdb_id across Automate and Talk.
+	now := time.Now().UTC()
+	first := AutomateOrderRecord{
+		ID:            "ORD-UNIFY-1",
+		CycleID:       "CYCLE-1",
+		ListID:        50,
+		TMDBID:        550,
+		Title:         "Fight Club",
+		Year:          1999,
+		MediaType:     "movie",
+		RadarrMovieID: 10,
+		OwnerTag:      AutomateTagLabel,
+		Status:        AutomateOrderStatusSearching,
+		OrderedAt:     now.Format(time.RFC3339),
+		UpdatedAt:     now.Format(time.RFC3339),
+	}
+	attached1, created1, err1 := app.CreateOrAttachActiveOrder(ctx, "CYCLE-1", first, "Friday Picks", AutomateStatCounters{OrderedCount: 1}, "ordered", "Ordered Fight Club", false)
+	if err1 != nil || !created1 || attached1.ID != "ORD-UNIFY-1" {
+		t.Fatalf("expected first order created, got created=%v err=%v ord=%+v", created1, err1, attached1)
+	}
+
+	dupTalk := AutomateOrderRecord{
+		ID:               "ORD-UNIFY-2",
+		ListID:           NexusTalkListID,
+		TMDBID:           550,
+		Title:            "Fight Club",
+		Year:             1999,
+		MediaType:        "movie",
+		RadarrMovieID:    10,
+		OwnerTag:         NexusTalkTagLabel,
+		NexusTalkRequest: true,
+		Status:           AutomateOrderStatusOrdered,
+		OrderedAt:        now.Add(2 * time.Second).Format(time.RFC3339),
+		UpdatedAt:        now.Add(2 * time.Second).Format(time.RFC3339),
+	}
+	attached2, created2, err2 := app.CreateOrAttachActiveOrder(ctx, "", dupTalk, "Nexus Talk", AutomateStatCounters{OrderedCount: 1}, "ordered", "Ordered Fight Club", false)
+	if err2 != nil || created2 || attached2.ID != "ORD-UNIFY-1" {
+		t.Fatalf("expected duplicate active order on same tmdb_id=550 to attach instead of duplicating, got created=%v err=%v ord=%+v", created2, err2, attached2)
+	}
+
+	// 2. Deterministic nexus-talk > nexus-automate tag precedence updates both SQLite + memory so consecutive runs cause zero ping-pong.
+	tagsInfo := NexusArrTags{
+		ByID:       map[int]string{1: AutomateTagLabel, 2: NexusTalkTagLabel},
+		AutomateID: 1,
+		TalkID:     2,
+	}
+	movies := []radarrMovieRecord{{ID: 10, TMDBID: 550, Title: "Fight Club", Year: 1999, Tags: []int{1, 2}}}
+	rep1 := app.reconcileManagedArrTagsWithSnapshot(ctx, nil, tagsInfo, movies, nil)
+	if rep1.ReassignedCount != 1 || rep1.AdoptedCount != 0 || rep1.ReleasedCount != 0 {
+		t.Fatalf("expected first dual-tag reconciliation reassigned=1, got %+v", rep1)
+	}
+	_ = app.eventStore.Flush(ctx)
+	managedOrders, _ := app.eventStore.ListManagedOrdersByProvider(ctx, "radarr")
+	var ordAfter *LedgerOrder
+	for i := range managedOrders {
+		if managedOrders[i].OrderID == "ORD-UNIFY-1" {
+			ordAfter = &managedOrders[i]
+			break
+		}
+	}
+	if ordAfter == nil || ordAfter.OwnerTag != NexusTalkTagLabel || ordAfter.Module != "nexus_talk" {
+		t.Fatalf("expected SQLite order updated to nexus-talk ownership, got %+v", ordAfter)
+	}
+	// Second reconciliation pass immediately after must see zero reassignments (zero 5-minute ping-pong).
+	rep2 := app.reconcileManagedArrTagsWithSnapshot(ctx, nil, tagsInfo, movies, nil)
+	if rep2.ReassignedCount != 0 || rep2.AdoptedCount != 0 || rep2.ReleasedCount != 0 {
+		t.Fatalf("expected zero ping-pong on second tag reconciliation, got %+v", rep2)
+	}
+}
+
+func TestIdleWatchedSweepAndWatchdogSuppressEmptyRuns(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	store, sErr := NewSQLiteEventStore(filepath.Join(filepath.Dir(app.statePath), "nexus.db"))
+	if sErr != nil {
+		t.Fatalf("NewSQLiteEventStore failed: %v", sErr)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	app.eventStore = store
+	ctx := context.Background()
+
+	// Idle Watchdog with no Radarr/Sonarr configured must not emit empty Completed successfully runs.
+	rep, err := app.RunAutomateWatchdog(ctx, "scheduled")
+	if err != nil {
+		t.Fatalf("RunAutomateWatchdog failed: %v", err)
+	}
+	if rep.ReassignedCount != 0 || rep.ReleasedCount != 0 {
+		t.Fatalf("expected clean idle watchdog report, got %+v", rep)
+	}
+	_ = app.eventStore.Flush(ctx)
+
+	mux := app.buildHTTPMux()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state failed: status=%d", rec.Code)
+	}
+	var statePayload struct {
+		RecentAutomateRuns []AutomateRunSummary `json:"recent_automate_runs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &statePayload); err != nil {
+		t.Fatalf("decode /api/state failed: %v", err)
+	}
+	for _, r := range statePayload.RecentAutomateRuns {
+		if strings.HasPrefix(r.Trigger, "watched_sweep") || strings.HasPrefix(r.Trigger, "watchdog") {
+			t.Fatalf("expected maintenance runs filtered from frontpage recent_automate_runs, found %+v", r)
+		}
 	}
 }
 

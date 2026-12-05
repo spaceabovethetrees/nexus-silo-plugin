@@ -93,9 +93,7 @@ func (a *App) nowUTCLocked() time.Time {
 }
 
 func (a *App) nowUTC() time.Time {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.nowUTCLocked()
+	return time.Now().UTC()
 }
 
 func normalizeListDailyLimit(v int) int {
@@ -937,6 +935,151 @@ func (a *App) recordAutomateOrderLocked(listID int, entry AutomateOrderEntry, no
 	a.pruneAutomateOrderHistoryLocked(now)
 }
 
+func matchesSameOrderMedia(aOrd, bOrd AutomateOrderRecord) bool {
+	mtA := normalizeLedgerMediaType(aOrd.MediaType)
+	if mtA != "series" {
+		mtA = "movie"
+	}
+	mtB := normalizeLedgerMediaType(bOrd.MediaType)
+	if mtB != "series" {
+		mtB = "movie"
+	}
+	if mtA != mtB || aOrd.SeasonNumber != bOrd.SeasonNumber || aOrd.EpisodeNumber != bOrd.EpisodeNumber {
+		return false
+	}
+	if aOrd.TMDBID > 0 && bOrd.TMDBID > 0 {
+		return aOrd.TMDBID == bOrd.TMDBID
+	}
+	if aOrd.TVDBID > 0 && bOrd.TVDBID > 0 {
+		return aOrd.TVDBID == bOrd.TVDBID
+	}
+	return false
+}
+
+// CreateOrAttachActiveOrder atomically deduplicates against active nexus.db and in-memory orders.
+// Returns (order, createdNew, err). Never appends duplicate active orders and never ignores SQLite errors.
+func (a *App) CreateOrAttachActiveOrder(ctx context.Context, cycleID string, rec AutomateOrderRecord, listName string, statDelta AutomateStatCounters, histKind, histDetail string, emitEvent bool) (AutomateOrderRecord, bool, error) {
+	now := a.nowUTC()
+	nowStr := now.UTC().Format(time.RFC3339)
+	if strings.TrimSpace(rec.MediaType) == "" {
+		rec.MediaType = "movie"
+	}
+	if strings.TrimSpace(rec.OwnerTag) == "" {
+		rec.OwnerTag = ownerTagForOrder(rec)
+	}
+	if strings.TrimSpace(rec.OrderedAt) == "" {
+		rec.OrderedAt = nowStr
+	}
+	if strings.TrimSpace(rec.UpdatedAt) == "" {
+		rec.UpdatedAt = nowStr
+	}
+	if strings.TrimSpace(rec.ID) == "" {
+		prefix := "ord"
+		if rec.OwnerTag == NexusTalkTagLabel {
+			prefix = "nexustalk-ord"
+		}
+		rec.ID = fmt.Sprintf("%s-%d-%d-%d", prefix, rec.ListID, rec.TMDBID, now.UnixNano())
+	}
+
+	if a.eventStore != nil {
+		if existingLO, err := a.eventStore.GetActiveOrderByMedia(ctx, rec.MediaType, rec.TMDBID, rec.TVDBID, rec.SeasonNumber, rec.EpisodeNumber); err != nil {
+			return AutomateOrderRecord{}, false, err
+		} else if existingLO != nil {
+			attached := ledgerOrderToAutomateRecord(*existingLO)
+			a.mu.Lock()
+			foundMem := false
+			for i := range a.state.AutomateOrders {
+				if a.state.AutomateOrders[i].ID == attached.ID || (isAutomateOrderActiveStatus(a.state.AutomateOrders[i].Status) && matchesSameOrderMedia(a.state.AutomateOrders[i], rec)) {
+					attached = a.state.AutomateOrders[i]
+					foundMem = true
+					break
+				}
+			}
+			if !foundMem {
+				a.state.AutomateOrders = append(a.state.AutomateOrders, attached)
+				a.pruneAutomateLifecycleLocked(now)
+				a.cacheEpoch++
+			}
+			a.mu.Unlock()
+			return attached, false, nil
+		}
+	}
+
+	a.mu.RLock()
+	for _, cur := range a.state.AutomateOrders {
+		if isAutomateOrderActiveStatus(cur.Status) && matchesSameOrderMedia(cur, rec) {
+			cp := cur
+			a.mu.RUnlock()
+			return cp, false, nil
+		}
+	}
+	a.mu.RUnlock()
+
+	if a.eventStore != nil {
+		lo := orderToLedgerOrder(rec, cycleID)
+		if upErr := a.eventStore.UpsertOrderSync(ctx, lo); upErr != nil {
+			if existingLO, qErr := a.eventStore.GetActiveOrderByMedia(ctx, rec.MediaType, rec.TMDBID, rec.TVDBID, rec.SeasonNumber, rec.EpisodeNumber); qErr == nil && existingLO != nil {
+				attached := ledgerOrderToAutomateRecord(*existingLO)
+				return attached, false, nil
+			}
+			return AutomateOrderRecord{}, false, upErr
+		}
+	}
+
+	a.mu.Lock()
+	for _, cur := range a.state.AutomateOrders {
+		if isAutomateOrderActiveStatus(cur.Status) && matchesSameOrderMedia(cur, rec) {
+			cp := cur
+			a.mu.Unlock()
+			return cp, false, nil
+		}
+	}
+	a.recordAutomateOrderLifecycleLocked(rec, now)
+	if len(a.state.AutomateOrders) > 0 {
+		rec = a.state.AutomateOrders[len(a.state.AutomateOrders)-1]
+	}
+	if histKind != "" {
+		a.appendAutomateHistoryLocked(now, histKind, rec.ListID, listName, rec.Title, rec.Year, rec.TMDBID, histDetail)
+	}
+	if statDelta.OrderedCount > 0 || statDelta.FillUpCount > 0 {
+		a.recordAutomateStatEventLocked(now, rec.ListID, statDelta)
+	}
+	a.cacheEpoch++
+	a.mu.Unlock()
+
+	if emitEvent && a.eventStore != nil {
+		lo := orderToLedgerOrder(rec, cycleID)
+		cat := histKind
+		if cat == "" {
+			cat = "ordered"
+		}
+		var delta *LedgerStatsDelta
+		if statDelta.OrderedCount > 0 || statDelta.FillUpCount > 0 {
+			delta = &LedgerStatsDelta{OrderedCount: statDelta.OrderedCount, FillUpCount: statDelta.FillUpCount}
+		}
+		_ = a.eventStore.RecordCriticalEventSync(ctx, LedgerEvent{
+			DedupeKey:   fmt.Sprintf("ordered:%s", lo.OrderID),
+			RunID:       cycleID,
+			OrderID:     lo.OrderID,
+			Module:      lo.Module,
+			Provider:    lo.Provider,
+			MediaType:   lo.MediaType,
+			Category:    cat,
+			Severity:    "info",
+			ListID:      rec.ListID,
+			ListName:    listName,
+			TMDBID:      rec.TMDBID,
+			TVDBID:      rec.TVDBID,
+			Title:       rec.Title,
+			Year:        rec.Year,
+			Summary:     histDetail,
+			TimestampMs: now.UTC().UnixMilli(),
+			StatsDelta:  delta,
+		})
+	}
+	return rec, true, nil
+}
+
 func (a *App) recordAutomateOrderLifecycleLocked(rec AutomateOrderRecord, now time.Time) {
 	if strings.TrimSpace(rec.OrderedAt) == "" {
 		rec.OrderedAt = now.UTC().Format(time.RFC3339)
@@ -1290,6 +1433,21 @@ func (a *App) processAutomateMovieCandidate(
 		res.SkippedInArr++
 		return false, false
 	}
+	if a.eventStore != nil {
+		if actOrd, err := a.eventStore.GetActiveOrderByMedia(ctx, "movie", tmdbID, 0, 0, 0); err == nil && actOrd != nil {
+			res.SkippedInArr++
+			return false, false
+		}
+	}
+	a.mu.RLock()
+	for _, cur := range a.state.AutomateOrders {
+		if isAutomateOrderActiveStatus(cur.Status) && cur.TMDBID == tmdbID {
+			a.mu.RUnlock()
+			res.SkippedInArr++
+			return false, false
+		}
+	}
+	a.mu.RUnlock()
 	if okFilter, filterReason := matchesAutomateEntryFilters(rule, entry, entry.ReleaseYear); !okFilter {
 		res.SkippedInvalid++
 		trace.Skip("Skipped movie by Automate filter", fmt.Sprintf("list=#%d tmdb=%d (%s): %s", rule.ListID, tmdbID, strings.TrimSpace(entry.Title), filterReason), map[string]any{
@@ -1410,16 +1568,14 @@ func (a *App) processAutomateMovieCandidate(
 		attempt = 1
 	}
 	nowStr := now.UTC().Format(time.RFC3339)
-	a.mu.Lock()
-	a.recordAutomateOrderLocked(rule.ListID, AutomateOrderEntry{
-		TMDBID:    tmdbID,
-		MediaType: "movie",
-		Title:     canonTitle,
-		Year:      canonYear,
-		OrderedAt: nowStr,
-		CycleID:   cycleID,
-		Outcome:   AutomateOrderStatusSearching,
-	}, now)
+	detailMsg := fmt.Sprintf("Ordered via %s", NormalizeAutomateGetMode(rule.AutomateGetMode))
+	kindMsg := "ordered"
+	fillUpDelta := 0
+	if replacedFromTMDBID > 0 {
+		kindMsg = "replaced"
+		detailMsg = fmt.Sprintf("Replacement order (replaced tmdb=%d)", replacedFromTMDBID)
+		fillUpDelta = 1
+	}
 	newRec := AutomateOrderRecord{
 		ListID:              rule.ListID,
 		AutomateID:          rule.AutomateID,
@@ -1441,44 +1597,31 @@ func (a *App) processAutomateMovieCandidate(
 		LastQueueProgressAt: nowStr,
 		UpdatedAt:           nowStr,
 	}
-	a.recordAutomateOrderLifecycleLocked(newRec, now)
-	if len(a.state.AutomateOrders) > 0 {
-		newRec = a.state.AutomateOrders[len(a.state.AutomateOrders)-1]
-	}
-	detailMsg := fmt.Sprintf("Ordered via %s", NormalizeAutomateGetMode(rule.AutomateGetMode))
-	kindMsg := "ordered"
-	fillUpDelta := 0
-	if replacedFromTMDBID > 0 {
-		kindMsg = "replaced"
-		detailMsg = fmt.Sprintf("Replacement order (replaced tmdb=%d)", replacedFromTMDBID)
-		fillUpDelta = 1
-	}
-	a.appendAutomateHistoryLocked(now, kindMsg, rule.ListID, listName, canonTitle, canonYear, tmdbID, detailMsg)
 	statDelta := AutomateStatCounters{OrderedCount: 1, FillUpCount: fillUpDelta}
-	a.recordAutomateStatEventLocked(now, rule.ListID, statDelta)
-	a.mu.Unlock()
-	if a.eventStore != nil {
-		lo := orderToLedgerOrder(newRec, cycleID)
-		_ = a.eventStore.UpsertOrderSync(ctx, lo)
-		_ = a.eventStore.RecordCriticalEventSync(ctx, LedgerEvent{
-			DedupeKey:   fmt.Sprintf("ordered:%s", lo.OrderID),
-			RunID:       cycleID,
-			OrderID:     lo.OrderID,
-			Module:      "nexus_automate",
-			Provider:    "radarr",
-			MediaType:   "movie",
-			Category:    kindMsg,
-			Severity:    "info",
-			ListID:      rule.ListID,
-			ListName:    listName,
-			TMDBID:      tmdbID,
-			Title:       canonTitle,
-			Year:        canonYear,
-			Summary:     detailMsg,
-			TimestampMs: now.UTC().UnixMilli(),
-			StatsDelta:  &LedgerStatsDelta{OrderedCount: 1, FillUpCount: fillUpDelta},
-		})
+	savedRec, createdNew, ordErr := a.CreateOrAttachActiveOrder(ctx, cycleID, newRec, listName, statDelta, kindMsg, detailMsg, true)
+	if ordErr != nil {
+		res.Error = ordErr.Error()
+		trace.Warn(fmt.Sprintf("Failed persisting order for %s", canonTitle), ordErr.Error())
+		return false, false
 	}
+	if !createdNew {
+		res.SkippedInArr++
+		return false, false
+	}
+	newRec = savedRec
+	a.mu.Lock()
+	a.recordAutomateOrderLocked(rule.ListID, AutomateOrderEntry{
+		TMDBID:    tmdbID,
+		MediaType: "movie",
+		Title:     canonTitle,
+		Year:      canonYear,
+		OrderedAt: nowStr,
+		CycleID:   cycleID,
+		Outcome:   AutomateOrderStatusSearching,
+	}, now)
+	a.mu.Unlock()
+	_ = kindMsg
+	_ = newRec
 	a.wakeOrderMonitor()
 
 	radarrByTMDB[tmdbID] = radarrMovieRecord{

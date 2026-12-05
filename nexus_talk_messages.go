@@ -50,12 +50,13 @@ var nexusTalkMessagesEN = map[string]string{
 	"watchlist_failed":      "⚠️ Could not add <b>%s</b> to MDBList Watchlist: %s",
 
 	// Order lifecycle single-line emoji updates
-	"status_searching":      "🔍 Searching for %s…",
-	"status_fallback":       "⚠️ Could not find %s with the quality you requested — switched to %s…",
-	"status_unavailable":    "⚠️ Could not find any matching release for %s.",
-	"status_failed":         "❌ Download failed for %s (%s).",
-	"status_downloading":    "⬇️ Now downloading %s · Estimated delivery %s",
-	"status_ready":                "✅ %s is ready in Silo (delivered in %s)",
+	"status_searching":           "🔍 Searching for %s…",
+	"status_fallback":            "⚠️ Could not find %s with the quality you requested — switched to %s…",
+	"status_unavailable":         "⚠️ Could not find any matching release for %s.",
+	"status_failed":              "❌ Download failed for %s (%s).",
+	"status_downloading_started": "⬇️ Downloading <b>%s</b>%s…",
+	"status_downloading":         "⏱️ %s · Est. ready %s",
+	"status_ready":               "✅ %s is ready in Silo (delivered in %s)",
 	"status_already_silo":         "✅ %s is already in Silo.",
 	"status_already_silo_quality": "✅ %s is already in Silo (%s).",
 	"status_already_radarr":       "⏳ %s is already in Radarr — searching/monitoring active.",
@@ -76,7 +77,7 @@ var nexusTalkMessagesEN = map[string]string{
 	"notify_daily_summary":      "☀️ <b>Nexus Morning Summary</b>\n%s",
 
 	// Errors & general replies
-	"err_radarr_disabled":   "⚠️ Radarr is not enabled or configured in <b>Nexus → Settings → Nexus Automate → Servers</b>.",
+	"err_radarr_disabled":   "⚠️ Radarr is not enabled or configured in <b>Nexus → Settings → Providers → Radarr</b>.",
 	"err_lookup_failed":     "⚠️ Could not resolve that link in Radarr/TMDb (%s).",
 	"err_no_pending":        "Send an IMDb, TMDb, Rotten Tomatoes, or Letterboxd link first (or try <code>/search title</code>).",
 	"prompt_search_title":   "🔍 What movie would you like to search for?",

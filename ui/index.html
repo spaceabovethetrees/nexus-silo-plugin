@@ -237,7 +237,7 @@
       <div class="card front-status-card">
         <div class="front-status-head">
           <h2 id="frontStatusTitle" class="front-status-title">Status</h2>
-          <button type="button" id="btnFrontStatusStatistics" class="sm front-status-stats-btn" onclick="openMasterSettingsModal('scheduler', 'statistics')">Statistics ↗</button>
+          <button type="button" id="btnFrontStatusStatistics" class="sm front-status-stats-btn" onclick="openMasterSettingsModal('statistics')">Statistics ↗</button>
         </div>
         <div class="front-status-subsections">
           <div id="frontStatusSyncBox" class="front-status-subcard"></div>
@@ -398,14 +398,15 @@
           <button type="button" id="masterTabGeneral" class="master-nav-item active" onclick="switchMasterTab('general')">General</button>
           <button type="button" id="masterTabInterface" class="master-nav-item" onclick="switchMasterTab('interface')">Interface</button>
           <button type="button" id="masterTabProviders" class="master-nav-item" onclick="switchMasterTab('providers')">Providers</button>
-          <button type="button" id="masterTabScheduler" class="master-nav-item" onclick="switchMasterTab('scheduler')">Scheduler</button>
           <div class="master-nav-divider" role="separator"></div>
+          <button type="button" id="masterTabNexusList" class="master-nav-item" onclick="switchMasterTab('nexuslist')">Nexus List</button>
           <button type="button" id="masterTabAutomate" class="master-nav-item" onclick="switchMasterTab('automate')">Nexus Automate</button>
           <button type="button" id="masterTabNexusTalk" class="master-nav-item" onclick="switchMasterTab('nexustalk')">Nexus Talk</button>
           <button type="button" id="masterTabPoster" class="master-nav-item" onclick="switchMasterTab('poster')">Nexus Poster</button>
           <div class="master-nav-divider" role="separator"></div>
-          <button type="button" id="masterTabLogs" class="master-nav-item" onclick="switchMasterTab('logs')">Logs &amp; Debug</button>
-          <button type="button" id="masterTabGithub" class="master-nav-item" onclick="switchMasterTab('github')">GitHub &amp; Issues</button>
+          <button type="button" id="masterTabStatistics" class="master-nav-item" onclick="switchMasterTab('statistics')">Statistics</button>
+          <button type="button" id="masterTabLogs" class="master-nav-item" onclick="switchMasterTab('logs')">Logs</button>
+          <button type="button" id="masterTabGithub" class="master-nav-item" onclick="switchMasterTab('github')">Feedback</button>
           <button type="button" id="masterTabWhatsNew" class="master-nav-item" onclick="switchMasterTab('whatsnew')">What's New</button>
           <button type="button" id="masterTabAbout" class="master-nav-item" onclick="switchMasterTab('about')">About</button>
         </aside>
@@ -414,57 +415,36 @@
             <div class="automate-panel-header">
               <div class="master-panel-head">
                 <h3 id="generalPanelTitle">General</h3>
-                <p id="generalPanelSub" class="master-panel-sub">Sync controls, automatic library triggers, and diagnostic logging.</p>
+                <p id="generalPanelSub" class="master-panel-sub">General plugin settings and automated database backups.</p>
+              </div>
+              <div id="generalSubNav" class="automate-subnav" role="tablist">
+                <button type="button" id="generalSubTabOverview" class="automate-subtab active" role="tab" aria-selected="true" data-general-tab="overview" onclick="switchGeneralSubTab('overview')">Overview</button>
+                <button type="button" id="generalSubTabBackup" class="automate-subtab" role="tab" aria-selected="false" data-general-tab="backup" onclick="switchGeneralSubTab('backup')">Backup</button>
               </div>
             </div>
 
-            <div class="studio-section general-setting-card">
-              <div class="general-card-row">
-                <div class="general-card-copy">
-                  <div class="general-card-title-row">
-                    <span id="generalSyncActiveTitle" class="general-card-title">Sync Active Lists</span>
-                  </div>
-                  <p id="generalSyncActiveDesc" class="general-card-desc">Run a synchronization pass across all active MDBList collections into Silo Server.</p>
-                </div>
-                <button type="button" id="btnSyncAll" class="primary sm" onclick="syncNow(0)">Sync Now</button>
+            <div id="generalPaneOverview" class="automate-subpane" data-general-pane="overview" role="tabpanel">
+              <div class="studio-section general-setting-card general-stub-card">
+                <span id="generalOverviewStubTitle" class="general-card-title">General Settings</span>
+                <p id="generalOverviewStubDesc" class="general-card-desc">Core workspace preferences live in Interface, Providers, Nexus List, and Backup.</p>
               </div>
             </div>
 
-            <div class="studio-section general-setting-card">
-              <div class="general-card-row">
+            <div id="generalPaneBackup" class="automate-subpane hidden" data-general-pane="backup" role="tabpanel">
+              <div class="studio-section general-setting-card backup-header-card">
                 <div class="general-card-copy">
                   <div class="general-card-title-row">
-                    <span id="generalRefreshMdblistTitle" class="general-card-title">Refresh MDBList</span>
+                    <span id="backupCardTitle" class="general-card-title">Database &amp; Config Backups</span>
+                    <span id="backupRetentionBadge" class="badge general-status-badge ok">14-day retention · Daily 06:00</span>
                   </div>
-                  <p id="generalRefreshMdblistDesc" class="general-card-desc">Fetch your latest lists, Watchlist, account stats, and achievements from MDBList.</p>
+                  <p id="backupCardDesc" class="general-card-desc">Creates a crash-consistent SQLite VACUUM INTO snapshot of nexus.db and state.json daily at 06:00 local time and automatically prunes archives older than 14 days.</p>
                 </div>
-                <button type="button" id="btnRefresh" class="primary sm" onclick="refreshLists()">Refresh Now</button>
+                <div class="backup-actions-wrap">
+                  <button type="button" id="btnBackupNow" class="primary sm" onclick="createBackupNowUI()">Backup Now</button>
+                </div>
               </div>
-            </div>
-
-            <div class="studio-section general-setting-card">
-              <div class="general-card-row">
-                <div class="general-card-copy">
-                  <div class="general-card-title-row">
-                    <span id="lblAutoEvent" class="general-card-title">Auto-sync on new Silo media</span>
-                    <span id="generalAutoEventBadge" class="badge general-status-badge">On</span>
-                  </div>
-                  <p id="generalAutoEventDesc" class="general-card-desc">Automatically re-sync enabled collections shortly after Silo detects new or updated library media.</p>
-                </div>
-                <button type="button" id="swAutoEvent" role="switch" aria-checked="true" class="silo-switch on" onclick="toggleAutoEvent()" aria-labelledby="lblAutoEvent"></button>
-              </div>
-            </div>
-
-            <div class="studio-section general-setting-card">
-              <div class="general-card-row">
-                <div class="general-card-copy">
-                  <div class="general-card-title-row">
-                    <span id="generalDebugTitle" class="general-card-title">Debug Logging</span>
-                    <span id="generalDebugBadge" class="badge general-status-badge">Off</span>
-                  </div>
-                  <p id="generalDebugDesc" class="general-card-desc">Record verbose DEBUG traces including variable values, rule evaluation reasons, and API call timings. Only credentials and API keys are redacted.</p>
-                </div>
-                <button type="button" id="swGeneralDebugLogging" role="switch" aria-checked="false" class="silo-switch" onclick="toggleDebugLogging()" aria-labelledby="generalDebugTitle"></button>
+              <div class="studio-section general-setting-card">
+                <div id="backupsTableWrap" class="backup-table-wrap"></div>
               </div>
             </div>
           </div>
@@ -613,6 +593,45 @@
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            <div id="interfaceTmdbCard" class="studio-section tmdb-card">
+              <div class="tmdb-status-row">
+                <div>
+                  <div id="tmdbMotionCardTitle" class="tmdb-card-title">HD Backdrops &amp; Ken Burns (TMDb)</div>
+                  <div id="tmdbMotionCardDesc" class="tmdb-card-desc">Configure widescreen HD backdrops and Ken Burns slide motion. Automatically falls back to MDBList artwork when TMDb is unavailable.</div>
+                </div>
+                <span id="interfaceTmdbRequiredBadge" class="badge hidden">TMDb API key required</span>
+              </div>
+
+              <div class="tmdb-refresh-row">
+                <button type="button" id="btnTmdbFetchBackdrops" class="sm primary" onclick="fetchNewTMDBBackdrops()">Fetch 50 new backdrops</button>
+                <span id="tmdbBackdropPoolStatus" class="tmdb-pool-status"></span>
+              </div>
+
+              <div class="studio-grid-2">
+                <div class="field">
+                  <label for="tmdbSlideIntervalInput"><span id="lblTmdbSlideInterval">Slide interval</span>: <span id="tmdbSlideIntervalVal">15s</span></label>
+                  <input type="range" id="tmdbSlideIntervalInput" min="5" max="30" step="1" oninput="onTMDBSettingsInput()" />
+                </div>
+                <div class="field">
+                  <label for="tmdbFadeDurationInput"><span id="lblTmdbFadeDuration">Fade / dissolve duration</span>: <span id="tmdbFadeDurationVal">5s</span></label>
+                  <input type="range" id="tmdbFadeDurationInput" min="1" max="10" step="1" oninput="onTMDBSettingsInput()" />
+                </div>
+              </div>
+
+              <div class="field">
+                <label id="lblTmdbKenBurns">Ken Burns zoom effect</label>
+                <div id="tmdbKenBurnsGroup" class="align-seg seg-inline">
+                  <button type="button" id="tmdbKbZoomOut" class="sm" onclick="setTMDBKenBurnsMode('zoom_out')">Zoom Out (120% → 100%)</button>
+                  <button type="button" id="tmdbKbZoomIn" class="sm" onclick="setTMDBKenBurnsMode('zoom_in')">Zoom In (100% → 120%)</button>
+                  <button type="button" id="tmdbKbOff" class="sm" onclick="setTMDBKenBurnsMode('off')">Off</button>
+                </div>
+              </div>
+
+              <div class="tmdb-actions-row">
+                <button type="button" id="btnTmdbResetDefaults" class="sm" onclick="resetTMDBDefaults()">Reset to Defaults</button>
               </div>
             </div>
           </div>
@@ -858,6 +877,8 @@
                 <button type="button" id="providerSubTabTelegram" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="telegram" onclick="switchProviderSubTab('telegram')">Telegram</button>
                 <button type="button" id="providerSubTabTmdb" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="tmdb" onclick="switchProviderSubTab('tmdb')">TMDb</button>
                 <button type="button" id="providerSubTabMdblist" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="mdblist" onclick="switchProviderSubTab('mdblist')">MDBList</button>
+                <button type="button" id="providerSubTabRadarr" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="radarr" onclick="switchProviderSubTab('radarr')">Radarr</button>
+                <button type="button" id="providerSubTabSonarr" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="sonarr" onclick="switchProviderSubTab('sonarr')">Sonarr</button>
               </div>
             </div>
 
@@ -966,55 +987,25 @@
 
             <div id="providerPaneTmdb" class="provider-subpane hidden" data-provider-pane="tmdb" role="tabpanel">
               <div class="provider-subpane-head">
-                <h4 id="tmdbPanelTitle" class="general-card-title">TMDb Background &amp; Ken Burns</h4>
-                <p id="tmdbPanelSub" class="master-panel-sub">Configure HD widescreen backdrops and continuous Ken Burns motion for the main Nexus interface.</p>
+                <h4 id="tmdbPanelTitle" class="general-card-title">The Movie Database (TMDb)</h4>
+                <p id="tmdbPanelSub" class="master-panel-sub">TMDb v3 API key connection status for textless Nexus Poster covers and HD widescreen backdrops.</p>
               </div>
 
               <div class="studio-section tmdb-card">
                 <div class="tmdb-status-row">
                   <div>
                     <div id="tmdbKeyStatusTitle" class="tmdb-card-title">TMDB v3 API Key</div>
-                    <div id="tmdbKeyStatusNote" class="tmdb-card-desc">Configured in Silo Server → Admin → Integrations → Plugins → Nexus.</div>
+                    <div id="tmdbKeyStatusNote" class="tmdb-card-desc">Configured in Silo Server → Admin → Integrations → Plugins → Nexus. Motion and Ken Burns controls are under Settings → Interface.</div>
                   </div>
                   <span id="tmdbKeyStatusBadge" class="badge">Not configured</span>
-                </div>
-                <div class="tmdb-refresh-row">
-                  <button type="button" id="btnTmdbFetchBackdrops" class="sm primary" onclick="fetchNewTMDBBackdrops()">Fetch 50 new backdrops</button>
-                  <span id="tmdbBackdropPoolStatus" class="tmdb-pool-status"></span>
-                </div>
-              </div>
-
-              <div class="studio-section tmdb-card">
-                <div class="studio-grid-2">
-                  <div class="field">
-                    <label for="tmdbSlideIntervalInput"><span id="lblTmdbSlideInterval">Slide interval</span>: <span id="tmdbSlideIntervalVal">15s</span></label>
-                    <input type="range" id="tmdbSlideIntervalInput" min="5" max="30" step="1" oninput="onTMDBSettingsInput()" />
-                  </div>
-                  <div class="field">
-                    <label for="tmdbFadeDurationInput"><span id="lblTmdbFadeDuration">Fade / dissolve duration</span>: <span id="tmdbFadeDurationVal">5s</span></label>
-                    <input type="range" id="tmdbFadeDurationInput" min="1" max="10" step="1" oninput="onTMDBSettingsInput()" />
-                  </div>
-                </div>
-
-                <div class="field">
-                  <label id="lblTmdbKenBurns">Ken Burns zoom effect</label>
-                  <div id="tmdbKenBurnsGroup" class="align-seg seg-inline">
-                    <button type="button" id="tmdbKbZoomOut" class="sm" onclick="setTMDBKenBurnsMode('zoom_out')">Zoom Out (120% → 100%)</button>
-                    <button type="button" id="tmdbKbZoomIn" class="sm" onclick="setTMDBKenBurnsMode('zoom_in')">Zoom In (100% → 120%)</button>
-                    <button type="button" id="tmdbKbOff" class="sm" onclick="setTMDBKenBurnsMode('off')">Off</button>
-                  </div>
-                </div>
-
-                <div class="tmdb-actions-row">
-                  <button type="button" id="btnTmdbResetDefaults" class="sm" onclick="resetTMDBDefaults()">Reset to Defaults</button>
                 </div>
               </div>
             </div>
 
             <div id="providerPaneMdblist" class="provider-subpane hidden" data-provider-pane="mdblist" role="tabpanel">
               <div class="provider-subpane-head">
-                <h4 id="mdblistPanelTitle" class="general-card-title">MDBList Account &amp; Links</h4>
-                <p id="mdblistPanelSub" class="master-panel-sub">Review your connected MDBList account tier and choose how external MDBList links open.</p>
+                <h4 id="mdblistPanelTitle" class="general-card-title">MDBList Connection</h4>
+                <p id="mdblistPanelSub" class="master-panel-sub">Review your connected MDBList supporter tier and daily API quota. Browser link routing is under Settings → Nexus List → MDBList.</p>
               </div>
 
               <div class="studio-section tmdb-card">
@@ -1027,7 +1018,179 @@
                 </div>
                 <div id="mdblistAccountQuotaNote" class="tmdb-pool-status"></div>
               </div>
+            </div>
 
+            <div id="providerPaneRadarr" class="provider-subpane hidden" data-provider-pane="radarr" role="tabpanel">
+              <div class="studio-section automate-server-card">
+                <div class="automate-server-head">
+                  <div>
+                    <div class="automate-server-title-row">
+                      <h4 id="radarrCardTitle" class="automate-server-title">Radarr</h4>
+                      <span id="radarrConnBadge" class="badge">Not configured</span>
+                    </div>
+                    <p id="radarrCardSub" class="automate-server-sub">Movies automation &amp; Nexus Talk server</p>
+                  </div>
+                  <label class="arr-enabled-toggle-wrap">
+                    <span id="lblRadarrEnabled">Enabled</span>
+                    <button type="button" id="swRadarrEnabled" role="switch" aria-checked="false" class="silo-switch sm" onclick="toggleArrEnabled('radarr')" aria-labelledby="lblRadarrEnabled"></button>
+                  </label>
+                </div>
+
+                <div class="field">
+                  <label id="lblRadarrUrl" for="radarrUrlInput">Server URL</label>
+                  <input type="text" id="radarrUrlInput" class="full-width" placeholder="http://localhost:7878" autocomplete="off" oninput="onArrTextInput('radarr')" onblur="flushArrConfigSave('radarr')" />
+                </div>
+
+                <label class="chk-row">
+                  <input type="checkbox" id="radarrInsecureSslChk" onchange="onArrControlChange('radarr', true)" />
+                  <span id="lblRadarrInsecureSsl">Allow self-signed SSL certificates</span>
+                </label>
+
+                <div class="field">
+                  <label id="lblRadarrApiKey" for="radarrApiKeyInput">API Key</label>
+                  <div class="arr-key-row">
+                    <input type="password" id="radarrApiKeyInput" class="full-width" placeholder="Enter Radarr API key..." autocomplete="off" oninput="onArrApiKeyInput('radarr')" onblur="flushArrConfigSave('radarr')" />
+                    <button type="button" id="btnRadarrClearKey" class="sm hidden" onclick="clearArrApiKey('radarr')">Clear</button>
+                  </div>
+                </div>
+
+                <div class="automate-server-actions">
+                  <button type="button" id="btnRadarrTest" class="sm" onclick="testArrConnection('radarr')">Test Connection</button>
+                  <span id="radarrTestDetail" class="automate-test-detail"></span>
+                </div>
+              </div>
+            </div>
+
+            <div id="providerPaneSonarr" class="provider-subpane hidden" data-provider-pane="sonarr" role="tabpanel">
+              <div class="studio-section automate-server-card">
+                <div class="automate-server-head">
+                  <div>
+                    <div class="automate-server-title-row">
+                      <h4 id="sonarrCardTitle" class="automate-server-title">Sonarr</h4>
+                      <span id="sonarrConnBadge" class="badge">Not configured</span>
+                    </div>
+                    <p id="sonarrCardSub" class="automate-server-sub">TV Shows automation server</p>
+                  </div>
+                  <label class="arr-enabled-toggle-wrap">
+                    <span id="lblSonarrEnabled">Enabled</span>
+                    <button type="button" id="swSonarrEnabled" role="switch" aria-checked="false" class="silo-switch sm" onclick="toggleArrEnabled('sonarr')" aria-labelledby="lblSonarrEnabled"></button>
+                  </label>
+                </div>
+
+                <div class="field">
+                  <label id="lblSonarrUrl" for="sonarrUrlInput">Server URL</label>
+                  <input type="text" id="sonarrUrlInput" class="full-width" placeholder="http://localhost:8989" autocomplete="off" oninput="onArrTextInput('sonarr')" onblur="flushArrConfigSave('sonarr')" />
+                </div>
+
+                <label class="chk-row">
+                  <input type="checkbox" id="sonarrInsecureSslChk" onchange="onArrControlChange('sonarr', true)" />
+                  <span id="lblSonarrInsecureSsl">Allow self-signed SSL certificates</span>
+                </label>
+
+                <div class="field">
+                  <label id="lblSonarrApiKey" for="sonarrApiKeyInput">API Key</label>
+                  <div class="arr-key-row">
+                    <input type="password" id="sonarrApiKeyInput" class="full-width" placeholder="Enter Sonarr API key..." autocomplete="off" oninput="onArrApiKeyInput('sonarr')" onblur="flushArrConfigSave('sonarr')" />
+                    <button type="button" id="btnSonarrClearKey" class="sm hidden" onclick="clearArrApiKey('sonarr')">Clear</button>
+                  </div>
+                </div>
+
+                <div class="automate-server-actions">
+                  <button type="button" id="btnSonarrTest" class="sm" onclick="testArrConnection('sonarr')">Test Connection</button>
+                  <span id="sonarrTestDetail" class="automate-test-detail"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="masterPanelNexusList" class="master-panel master-scroll-panel hidden">
+            <div class="automate-panel-header">
+              <div class="master-panel-head">
+                <h3 id="nexusListPanelTitle">Nexus List</h3>
+                <p id="nexusListPanelSub" class="master-panel-sub">Collection sync actions, automatic library triggers, scheduling, and list provider preferences.</p>
+              </div>
+              <div id="nexusListSubNav" class="automate-subnav" role="tablist">
+                <button type="button" id="nlSubTabOverview" class="automate-subtab active" role="tab" aria-selected="true" data-nl-tab="overview" onclick="switchNexusListSubTab('overview')">Overview</button>
+                <button type="button" id="nlSubTabMdblist" class="automate-subtab" role="tab" aria-selected="false" data-nl-tab="mdblist" onclick="switchNexusListSubTab('mdblist')">MDBList</button>
+              </div>
+            </div>
+
+            <div id="nlPaneOverview" class="automate-subpane" data-nl-pane="overview" role="tabpanel">
+              <div class="studio-section general-setting-card">
+                <div class="general-card-row">
+                  <div class="general-card-copy">
+                    <div class="general-card-title-row">
+                      <span id="generalSyncActiveTitle" class="general-card-title">Sync Active Lists</span>
+                    </div>
+                    <p id="generalSyncActiveDesc" class="general-card-desc">Run a synchronization pass across all active MDBList collections into Silo Server.</p>
+                  </div>
+                  <button type="button" id="btnSyncAll" class="primary sm" onclick="syncNow(0)">Sync Now</button>
+                </div>
+              </div>
+
+              <div class="studio-section general-setting-card">
+                <div class="general-card-row">
+                  <div class="general-card-copy">
+                    <div class="general-card-title-row">
+                      <span id="generalRefreshMdblistTitle" class="general-card-title">Refresh MDBList</span>
+                    </div>
+                    <p id="generalRefreshMdblistDesc" class="general-card-desc">Fetch your latest lists, Watchlist, account stats, and achievements from MDBList.</p>
+                  </div>
+                  <button type="button" id="btnRefresh" class="primary sm" onclick="refreshLists()">Refresh Now</button>
+                </div>
+              </div>
+
+              <div class="studio-section general-setting-card">
+                <div class="general-card-row">
+                  <div class="general-card-copy">
+                    <div class="general-card-title-row">
+                      <span id="lblAutoEvent" class="general-card-title">Auto-sync on new Silo media</span>
+                      <span id="generalAutoEventBadge" class="badge general-status-badge">On</span>
+                    </div>
+                    <p id="generalAutoEventDesc" class="general-card-desc">Automatically re-sync enabled collections shortly after Silo detects new or updated library media.</p>
+                  </div>
+                  <button type="button" id="swAutoEvent" role="switch" aria-checked="true" class="silo-switch on" onclick="toggleAutoEvent()" aria-labelledby="lblAutoEvent"></button>
+                </div>
+              </div>
+
+              <div id="schedulerTakeoverBanner" class="automate-takeover-banner hidden">
+                <span class="automate-takeover-icon" aria-hidden="true">⚡</span>
+                <div id="schedulerTakeoverText" class="automate-takeover-text">Nexus Automate has taken over scheduling and orchestrates all list syncs internally.</div>
+              </div>
+
+              <div id="schedulerControlsCard" class="studio-section scheduler-card">
+                <div class="scheduler-card-head">
+                  <div>
+                    <h4 id="schedulerCardTitle" class="general-card-title">List Sync Scheduler</h4>
+                    <p id="schedulerCardDesc" class="general-card-desc">Controls how often Nexus runs a full MDBList &amp; Silo collection sync automatically.</p>
+                  </div>
+                  <span id="schedulerStatusBadge" class="badge">Every hour</span>
+                </div>
+
+                <div class="scheduler-controls-grid">
+                  <div class="field">
+                    <label id="lblSchedulerInterval" for="schedulerIntervalSelect">Sync interval</label>
+                    <select id="schedulerIntervalSelect" class="full-width" onchange="updateSchedule(Number(this.value))"></select>
+                  </div>
+                  <div class="scheduler-meta-box">
+                    <div class="scheduler-meta-line">
+                      <span id="lblSchedulerNextRun" class="scheduler-meta-label">Next scheduled run:</span>
+                      <strong id="schedulerNextRunText">—</strong>
+                    </div>
+                    <div class="scheduler-meta-line">
+                      <span id="lblSchedulerLastRun" class="scheduler-meta-label">Last full sync:</span>
+                      <span id="schedulerLastRunText">—</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="scheduler-actions-row">
+                  <button type="button" id="btnSchedulerSyncNow" class="sm primary" onclick="triggerManualSyncFromScheduler()">Run full sync now</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="nlPaneMdblist" class="automate-subpane hidden" data-nl-pane="mdblist" role="tabpanel">
               <div class="studio-section general-setting-card">
                 <div class="general-card-row">
                   <div class="general-card-copy">
@@ -1047,13 +1210,13 @@
             <div class="automate-panel-header">
               <div class="master-panel-head">
                 <h3 id="automatePanelTitle">Nexus Automate</h3>
-                <p id="automatePanelSub" class="master-panel-sub">Configure Radarr &amp; Sonarr connections, Quiet Hours, Watched Cleanup, Keep &amp; Expire, and per-list automation rules.</p>
+                <p id="automatePanelSub" class="master-panel-sub">Configure Quiet Hours, Watched Cleanup, Keep &amp; Expire, quality profile defaults, and per-list automation rules.</p>
               </div>
               <div class="automate-subnav" role="tablist">
                 <button type="button" id="automateSubTabOverview" class="automate-subtab active" role="tab" aria-selected="true" onclick="switchAutomateSubTab('overview')">Overview</button>
                 <button type="button" id="automateSubTabJobs" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('jobs')">Jobs</button>
                 <button type="button" id="automateSubTabLists" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('lists')">Lists</button>
-                <button type="button" id="automateSubTabServers" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('servers')">Servers</button>
+                <button type="button" id="automateSubTabConfig" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('config')">Config</button>
                 <button type="button" id="automateSubTabHistory" class="automate-subtab" role="tab" aria-selected="false" onclick="switchAutomateSubTab('history')">History</button>
               </div>
             </div>
@@ -1217,9 +1380,9 @@
               <div id="automateListsContainer" class="automate-lists-grid"></div>
             </div>
 
-            <div id="automateServersPane" class="automate-subpane hidden">
+            <div id="automateConfigPane" class="automate-subpane hidden">
               <div id="automateTagNotice" class="automate-info-banner">
-                Nexus Automate automatically applies the internal <code>nexus-automate</code> tag to all automated requests.
+                Nexus Automate automatically applies the internal <code>nexus-automate</code> tag to all automated requests. Server credentials are managed under Providers → Radarr / Sonarr.
               </div>
 
               <div class="automate-servers-grid">
@@ -1227,32 +1390,9 @@
                   <div class="automate-server-head">
                     <div>
                       <div class="automate-server-title-row">
-                        <h4 id="radarrCardTitle" class="automate-server-title">Radarr</h4>
-                        <span id="radarrConnBadge" class="badge">Not configured</span>
+                        <h4 id="radarrConfigCardTitle" class="automate-server-title">Radarr Config</h4>
                       </div>
-                      <p id="radarrCardSub" class="automate-server-sub">Movies automation server</p>
-                    </div>
-                    <label class="chk-row">
-                      <input type="checkbox" id="radarrEnabledChk" onchange="onArrControlChange('radarr', true)" />
-                      <span id="lblRadarrEnabled">Enabled</span>
-                    </label>
-                  </div>
-
-                  <div class="field">
-                    <label id="lblRadarrUrl" for="radarrUrlInput">Server URL</label>
-                    <input type="text" id="radarrUrlInput" class="full-width" placeholder="http://localhost:7878" autocomplete="off" oninput="onArrTextInput('radarr')" onblur="flushArrConfigSave('radarr')" />
-                  </div>
-
-                  <label class="chk-row">
-                    <input type="checkbox" id="radarrInsecureSslChk" onchange="onArrControlChange('radarr', true)" />
-                    <span id="lblRadarrInsecureSsl">Allow self-signed SSL certificates</span>
-                  </label>
-
-                  <div class="field">
-                    <label id="lblRadarrApiKey" for="radarrApiKeyInput">API Key</label>
-                    <div class="arr-key-row">
-                      <input type="password" id="radarrApiKeyInput" class="full-width" placeholder="Enter Radarr API key..." autocomplete="off" oninput="onArrApiKeyInput('radarr')" onblur="flushArrConfigSave('radarr')" />
-                      <button type="button" id="btnRadarrClearKey" class="sm hidden" onclick="clearArrApiKey('radarr')">Clear</button>
+                      <p id="radarrConfigCardSub" class="automate-server-sub">Default movie quality profile, root folder, and Nexus Automate custom profile</p>
                     </div>
                   </div>
 
@@ -1265,11 +1405,6 @@
                       <label id="lblRadarrRoot" for="radarrDefaultRootSelect">Default Root Folder</label>
                       <select id="radarrDefaultRootSelect" class="full-width" onchange="onArrControlChange('radarr', false)"></select>
                     </div>
-                  </div>
-
-                  <div class="automate-server-actions">
-                    <button type="button" id="btnRadarrTest" class="sm" onclick="testArrConnection('radarr')">Test Connection</button>
-                    <span id="radarrTestDetail" class="automate-test-detail"></span>
                   </div>
 
                   <div id="radarrProfileBuilderBox" class="radarr-profile-builder">
@@ -1314,32 +1449,10 @@
                   <div class="automate-server-head">
                     <div>
                       <div class="automate-server-title-row">
-                        <h4 id="sonarrCardTitle" class="automate-server-title">Sonarr</h4>
-                        <span id="sonarrConnBadge" class="badge">Not configured</span>
+                        <h4 id="sonarrConfigCardTitle" class="automate-server-title">Sonarr Config</h4>
+                        <span id="sonarrConfigBetaBadge" class="badge automate-sonarr-note">Execution paused</span>
                       </div>
-                      <p id="sonarrCardSub" class="automate-server-sub">TV Shows automation server</p>
-                    </div>
-                    <label class="chk-row">
-                      <input type="checkbox" id="sonarrEnabledChk" onchange="onArrControlChange('sonarr', true)" />
-                      <span id="lblSonarrEnabled">Enabled</span>
-                    </label>
-                  </div>
-
-                  <div class="field">
-                    <label id="lblSonarrUrl" for="sonarrUrlInput">Server URL</label>
-                    <input type="text" id="sonarrUrlInput" class="full-width" placeholder="http://localhost:8989" autocomplete="off" oninput="onArrTextInput('sonarr')" onblur="flushArrConfigSave('sonarr')" />
-                  </div>
-
-                  <label class="chk-row">
-                    <input type="checkbox" id="sonarrInsecureSslChk" onchange="onArrControlChange('sonarr', true)" />
-                    <span id="lblSonarrInsecureSsl">Allow self-signed SSL certificates</span>
-                  </label>
-
-                  <div class="field">
-                    <label id="lblSonarrApiKey" for="sonarrApiKeyInput">API Key</label>
-                    <div class="arr-key-row">
-                      <input type="password" id="sonarrApiKeyInput" class="full-width" placeholder="Enter Sonarr API key..." autocomplete="off" oninput="onArrApiKeyInput('sonarr')" onblur="flushArrConfigSave('sonarr')" />
-                      <button type="button" id="btnSonarrClearKey" class="sm hidden" onclick="clearArrApiKey('sonarr')">Clear</button>
+                      <p id="sonarrConfigCardSub" class="automate-server-sub">Default TV series quality profile and root folder</p>
                     </div>
                   </div>
 
@@ -1352,11 +1465,6 @@
                       <label id="lblSonarrRoot" for="sonarrDefaultRootSelect">Default Root Folder</label>
                       <select id="sonarrDefaultRootSelect" class="full-width" onchange="onArrControlChange('sonarr', false)"></select>
                     </div>
-                  </div>
-
-                  <div class="automate-server-actions">
-                    <button type="button" id="btnSonarrTest" class="sm" onclick="testArrConnection('sonarr')">Test Connection</button>
-                    <span id="sonarrTestDetail" class="automate-test-detail"></span>
                   </div>
                 </div>
               </div>
@@ -1529,64 +1637,21 @@
             </div>
           </div>
 
-          <div id="masterPanelScheduler" class="master-panel master-scroll-panel hidden">
+          <div id="masterPanelStatistics" class="master-panel master-scroll-panel hidden">
             <div class="automate-panel-header">
               <div class="master-panel-head">
-                <h3 id="schedulerPanelTitle">Scheduler</h3>
-                <p id="schedulerPanelSub" class="master-panel-sub">Configure background sync cadence, inspect cross-module SQLite statistics, and export diagnostic audit logs.</p>
-              </div>
-              <div id="schedulerSubNav" class="automate-subnav" role="tablist">
-                <button type="button" id="schedulerSubTabConfig" class="automate-subtab active" role="tab" aria-selected="true" data-scheduler-tab="config" onclick="switchSchedulerSubTab('config')">Config</button>
-                <button type="button" id="schedulerSubTabStatistics" class="automate-subtab" role="tab" aria-selected="false" data-scheduler-tab="statistics" onclick="switchSchedulerSubTab('statistics')">Statistics</button>
+                <h3 id="statisticsPanelTitle">Statistics</h3>
+                <p id="statisticsPanelSub" class="master-panel-sub">Inspect cross-module SQLite statistics, measured delivery speeds, and export operational audit logs.</p>
               </div>
             </div>
 
-            <div id="schedulerPaneConfig" class="scheduler-subpane" data-scheduler-pane="config" role="tabpanel">
-              <div id="schedulerTakeoverBanner" class="automate-takeover-banner hidden">
-                <span class="automate-takeover-icon" aria-hidden="true">⚡</span>
-                <div id="schedulerTakeoverText" class="automate-takeover-text">Nexus Automate has taken over scheduling and orchestrates all list syncs internally.</div>
-              </div>
-
-              <div id="schedulerControlsCard" class="studio-section scheduler-card">
-                <div class="scheduler-card-head">
-                  <div>
-                    <h4 id="schedulerCardTitle" class="general-card-title">List Sync Scheduler</h4>
-                    <p id="schedulerCardDesc" class="general-card-desc">Controls how often Nexus runs a full MDBList &amp; Silo collection sync automatically.</p>
-                  </div>
-                  <span id="schedulerStatusBadge" class="badge">Every hour</span>
-                </div>
-
-                <div class="scheduler-controls-grid">
-                  <div class="field">
-                    <label id="lblSchedulerInterval" for="schedulerIntervalSelect">Sync interval</label>
-                    <select id="schedulerIntervalSelect" class="full-width" onchange="updateSchedule(Number(this.value))"></select>
-                  </div>
-                  <div class="scheduler-meta-box">
-                    <div class="scheduler-meta-line">
-                      <span id="lblSchedulerNextRun" class="scheduler-meta-label">Next scheduled run:</span>
-                      <strong id="schedulerNextRunText">—</strong>
-                    </div>
-                    <div class="scheduler-meta-line">
-                      <span id="lblSchedulerLastRun" class="scheduler-meta-label">Last full sync:</span>
-                      <span id="schedulerLastRunText">—</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="scheduler-actions-row">
-                  <button type="button" id="btnSchedulerSyncNow" class="sm primary" onclick="triggerManualSyncFromScheduler()">Run full sync now</button>
-                </div>
-              </div>
-            </div>
-
-            <div id="schedulerPaneStatistics" class="scheduler-subpane hidden" data-scheduler-pane="statistics" role="tabpanel">
+            <div id="schedulerPaneStatistics" class="scheduler-subpane" data-scheduler-pane="statistics" role="tabpanel">
               <div class="stats-controls-header">
                 <div class="stats-filter-bars">
                   <div id="statsPanelModuleTabs" class="automate-history-filters" role="group" aria-label="Module filter"></div>
                   <div id="statsPanelWindowTabs" class="automate-history-filters" role="group" aria-label="Time window"></div>
                 </div>
                 <div class="stats-audit-bar">
-                  <select id="auditExportModuleSelect" class="sm stats-audit-select" aria-label="Audit log module"></select>
                   <button type="button" id="btnExportAudit24h" class="sm" onclick="downloadAuditLog('24h')">Export 24h .log</button>
                   <button type="button" id="btnExportAudit48h" class="sm" onclick="downloadAuditLog('48h')">Export 48h .log</button>
                 </div>
@@ -1598,8 +1663,8 @@
           <div id="masterPanelLogs" class="master-panel master-logs-panel hidden">
             <div class="logs-panel-top">
               <div class="master-panel-head">
-                <h3 id="lblLogTitle">Debug Log (14-day retention)</h3>
-                <p id="lblLogSubtitle" class="master-panel-sub">Persistent operational events, API responses, and matching diagnostics.</p>
+                <h3 id="lblLogTitle">Logs</h3>
+                <p id="lblLogSubtitle" class="master-panel-sub">Persistent operational events, API responses, and matching diagnostics (30-day retention).</p>
               </div>
               <div class="logs-action-toolbar">
                 <div class="log-debug-toggle">
@@ -1632,7 +1697,7 @@
               <div class="master-panel-head whatsnew-panel-head">
                 <div class="release-notes-title-row">
                   <h3 id="whatsNewTitle">Release notes</h3>
-                  <span id="whatsNewVersionBadge" class="badge">v1.6.0-beta.5</span>
+                  <span id="whatsNewVersionBadge" class="badge">v1.7.0-beta.1</span>
                 </div>
                 <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
               </div>
@@ -1643,7 +1708,7 @@
           <div id="masterPanelGithub" class="master-panel master-github-panel hidden">
             <div class="automate-panel-header">
               <div class="master-panel-head">
-                <h3 id="githubPanelTitle">GitHub &amp; Issues</h3>
+                <h3 id="githubPanelTitle">Feedback</h3>
                 <p id="githubPanelSub" class="master-panel-sub">Report bugs, request features, or copy anonymized diagnostics (strictly credential-free).</p>
               </div>
             </div>
@@ -1697,7 +1762,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Automate for Silo</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.6.0-beta.5</span>
+                    <span id="aboutVersionBadge" class="badge">v1.7.0-beta.1</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>
@@ -1705,7 +1770,7 @@
               <div class="about-quick-links">
                 <a id="aboutGithubLink" class="about-link-btn" href="https://github.com/spaceabovethetrees/nexus-silo-plugin" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
                 <button type="button" id="aboutReleaseNotesBtn" class="sm" onclick="switchMasterTab('whatsnew')">What's New</button>
-                <button type="button" id="aboutIssuesLink" class="sm" onclick="switchMasterTab('github')">GitHub &amp; Issues</button>
+                <button type="button" id="aboutIssuesLink" class="sm" onclick="switchMasterTab('github')">Feedback</button>
               </div>
             </div>
 

@@ -187,6 +187,10 @@ type App struct {
 	telegramPollRunning   bool
 	shareRegistryMu       sync.RWMutex
 	shareRegistry         *ShareProviderRegistry
+	backupMu              sync.Mutex
+	backupStartOnce       sync.Once
+	backupWakeCh          chan struct{}
+	backupStopCh          chan struct{}
 }
 
 func (a *App) ensureLifecycleInit() {
@@ -205,6 +209,9 @@ func (a *App) ensureLifecycleInit() {
 	}
 	if a.watchedWakeCh == nil {
 		a.watchedWakeCh = make(chan struct{}, 1)
+	}
+	if a.backupWakeCh == nil {
+		a.backupWakeCh = make(chan struct{}, 1)
 	}
 	a.rootMu.Unlock()
 }
@@ -287,6 +294,8 @@ func NewApp(logger hclog.Logger) *App {
 		watchdogStopCh:        make(chan struct{}),
 		watchedWakeCh:         make(chan struct{}, 1),
 		watchedStopCh:         make(chan struct{}),
+		backupWakeCh:          make(chan struct{}, 1),
+		backupStopCh:          make(chan struct{}),
 		siloScanWaitTimeout:   30 * time.Second,
 		discoverPosterCache:   make(map[int][]string),
 		discoverPosterEmptyAt: make(map[int]time.Time),
@@ -318,6 +327,7 @@ func NewApp(logger hclog.Logger) *App {
 	app.StartAutomatePacer()
 	app.StartAutomateWatchdog()
 	app.StartAutomateWatchedMonitor()
+	app.StartBackupScheduler()
 	if app.hasActiveAutomateOrders() {
 		app.wakeOrderMonitor()
 	}
@@ -356,7 +366,7 @@ func (a *App) Shutdown() {
 		if cancelFn != nil {
 			cancelFn()
 		}
-		for _, ch := range []chan struct{}{a.jobStopCh, a.schedStopCh, a.orderMonStopCh, a.pacerStopCh, a.watchdogStopCh, a.watchedStopCh} {
+		for _, ch := range []chan struct{}{a.jobStopCh, a.schedStopCh, a.orderMonStopCh, a.pacerStopCh, a.watchdogStopCh, a.watchedStopCh, a.backupStopCh} {
 			if ch != nil {
 				select {
 				case <-ch:
@@ -1025,11 +1035,20 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 	}
 	trace.DebugVar("silo_catalog_items", len(catalog), "indexed Silo media items")
 
-	if shouldSyncNexusTalk {
-		a.syncNexusTalkCollection(ctx, trace, catalog, byMgmtKey)
-	}
-
 	var syncMatchedTotal, syncAddedTotal, syncRemovedTotal, syncWarnCount, syncErrCount, changedListsCount int
+	effectiveTotalLists := len(rulesToRun)
+	if shouldSyncNexusTalk {
+		ntMatched, ntAdded, ntRemoved, ntChanged := a.syncNexusTalkCollection(ctx, trace, catalog, byMgmtKey)
+		if singleListID == NexusTalkListID {
+			effectiveTotalLists = 1
+			syncMatchedTotal += ntMatched
+			syncAddedTotal += ntAdded
+			syncRemovedTotal += ntRemoved
+			if ntChanged {
+				changedListsCount++
+			}
+		}
+	}
 	for idxRule, rule := range rulesToRun {
 		meta, hasMeta := listMetaMap[rule.ListID]
 		title := strings.TrimSpace(rule.CustomTitle)
@@ -1450,10 +1469,13 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			tone = "warn"
 			sev = "warn"
 		}
-		summaryText := fmt.Sprintf("Synced %d list(s): %d matched across Silo (%d list(s) updated, +%d, -%d)", len(rulesToRun), syncMatchedTotal, changedListsCount, syncAddedTotal, syncRemovedTotal)
+		summaryText := fmt.Sprintf("Synced %d list(s): %d matched across Silo (%d list(s) updated, +%d, -%d)", effectiveTotalLists, syncMatchedTotal, changedListsCount, syncAddedTotal, syncRemovedTotal)
+		if singleListID == NexusTalkListID {
+			summaryText = fmt.Sprintf("Synced Nexus Talk collection: %d matched across Silo (+%d, -%d)", syncMatchedTotal, syncAddedTotal, syncRemovedTotal)
+		}
 		detBytes, _ := json.Marshal(map[string]any{
 			"trigger":       trigger,
-			"total_lists":   len(rulesToRun),
+			"total_lists":   effectiveTotalLists,
 			"changed_lists": changedListsCount,
 			"matched":       syncMatchedTotal,
 			"added":         syncAddedTotal,
@@ -1469,7 +1491,7 @@ func (a *App) SyncAllEnabled(ctx context.Context, singleListID int, trigger stri
 			Trigger:      trigger,
 			Status:       st,
 			StatusTone:   tone,
-			TotalLists:   len(rulesToRun),
+			TotalLists:   effectiveTotalLists,
 			MatchedCount: syncMatchedTotal,
 			WarningCount: syncWarnCount,
 			FailedCount:  syncErrCount,

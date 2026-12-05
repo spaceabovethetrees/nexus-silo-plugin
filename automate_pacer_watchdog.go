@@ -873,9 +873,70 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 				tagRep := a.reconcileManagedArrTagsWithSnapshot(ctx, trace, tagsInfo, movies, queueItems)
 				report.AdoptedCount += tagRep.AdoptedCount
 				report.ReleasedCount += tagRep.ReleasedCount
+				report.ReassignedCount += tagRep.ReassignedCount
 				for _, act := range tagRep.Actions {
 					report.Actions = append(report.Actions, act)
 					trace.Step(act, "")
+				}
+
+				// Truth reconciliation: transition any stuck non-terminal DB orders that already have a file in Radarr & Silo.
+				if a.eventStore != nil {
+					if activeDBOrders, actErr := a.eventStore.ListNonTerminalOrders(ctx); actErr == nil && len(activeDBOrders) > 0 {
+						var stuckSiloLookup siloMovieCatalogLookup
+						checkedSilo := false
+						movByIDWd := make(map[int]radarrMovieRecord, len(movies))
+						movByTMDBWd := make(map[int]radarrMovieRecord, len(movies))
+						for _, m := range movies {
+							movByIDWd[m.ID] = m
+							if m.TMDBID > 0 {
+								movByTMDBWd[m.TMDBID] = m
+							}
+						}
+						for _, lo := range activeDBOrders {
+							if strings.EqualFold(lo.Provider, "sonarr") {
+								continue
+							}
+							m, found := movByIDWd[lo.ArrID]
+							if !found && lo.TMDBID > 0 {
+								m, found = movByTMDBWd[lo.TMDBID]
+							}
+							if !found || !m.HasFile {
+								continue
+							}
+							if !checkedSilo {
+								checkedSilo = true
+								stuckSiloLookup, _ = a.buildSiloMovieCatalogLookup(ctx, trace)
+							}
+							if ci, inSilo := findMovieInSiloLookup(stuckSiloLookup, lo.TMDBID, lo.IMDBID, lo.Title, lo.Year); inSilo {
+								lo.Status = AutomateOrderStatusComplete
+								lo.SiloItemID = ci.ContentID
+								lo.ProgressPct = 100
+								lo.TimeLeft = ""
+								lo.DeliveredAt = now.UTC().UnixMilli()
+								lo.UpdatedAt = now.UTC().UnixMilli()
+								lo.StatusDetail = fmt.Sprintf("%s is ready in Silo", formatMovieTitleYear(lo.Title, lo.Year))
+								if a.eventStore.UpsertOrderSync(ctx, lo) == nil {
+									report.ReconciledCount++
+									msg := fmt.Sprintf("Watchdog reconciled stuck completed order %s -> complete", formatMovieTitleYear(lo.Title, lo.Year))
+									report.Actions = append(report.Actions, msg)
+									trace.Step(msg, "")
+									a.mu.Lock()
+									for i := range a.state.AutomateOrders {
+										if a.state.AutomateOrders[i].ID == lo.OrderID || (lo.TMDBID > 0 && a.state.AutomateOrders[i].TMDBID == lo.TMDBID && isAutomateOrderActiveStatus(a.state.AutomateOrders[i].Status)) {
+											a.state.AutomateOrders[i].Status = AutomateOrderStatusComplete
+											a.state.AutomateOrders[i].SiloContentID = ci.ContentID
+											a.state.AutomateOrders[i].ProgressPct = 100
+											a.state.AutomateOrders[i].TimeLeft = ""
+											a.state.AutomateOrders[i].DeliveredAt = now.UTC().Format(time.RFC3339)
+											a.state.AutomateOrders[i].UpdatedAt = now.UTC().Format(time.RFC3339)
+											a.state.AutomateOrders[i].StatusDetail = lo.StatusDetail
+										}
+									}
+									a.mu.Unlock()
+								}
+							}
+						}
+					}
 				}
 
 				queuedMovieIDs := make(map[int]bool, len(queueItems))
@@ -960,23 +1021,24 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 		finMs := time.Now().UTC().UnixMilli()
 		status := "success"
 		tone := "ok"
-		if report.OrphansDeleted > 0 || report.LocksCleared > 0 || report.ReconciledCount > 0 || report.AdoptedCount > 0 || report.ReleasedCount > 0 {
+		hasAction := report.OrphansDeleted > 0 || report.LocksCleared > 0 || report.ReconciledCount > 0 || report.AdoptedCount > 0 || report.ReleasedCount > 0 || report.ReassignedCount > 0
+		if hasAction {
 			trace.Promote()
+			a.eventStore.EnqueueRunFinish(LedgerRun{
+				RunID:        trace.RunID(),
+				Module:       "nexus_automate",
+				Provider:     "radarr",
+				MediaType:    "movie",
+				Trigger:      "watchdog_" + trig,
+				Status:       status,
+				StatusTone:   tone,
+				DeletedCount: report.OrphansDeleted,
+				Summary:      fmt.Sprintf("Watchdog pass (reconciled=%d, adopted=%d, released=%d, reassigned=%d, orphans_deleted=%d, locks_cleared=%d)", report.ReconciledCount, report.AdoptedCount, report.ReleasedCount, report.ReassignedCount, report.OrphansDeleted, report.LocksCleared),
+				StartedAt:    now.UTC().UnixMilli(),
+				FinishedAt:   finMs,
+				DurationMs:   finMs - now.UTC().UnixMilli(),
+			})
 		}
-		a.eventStore.EnqueueRunFinish(LedgerRun{
-			RunID:        trace.RunID(),
-			Module:       "nexus_automate",
-			Provider:     "radarr",
-			MediaType:    "movie",
-			Trigger:      "watchdog_" + trig,
-			Status:       status,
-			StatusTone:   tone,
-			DeletedCount: report.OrphansDeleted,
-			Summary:      fmt.Sprintf("Watchdog pass (reconciled=%d, adopted=%d, released=%d, orphans_deleted=%d, locks_cleared=%d)", report.ReconciledCount, report.AdoptedCount, report.ReleasedCount, report.OrphansDeleted, report.LocksCleared),
-			StartedAt:    now.UTC().UnixMilli(),
-			FinishedAt:   finMs,
-			DurationMs:   finMs - now.UTC().UnixMilli(),
-		})
 		if report.OrphansDeleted > 0 || report.LocksCleared > 0 {
 			a.eventStore.RecordEvent(LedgerEvent{
 				DedupeKey:   fmt.Sprintf("watchdog_summary:%s", trace.RunID()),
@@ -1086,6 +1148,8 @@ func (a *App) reconcileManagedArrTagsWithSnapshot(ctx context.Context, trace *Ru
 	existingByTMDB := make(map[int]LedgerOrder, len(existing))
 	releasedIDs := make(map[string]bool)
 	releasedTMDB := make(map[int]bool)
+	reassignedByID := make(map[string]LedgerOrder)
+	reassignedByTMDB := make(map[int]LedgerOrder)
 
 	for _, ord := range existing {
 		if ord.ArrID > 0 {
@@ -1119,30 +1183,55 @@ func (a *App) reconcileManagedArrTagsWithSnapshot(ctx context.Context, trace *Ru
 			ord.OwnerTag = ownerTag
 			if ownerTag == NexusTalkTagLabel {
 				ord.Module = "nexus_talk"
+				ord.ListProvider = "telegram"
 				if ord.ListID == 0 {
 					ord.ListID = NexusTalkListID
 				}
 			} else {
 				ord.Module = "nexus_automate"
+				ord.ListProvider = "mdblist"
 			}
 			ord.UpdatedAt = nowMs
 			if a.eventStore.UpsertOrderSync(ctx, ord) == nil {
 				report.ReassignedCount++
+				reassignedByID[ord.OrderID] = ord
+				if ord.TMDBID > 0 {
+					reassignedByTMDB[ord.TMDBID] = ord
+				}
 				report.Actions = append(report.Actions, fmt.Sprintf("Reassigned %s ownership to %s", formatMovieTitleYear(ord.Title, ord.Year), ownerTag))
 			}
 		}
 	}
 
-	if len(releasedIDs) > 0 {
+	if len(releasedIDs) > 0 || len(reassignedByID) > 0 {
 		a.mu.Lock()
-		filtered := a.state.AutomateOrders[:0]
-		for _, ao := range a.state.AutomateOrders {
-			if releasedIDs[ao.ID] || (ao.TMDBID > 0 && releasedTMDB[ao.TMDBID]) {
-				continue
+		if len(releasedIDs) > 0 {
+			filtered := a.state.AutomateOrders[:0]
+			for _, ao := range a.state.AutomateOrders {
+				if releasedIDs[ao.ID] || (ao.TMDBID > 0 && releasedTMDB[ao.TMDBID]) {
+					continue
+				}
+				filtered = append(filtered, ao)
 			}
-			filtered = append(filtered, ao)
+			a.state.AutomateOrders = filtered
 		}
-		a.state.AutomateOrders = filtered
+		if len(reassignedByID) > 0 {
+			for i := range a.state.AutomateOrders {
+				ao := &a.state.AutomateOrders[i]
+				upd, ok := reassignedByID[ao.ID]
+				if !ok && ao.TMDBID > 0 {
+					upd, ok = reassignedByTMDB[ao.TMDBID]
+				}
+				if ok {
+					ao.OwnerTag = upd.OwnerTag
+					ao.NexusTalkRequest = upd.OwnerTag == NexusTalkTagLabel
+					if upd.OwnerTag == NexusTalkTagLabel && ao.ListID == 0 {
+						ao.ListID = NexusTalkListID
+					}
+					ao.UpdatedAt = nowStr
+				}
+			}
+		}
 		a.cacheEpoch++
 		a.mu.Unlock()
 	}

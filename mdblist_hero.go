@@ -230,32 +230,38 @@ func (a *App) persistHeroBackdrops(out []HeroBackdrop) {
 	a.mu.Unlock()
 }
 
-// ForceRefreshHeroBackdrops immediately fetches a fresh backdrop batch (up to 50 from TMDB when configured)
-// and updates the 24-hour disk-cached buffer.
+// ForceRefreshHeroBackdrops immediately fetches a fresh backdrop batch (up to 50 from TMDB when valid,
+// falling back to MDBList artwork when TMDB is unconfigured/invalid) and updates the 24-hour disk-cached buffer.
 func (a *App) ForceRefreshHeroBackdrops(ctx context.Context) ([]HeroBackdrop, error) {
-	if a.tmdbAPIKey() != "" {
+	if a.isTMDBValid() {
 		backdrops, err := a.fetchTMDBTopAndPopularBackdrops(ctx, true)
-		if err != nil {
-			a.writeLog("WARN", "API", "Failed refreshing TMDB top-rated/popular backdrops", err.Error())
-			return nil, err
+		if err == nil && len(backdrops) > 0 {
+			a.persistHeroBackdrops(backdrops)
+			a.mu.Lock()
+			a.cacheEpoch++
+			a.mu.Unlock()
+			a.writeLog("INFO", "API", fmt.Sprintf("Refreshed %d TMDB HD widescreen backdrops", len(backdrops)), "")
+			return backdrops, nil
 		}
-		a.persistHeroBackdrops(backdrops)
-		a.mu.Lock()
-		a.cacheEpoch++
-		a.mu.Unlock()
-		a.writeLog("INFO", "API", fmt.Sprintf("Refreshed %d TMDB HD widescreen backdrops", len(backdrops)), "")
-		return backdrops, nil
+		if err != nil {
+			a.writeLog("WARN", "API", "Failed refreshing TMDB top-rated/popular backdrops; falling back to MDBList", err.Error())
+		}
 	}
 
 	backdrops := a.refreshHeroBackdrops(ctx)
 	if len(backdrops) == 0 {
 		return nil, fmt.Errorf("no backdrops available")
 	}
+	a.persistHeroBackdrops(backdrops)
+	a.mu.Lock()
+	a.cacheEpoch++
+	a.mu.Unlock()
+	a.writeLog("INFO", "API", fmt.Sprintf("Refreshed %d MDBList fallback backdrops", len(backdrops)), "")
 	return backdrops, nil
 }
 
 func (a *App) refreshHeroBackdrops(ctx context.Context) []HeroBackdrop {
-	if a.tmdbAPIKey() != "" {
+	if a.isTMDBValid() {
 		backdrops, err := a.fetchTMDBTopAndPopularBackdrops(ctx, false)
 		if err == nil && len(backdrops) > 0 {
 			a.persistHeroBackdrops(backdrops)

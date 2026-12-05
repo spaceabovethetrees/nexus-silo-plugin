@@ -877,6 +877,36 @@ func (a *App) executeNexusTalkMovieOrder(ctx context.Context, chatID int64, req 
 		return
 	}
 
+	if a.eventStore != nil {
+		if existingActive, err := a.eventStore.GetActiveOrderByMedia(ctx, "movie", req.TMDBID, 0, 0, 0); err == nil && existingActive != nil {
+			a.mu.Lock()
+			a.upsertNexusTalkItemLocked(req, preset, existingActive.Status, existingActive.ArrID, a.nowUTCLocked().Format(time.RFC3339))
+			_ = a.saveStateLocked()
+			a.mu.Unlock()
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_already_radarr", escapeTelegramHTML(label)), true, false, nil)
+			a.wakeOrderMonitor()
+			trace.Finish("Attached to existing active order in nexus.db", nil)
+			return
+		}
+	}
+	a.mu.RLock()
+	for _, cur := range a.state.AutomateOrders {
+		if isAutomateOrderActiveStatus(cur.Status) && cur.TMDBID == req.TMDBID {
+			arrID := cur.RadarrMovieID
+			st := cur.Status
+			a.mu.RUnlock()
+			a.mu.Lock()
+			a.upsertNexusTalkItemLocked(req, preset, st, arrID, a.nowUTCLocked().Format(time.RFC3339))
+			_ = a.saveStateLocked()
+			a.mu.Unlock()
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_already_radarr", escapeTelegramHTML(label)), true, false, nil)
+			a.wakeOrderMonitor()
+			trace.Finish("Attached to existing active order in memory", nil)
+			return
+		}
+	}
+	a.mu.RUnlock()
+
 	radarrIdx, _ := a.fetchRadarrMovieIndex(ctx, trace, radarrCfg)
 	if existing, ok := radarrIdx[req.TMDBID]; ok {
 		if existing.HasFile {
@@ -889,11 +919,21 @@ func (a *App) executeNexusTalkMovieOrder(ctx context.Context, chatID int64, req 
 			trace.Finish("Movie already has file in Radarr (read-only owned library item)", nil)
 			return
 		}
-		_ = a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, existing.ID)
-		a.recordNexusTalkOrderLifecycle(chatID, req, preset, existing.ID)
-		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_searching", escapeTelegramHTML(label)), true, false, nil)
+		_, createdNew, ordErr := a.recordNexusTalkOrderLifecycle(ctx, chatID, req, preset, existing.ID)
+		if ordErr != nil {
+			trace.Finish("Failed recording Nexus Talk order", ordErr)
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_failed", escapeTelegramHTML(label), escapeTelegramHTML(ordErr.Error())), false, false, nil)
+			return
+		}
+		if createdNew {
+			_ = a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, existing.ID)
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_searching", escapeTelegramHTML(label)), true, false, nil)
+			trace.Finish("Triggered MoviesSearch for existing Radarr movie", nil)
+		} else {
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_already_radarr", escapeTelegramHTML(label)), true, false, nil)
+			trace.Finish("Attached to existing active Radarr order", nil)
+		}
 		a.wakeOrderMonitor()
-		trace.Finish("Triggered MoviesSearch for existing Radarr movie", nil)
 		return
 	}
 
@@ -955,7 +995,11 @@ func (a *App) executeNexusTalkMovieOrder(ctx context.Context, chatID int64, req 
 		_ = a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, created.ID)
 	}
 
-	a.recordNexusTalkOrderLifecycle(chatID, req, preset, created.ID)
+	if _, _, ordErr := a.recordNexusTalkOrderLifecycle(ctx, chatID, req, preset, created.ID); ordErr != nil {
+		trace.Finish("Failed recording Nexus Talk order", ordErr)
+		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_failed", escapeTelegramHTML(label), escapeTelegramHTML(ordErr.Error())), false, false, nil)
+		return
+	}
 	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "status_searching", escapeTelegramHTML(label)), true, false, nil)
 	a.wakeOrderMonitor()
 	trace.Finish(fmt.Sprintf("Ordered %s via Nexus Talk", label), nil)
@@ -991,7 +1035,7 @@ func formatExistingRadarrQuality(m radarrMovieRecord) string {
 	}
 }
 
-func (a *App) recordNexusTalkOrderLifecycle(chatID int64, req NexusTalkPendingRequest, preset *NexusTalkPreset, radarrMovieID int) {
+func (a *App) recordNexusTalkOrderLifecycle(ctx context.Context, chatID int64, req NexusTalkPendingRequest, preset *NexusTalkPreset, radarrMovieID int) (AutomateOrderRecord, bool, error) {
 	now := a.nowUTC()
 	nowStr := now.Format(time.RFC3339)
 	presetID, presetName, reqQual := "", "", ""
@@ -1029,23 +1073,16 @@ func (a *App) recordNexusTalkOrderLifecycle(chatID int64, req NexusTalkPendingRe
 		NexusTalkLastStage:        AutomateOrderStatusSearching,
 	}
 
+	detail := "Requested via Nexus Talk"
+	if strings.TrimSpace(presetName) != "" {
+		detail = fmt.Sprintf("Requested via Nexus Talk (Preset: %s)", strings.TrimSpace(presetName))
+	}
+
 	a.mu.Lock()
 	a.ensureNexusTalkRuleLocked()
-	a.recordAutomateOrderLifecycleLocked(rec, now)
-	if len(a.state.AutomateOrders) > 0 {
-		rec = a.state.AutomateOrders[len(a.state.AutomateOrders)-1]
-	}
-	a.recordAutomateStatEventLocked(now, NexusTalkListID, AutomateStatCounters{OrderedCount: 1})
-	a.upsertNexusTalkItemLocked(req, preset, AutomateOrderStatusSearching, radarrMovieID, nowStr)
-	detail := fmt.Sprintf("Requested via Nexus Talk (%s)", presetName)
-	a.appendAutomateHistoryLocked(now, "ordered", NexusTalkListID, "Nexus Talk", req.Title, req.Year, req.TMDBID, detail)
-	a.cacheEpoch++
-	_ = a.saveStateLocked()
 	a.mu.Unlock()
 
 	if a.eventStore != nil {
-		lo := orderToLedgerOrder(rec, cycleID)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = a.eventStore.StartRunSync(ctx, LedgerRun{
 			RunID:        cycleID,
 			Module:       "nexus_talk",
@@ -1062,27 +1099,18 @@ func (a *App) recordNexusTalkOrderLifecycle(chatID int64, req NexusTalkPendingRe
 			StartedAt:    now.UTC().UnixMilli(),
 			FinishedAt:   now.UTC().UnixMilli(),
 		})
-		_ = a.eventStore.UpsertOrderSync(ctx, lo)
-		_ = a.eventStore.RecordCriticalEventSync(ctx, LedgerEvent{
-			DedupeKey:   fmt.Sprintf("ordered:%s", lo.OrderID),
-			RunID:       cycleID,
-			OrderID:     lo.OrderID,
-			Module:      "nexus_talk",
-			Provider:    "radarr",
-			MediaType:   "movie",
-			Category:    "ordered",
-			Severity:    "info",
-			ListID:      NexusTalkListID,
-			ListName:    "Nexus Talk",
-			TMDBID:      req.TMDBID,
-			Title:       req.Title,
-			Year:        req.Year,
-			Summary:     detail,
-			TimestampMs: now.UTC().UnixMilli(),
-			StatsDelta:  &LedgerStatsDelta{OrderedCount: 1},
-		})
-		cancel()
 	}
+
+	savedRec, createdNew, err := a.CreateOrAttachActiveOrder(ctx, cycleID, rec, "Nexus Talk", AutomateStatCounters{OrderedCount: 1}, "ordered", detail, true)
+	if err != nil {
+		return AutomateOrderRecord{}, false, err
+	}
+
+	a.mu.Lock()
+	a.upsertNexusTalkItemLocked(req, preset, savedRec.Status, radarrMovieID, nowStr)
+	_ = a.saveStateLocked()
+	a.mu.Unlock()
+	return savedRec, createdNew, nil
 }
 
 func (a *App) upsertNexusTalkItem(req NexusTalkPendingRequest, preset *NexusTalkPreset, status string, radarrMovieID int) {
@@ -1187,6 +1215,21 @@ func (a *App) notifyNexusTalkOrderProgress(ctx context.Context, ord *AutomateOrd
 			}
 			_, _ = a.sendTelegramToChatOrAll(ctx, targetChat, nexusTalkText("en", "status_fallback", escapeTelegramHTML(label), escapeTelegramHTML(fallbackLabel)), true, false, nil)
 		}
+	case "downloading_started":
+		if strings.TrimSpace(ord.NexusTalkDownloadStartedAt) == "" {
+			ord.NexusTalkDownloadStartedAt = now.UTC().Format(time.RFC3339)
+		}
+		if ord.NexusTalkDownloadNotified {
+			return
+		}
+		ord.NexusTalkDownloadNotified = true
+		ord.NexusTalkLastStage = AutomateOrderStatusDownloading
+		qualPart := ""
+		if q := strings.TrimSpace(ord.QualityName); q != "" {
+			qualPart = fmt.Sprintf(" (%s)", escapeTelegramHTML(q))
+		}
+		_, _ = a.sendTelegramToChatOrAll(ctx, targetChat, nexusTalkText("en", "status_downloading_started", escapeTelegramHTML(label), qualPart), true, false, nil)
+
 	case "downloading":
 		if strings.TrimSpace(ord.NexusTalkDownloadStartedAt) == "" {
 			ord.NexusTalkDownloadStartedAt = now.UTC().Format(time.RFC3339)
@@ -1198,8 +1241,8 @@ func (a *App) notifyNexusTalkOrderProgress(ctx context.Context, ord *AutomateOrd
 		if !ok {
 			return
 		}
-		// Measure ~1 minute after download starts (50s threshold) so speed & ETA stabilize.
-		if now.UTC().Sub(dlStart) < 50*time.Second {
+		// Measure ~25s after download starts so speed & ETA stabilize accurately.
+		if now.UTC().Sub(dlStart) < 25*time.Second {
 			return
 		}
 		etaStr, hasETA := ComputeOrderDeliveryETALocal(now, dlStart, ord.ProgressPct, ord.TimeLeft, tzLoc)
@@ -1207,6 +1250,7 @@ func (a *App) notifyNexusTalkOrderProgress(ctx context.Context, ord *AutomateOrd
 			return
 		}
 		ord.NexusTalkETASent = true
+		ord.NexusTalkDownloadNotified = true
 		ord.NexusTalkLastStage = AutomateOrderStatusDownloading
 		_, _ = a.sendTelegramToChatOrAll(ctx, targetChat, nexusTalkText("en", "status_downloading", escapeTelegramHTML(label), escapeTelegramHTML(etaStr)), true, false, nil)
 
@@ -1231,7 +1275,9 @@ func (a *App) notifyNexusTalkOrderProgress(ctx context.Context, ord *AutomateOrd
 
 		a.sendNexusTalkDeliveredPosterCard(ctx, ord)
 		a.invalidateSiloMovieLookupCache()
-		a.enqueueJob(JobRequest{Kind: "sync", SingleListID: NexusTalkListID, Trigger: "nexus_talk_delivered"})
+		if extra != "skip_sync" {
+			a.enqueueJob(JobRequest{Kind: "sync", SingleListID: NexusTalkListID, Trigger: "nexus_talk_delivered"})
+		}
 
 	case "unavailable":
 		if ord.NexusTalkLastStage == AutomateOrderStatusUnavailable {

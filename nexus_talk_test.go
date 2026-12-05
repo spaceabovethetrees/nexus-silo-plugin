@@ -655,6 +655,9 @@ func TestNexusTalkFlows_WatchlistJustDownloadPresetCustomProfileAndSofaControl(t
 
 	// 5. Test /express <link> immediately uses p2 ("Nexus Talk - UHD") with zero prompts (and silent /justdownload alias compatibility)
 	radarrMovies = nil
+	app.mu.Lock()
+	app.state.AutomateOrders = nil
+	app.mu.Unlock()
 	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{
 		MessageID: 103,
 		Chat:      TelegramChat{ID: 1001, Type: "private"},
@@ -1310,5 +1313,76 @@ func TestAppGracefulShutdownUnderActivePoll(t *testing.T) {
 	case <-pollCanceled:
 	case <-time.After(500 * time.Millisecond):
 		t.Fatalf("expected in-flight Telegram HTTP request context to be canceled on Shutdown()")
+	}
+}
+
+func TestNexusTalkDownloadStartedAndDelayedETANotifications(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	app.telegramAPIBase = "https://mock.telegram.local"
+	var mu sync.Mutex
+	var texts []string
+	app.telegramCliOnce.Do(func() {})
+	app.telegramCli = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if s, _ := body["text"].(string); s != "" {
+				mu.Lock()
+				texts = append(texts, s)
+				mu.Unlock()
+			}
+			rec := httptest.NewRecorder()
+			_, _ = rec.WriteString(`{"ok":true,"result":{"message_id":77}}`)
+			return rec.Result(), nil
+		}),
+	}
+
+	app.mu.Lock()
+	app.state.DateTimeSettings = &DateTimeSettings{Timezone: "UTC", TimeFormat: "24h"}
+	app.state.Telegram.BotToken = "777888999:TEST_TOKEN_SECRET_XYZ_1234567890"
+	app.state.Telegram.AuthorizedChats = []TelegramAuthorizedChat{{ChatID: 2002, Type: "private"}}
+	app.state.NexusTalk.Notifications = TelegramNotificationPrefs{
+		NotifyNewDownload:   boolPtr(true),
+		NotifyFailed:        boolPtr(true),
+		SilentStatusUpdates: boolPtr(true),
+		SilentAllMessages:   boolPtr(false),
+	}
+	ord := AutomateOrderRecord{
+		ID:               "ORD-NT-MSG-1",
+		ListID:           NexusTalkListID,
+		NexusTalkRequest: true,
+		NexusTalkChatID:  2002,
+		Title:            "Heat",
+		Year:             1995,
+		TMDBID:           949,
+		OwnerTag:         NexusTalkTagLabel,
+		Status:           AutomateOrderStatusDownloading,
+		QualityName:      "Remux-2160p",
+		TimeLeft:         "00:12:00",
+	}
+	app.state.AutomateOrders = []AutomateOrderRecord{ord}
+	app.mu.Unlock()
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// 1. Immediate grab notice sends once and avoids duplicate immediate pings.
+	app.notifyNexusTalkOrderProgress(ctx, &ord, now, "downloading_started", "")
+	ord.NexusTalkDownloadNotified = true
+	app.notifyNexusTalkOrderProgress(ctx, &ord, now.Add(2*time.Second), "downloading_started", "")
+
+	// 2. Follow-up ~25s ETA notification sends ETA cleanly and marks ETASent.
+	app.notifyNexusTalkOrderProgress(ctx, &ord, now.Add(26*time.Second), "downloading", "")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(texts) != 2 {
+		t.Fatalf("expected exactly 2 Telegram messages (immediate grab + delayed ETA), got %d: %+v", len(texts), texts)
+	}
+	if !strings.Contains(texts[0], "Downloading") || !strings.Contains(texts[0], "Heat") || !strings.Contains(texts[0], "Remux-2160p") {
+		t.Fatalf("expected immediate grab notice to contain Downloading, Heat & Remux-2160p, got %q", texts[0])
+	}
+	if !strings.Contains(texts[1], "Heat") || !strings.Contains(texts[1], "Est. ready") {
+		t.Fatalf("expected delayed follow-up notification to include title & Est. ready ETA, got %q", texts[1])
 	}
 }

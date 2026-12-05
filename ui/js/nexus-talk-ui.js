@@ -607,9 +607,10 @@ function renderNexusTalkPanel() {
     } else {
       listEl.innerHTML = presets.map((p, idx) => {
         const isDef = p.id === nt.default_preset_id || (!nt.default_preset_id && idx === 0);
-        const modeBadge = p.profile_mode === "custom"
+        const rawPresetName = p.profile_mode === "custom"
           ? `Nexus Talk - ${p.name}`
-          : (p.radarr_profile_name || `#${p.radarr_profile_id}`);
+          : (p.radarr_profile_name || p.name || `#${p.radarr_profile_id}`);
+        const modeBadge = `Preset: ${rawPresetName}`;
         return `
           <div class="nt-preset-row">
             <div class="nt-preset-main">

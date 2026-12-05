@@ -257,13 +257,7 @@ func (a *App) loadState() {
 	nowUTC := a.nowUTCLocked()
 	a.pruneAutomateOrderHistoryLocked(nowUTC)
 	a.pruneAutomateLifecycleLocked(nowUTC)
-	a.backfillAutomateStatsFromHistoryLocked(nowUTC)
 	a.pruneAutomateStatsLocked(nowUTC)
-	if len(a.state.RecentAutomateRuns) == 0 && a.state.LastAutomateRun != nil && strings.TrimSpace(a.state.LastAutomateRun.Timestamp) != "" {
-		cp := cloneAutomateRunSummary(a.state.LastAutomateRun)
-		a.recomputeAutomateRunSummaryStatsLocked(cp)
-		a.state.RecentAutomateRuns = []AutomateRunSummary{*cp}
-	}
 	if a.state.ScheduleIntervalMinutes == nil {
 		a.state.ScheduleIntervalMinutes = intPtr(DefaultScheduleIntervalMinutes)
 		migrated = true
@@ -402,6 +396,7 @@ func (a *App) serializeStateLocked() ([]byte, error) {
 	slim.RecentAutomateRuns = nil
 	slim.LastAutomateRun = nil
 	slim.AutomateStats = AutomateStatsState{}
+	slim.AutomateTimingArchive = AutomateTimingArchive{}
 	slim.LastWatchdogReport = nil
 	slim.Telegram.LastUpdateID = 0
 	return json.Marshal(slimPersistedPluginState{

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	sqliteSchemaVersion       = 1
+	sqliteSchemaVersion       = 2
 	eventBatchFlushInterval   = 350 * time.Millisecond
 	eventBatchMaxOps          = 64
 	eventBatchChannelCap      = 2048
@@ -83,9 +83,13 @@ type LedgerOrder struct {
 	ProgressPct       float64
 	TimeLeft          string
 	DeliveryMinutes   float64
-	Attempt           int
-	SearchRetryCount  int
-	PresetID          string
+	Attempt                 int
+	SearchRetryCount        int
+	BlocklistRetryCount     int
+	DownloadID              string
+	DownloadStartedNotified bool
+	ETASent                 bool
+	PresetID                string
 	PresetName        string
 	TGChatID          int64
 	TGMessageID       int64
@@ -258,6 +262,10 @@ type EventStore interface {
 	AggregateQualityTiers(ctx context.Context) (map[string]*AutomateQualityTierTiming, float64, int, error)
 	GetNexusTalkStatus(ctx context.Context, connected bool, botUsername string, twoWayVerified bool) (NexusTalkStatusSummary, error)
 	ReconcileAfterBoot(ctx context.Context) (BootRecoveryReport, error)
+	GetActiveOrderByMedia(ctx context.Context, mediaType string, tmdbID, tvdbID, seasonNum, episodeNum int) (*LedgerOrder, error)
+	CountOrdersSince(ctx context.Context, sinceMs int64) (perList map[int]int, moviesTotal int, seriesTotal int, err error)
+	AggregateListTiming(ctx context.Context) (map[int]AutomateListTimingRollup, error)
+	VacuumInto(ctx context.Context, destPath string) error
 	Flush(ctx context.Context) error
 	PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
 	RunCheckpointPassive(ctx context.Context) error
@@ -368,8 +376,6 @@ func quarantineCorruptDBFiles(dbPath string) string {
 }
 
 const sqliteSchemaDDL = `
-PRAGMA user_version = 1;
-
 CREATE TABLE IF NOT EXISTS runs (
     run_id              TEXT PRIMARY KEY,
     module              TEXT NOT NULL CHECK (module IN ('nexus_sync','nexus_automate','nexus_talk','nexus_poster','system')),
@@ -430,6 +436,10 @@ CREATE TABLE IF NOT EXISTS orders (
     delivery_minutes    REAL NOT NULL DEFAULT 0,
     attempt             INTEGER NOT NULL DEFAULT 1,
     search_retry_count  INTEGER NOT NULL DEFAULT 0,
+    blocklist_retry_count INTEGER NOT NULL DEFAULT 0,
+    download_id         TEXT NOT NULL DEFAULT '',
+    download_started_notified INTEGER NOT NULL DEFAULT 0,
+    eta_sent            INTEGER NOT NULL DEFAULT 0,
     preset_id           TEXT NOT NULL DEFAULT '',
     preset_name         TEXT NOT NULL DEFAULT '',
     tg_chat_id          INTEGER NOT NULL DEFAULT 0,
@@ -538,7 +548,7 @@ func openAndVerifySQLitePools(dbPath string) (writeDB, readDB *sql.DB, recovered
 			_ = wdb.Close()
 			return nil, nil, err
 		}
-		if _, err := wdb.ExecContext(ctx, sqliteSchemaDDL); err != nil {
+		if err := migrateAndPrepareSQLiteSchema(ctx, dbPath, wdb); err != nil {
 			_ = wdb.Close()
 			return nil, nil, err
 		}
@@ -807,8 +817,9 @@ func (s *SQLiteEventStore) commitBatch(ops []ledgerOp) {
 }
 
 func normalizeLedgerModule(m string) string {
-	switch strings.ToLower(strings.TrimSpace(m)) {
-	case "sync", "nexus_sync":
+	norm := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(m)), " ", "_")
+	switch norm {
+	case "sync", "nexus_sync", "list", "nexus_list":
 		return "nexus_sync"
 	case "automate", "nexus_automate":
 		return "nexus_automate"
@@ -1019,15 +1030,24 @@ func execUpsertRunFinish(ctx context.Context, tx *sql.Tx, r LedgerRun) error {
 }
 
 func execUpsertOrder(ctx context.Context, tx *sql.Tx, o LedgerOrder) error {
+	dlNotifInt := 0
+	if o.DownloadStartedNotified {
+		dlNotifInt = 1
+	}
+	etaSentInt := 0
+	if o.ETASent {
+		etaSentInt = 1
+	}
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO orders (
 			order_id, run_id, owner_tag, module, provider, list_provider, media_type,
 			list_id, automate_id, tmdb_id, tvdb_id, imdb_id, season_number, episode_number,
 			title, year, arr_id, silo_item_id, status, keep_state, status_detail, failure_reason,
 			quality_name, quality_tier, size_bytes, progress_pct, time_left, delivery_minutes,
-			attempt, search_retry_count, preset_id, preset_name, tg_chat_id, tg_message_id,
+			attempt, search_retry_count, blocklist_retry_count, download_id, download_started_notified, eta_sent,
+			preset_id, preset_name, tg_chat_id, tg_message_id,
 			ordered_at, download_started_at, delivered_at, watched_at, grace_until, deleted_at, updated_at
-		) VALUES (?, (SELECT run_id FROM runs WHERE run_id = ? LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, (SELECT run_id FROM runs WHERE run_id = ? LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(order_id) DO UPDATE SET
 			run_id = COALESCE(excluded.run_id, orders.run_id),
 			owner_tag = excluded.owner_tag,
@@ -1046,6 +1066,10 @@ func execUpsertOrder(ctx context.Context, tx *sql.Tx, o LedgerOrder) error {
 			delivery_minutes = CASE WHEN excluded.delivery_minutes > 0 THEN excluded.delivery_minutes ELSE orders.delivery_minutes END,
 			attempt = excluded.attempt,
 			search_retry_count = excluded.search_retry_count,
+			blocklist_retry_count = CASE WHEN excluded.blocklist_retry_count > orders.blocklist_retry_count THEN excluded.blocklist_retry_count ELSE orders.blocklist_retry_count END,
+			download_id = CASE WHEN excluded.download_id <> '' THEN excluded.download_id ELSE orders.download_id END,
+			download_started_notified = CASE WHEN excluded.download_started_notified > 0 OR orders.download_started_notified > 0 THEN 1 ELSE 0 END,
+			eta_sent = CASE WHEN excluded.eta_sent > 0 OR orders.eta_sent > 0 THEN 1 ELSE 0 END,
 			tg_message_id = CASE WHEN excluded.tg_message_id > 0 THEN excluded.tg_message_id ELSE orders.tg_message_id END,
 			download_started_at = CASE WHEN excluded.download_started_at > 0 THEN excluded.download_started_at ELSE orders.download_started_at END,
 			delivered_at = CASE WHEN excluded.delivered_at > 0 THEN excluded.delivered_at ELSE orders.delivered_at END,
@@ -1057,7 +1081,8 @@ func execUpsertOrder(ctx context.Context, tx *sql.Tx, o LedgerOrder) error {
 		o.ListID, o.AutomateID, o.TMDBID, o.TVDBID, o.IMDBID, o.SeasonNumber, o.EpisodeNumber,
 		o.Title, o.Year, o.ArrID, o.SiloItemID, o.Status, o.KeepState, o.StatusDetail, o.FailureReason,
 		o.QualityName, o.QualityTier, o.SizeBytes, o.ProgressPct, o.TimeLeft, o.DeliveryMinutes,
-		o.Attempt, o.SearchRetryCount, o.PresetID, o.PresetName, o.TGChatID, o.TGMessageID,
+		o.Attempt, o.SearchRetryCount, o.BlocklistRetryCount, o.DownloadID, dlNotifInt, etaSentInt,
+		o.PresetID, o.PresetName, o.TGChatID, o.TGMessageID,
 		o.OrderedAt, o.DownloadStartedAt, o.DeliveredAt, o.WatchedAt, o.GraceUntil, o.DeletedAt, o.UpdatedAt)
 	return err
 }
@@ -1246,18 +1271,22 @@ func scanLedgerOrders(rows *sql.Rows) ([]LedgerOrder, error) {
 	for rows.Next() {
 		var o LedgerOrder
 		var runID sql.NullString
+		var dlNotifInt, etaSentInt int
 		err := rows.Scan(
 			&o.OrderID, &runID, &o.OwnerTag, &o.Module, &o.Provider, &o.ListProvider, &o.MediaType,
 			&o.ListID, &o.AutomateID, &o.TMDBID, &o.TVDBID, &o.IMDBID, &o.SeasonNumber, &o.EpisodeNumber,
 			&o.Title, &o.Year, &o.ArrID, &o.SiloItemID, &o.Status, &o.KeepState, &o.StatusDetail, &o.FailureReason,
 			&o.QualityName, &o.QualityTier, &o.SizeBytes, &o.ProgressPct, &o.TimeLeft, &o.DeliveryMinutes,
-			&o.Attempt, &o.SearchRetryCount, &o.PresetID, &o.PresetName, &o.TGChatID, &o.TGMessageID,
+			&o.Attempt, &o.SearchRetryCount, &o.BlocklistRetryCount, &o.DownloadID, &dlNotifInt, &etaSentInt,
+			&o.PresetID, &o.PresetName, &o.TGChatID, &o.TGMessageID,
 			&o.OrderedAt, &o.DownloadStartedAt, &o.DeliveredAt, &o.WatchedAt, &o.GraceUntil, &o.DeletedAt, &o.UpdatedAt,
 		)
 		if err != nil {
 			return nil, err
 		}
 		o.RunID = runID.String
+		o.DownloadStartedNotified = dlNotifInt > 0
+		o.ETASent = etaSentInt > 0
 		out = append(out, o)
 	}
 	return out, rows.Err()
@@ -1268,7 +1297,8 @@ const selectOrdersColumns = `
 	list_id, automate_id, tmdb_id, tvdb_id, imdb_id, season_number, episode_number,
 	title, year, arr_id, silo_item_id, status, keep_state, status_detail, failure_reason,
 	quality_name, quality_tier, size_bytes, progress_pct, time_left, delivery_minutes,
-	attempt, search_retry_count, preset_id, preset_name, tg_chat_id, tg_message_id,
+	attempt, search_retry_count, blocklist_retry_count, download_id, download_started_notified, eta_sent,
+	preset_id, preset_name, tg_chat_id, tg_message_id,
 	ordered_at, download_started_at, delivered_at, watched_at, grace_until, deleted_at, updated_at
 `
 
@@ -1962,6 +1992,227 @@ func (s *SQLiteEventStore) ReconcileAfterBoot(ctx context.Context) (BootRecovery
 	return rep, nil
 }
 
+func migrateAndPrepareSQLiteSchema(ctx context.Context, dbPath string, wdb *sql.DB) error {
+	if wdb == nil {
+		return fmt.Errorf("sqlite write handle is nil")
+	}
+	var currentVer int
+	_ = wdb.QueryRowContext(ctx, `PRAGMA user_version;`).Scan(&currentVer)
+
+	var hasExistingOrders int
+	_ = wdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='orders'`).Scan(&hasExistingOrders)
+	if currentVer == 0 && hasExistingOrders > 0 {
+		currentVer = 1
+	}
+
+	if currentVer > 0 && currentVer < sqliteSchemaVersion && strings.TrimSpace(dbPath) != "" {
+		if _, stErr := os.Stat(dbPath); stErr == nil {
+			if _, snapErr := createPreMigrationSnapshot(ctx, dbPath, wdb, currentVer, sqliteSchemaVersion); snapErr != nil {
+				return snapErr
+			}
+		}
+	}
+
+	if _, err := wdb.ExecContext(ctx, sqliteSchemaDDL); err != nil {
+		return err
+	}
+
+	if currentVer < sqliteSchemaVersion {
+		colAdds := []struct {
+			table string
+			col   string
+			def   string
+		}{
+			{"orders", "download_id", "TEXT NOT NULL DEFAULT ''"},
+			{"orders", "blocklist_retry_count", "INTEGER NOT NULL DEFAULT 0"},
+			{"orders", "download_started_notified", "INTEGER NOT NULL DEFAULT 0"},
+			{"orders", "eta_sent", "INTEGER NOT NULL DEFAULT 0"},
+		}
+		for _, ca := range colAdds {
+			if err := addSQLiteColumnIfMissing(ctx, wdb, ca.table, ca.col, ca.def); err != nil {
+				return err
+			}
+		}
+	}
+
+	_, err := wdb.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d;", sqliteSchemaVersion))
+	return err
+}
+
+func addSQLiteColumnIfMissing(ctx context.Context, db *sql.DB, table, col, colDef string) error {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s);", table))
+	if err != nil {
+		return err
+	}
+	exists := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if scanErr := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); scanErr == nil {
+			if strings.EqualFold(strings.TrimSpace(name), col) {
+				exists = true
+			}
+		}
+	}
+	_ = rows.Close()
+	if exists {
+		return nil
+	}
+	_, err = db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s;", table, col, colDef))
+	return err
+}
+
+func (s *SQLiteEventStore) VacuumInto(ctx context.Context, destPath string) error {
+	if s == nil || s.writeDB == nil || s.closed.Load() {
+		return fmt.Errorf("event store unavailable")
+	}
+	if err := s.Flush(ctx); err != nil {
+		return err
+	}
+	return vacuumDBPoolInto(ctx, s.writeDB, destPath)
+}
+
+func (s *SQLiteEventStore) GetActiveOrderByMedia(ctx context.Context, mediaType string, tmdbID, tvdbID, seasonNum, episodeNum int) (*LedgerOrder, error) {
+	if s == nil || s.readDB == nil {
+		return nil, nil
+	}
+	if err := s.Flush(ctx); err != nil {
+		return nil, err
+	}
+	mt := normalizeLedgerMediaType(mediaType)
+	if mt != "series" {
+		mt = "movie"
+	}
+	var cond string
+	var args []any
+	if tmdbID > 0 {
+		cond = `media_type = ? AND tmdb_id = ? AND season_number = ? AND episode_number = ?`
+		args = []any{mt, tmdbID, seasonNum, episodeNum}
+	} else if tvdbID > 0 {
+		cond = `media_type = ? AND tvdb_id = ? AND season_number = ? AND episode_number = ?`
+		args = []any{mt, tvdbID, seasonNum, episodeNum}
+	} else {
+		return nil, nil
+	}
+	rows, err := s.readDB.QueryContext(ctx, `
+		SELECT `+selectOrdersColumns+`
+		FROM orders
+		WHERE status IN ('ordered','searching','downloading','importing','indexing')
+		  AND `+cond+`
+		ORDER BY ordered_at ASC LIMIT 1`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list, err := scanLedgerOrders(rows)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	cp := list[0]
+	return &cp, nil
+}
+
+func (s *SQLiteEventStore) CountOrdersSince(ctx context.Context, sinceMs int64) (perList map[int]int, moviesTotal int, seriesTotal int, err error) {
+	perList = make(map[int]int)
+	if s == nil || s.readDB == nil {
+		return perList, 0, 0, nil
+	}
+	rows, qErr := s.readDB.QueryContext(ctx, `
+		SELECT list_id, owner_tag, media_type, COUNT(*)
+		FROM orders
+		WHERE ordered_at >= ?
+		  AND status NOT IN ('replaced')
+		GROUP BY list_id, owner_tag, media_type`, sinceMs)
+	if qErr != nil {
+		return perList, 0, 0, qErr
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var listID int
+		var ownerTag, mt string
+		var cnt int
+		if sErr := rows.Scan(&listID, &ownerTag, &mt, &cnt); sErr != nil {
+			return perList, 0, 0, sErr
+		}
+		if listID != 0 {
+			perList[listID] += cnt
+		}
+		if ownerTag == AutomateTagLabel {
+			if strings.EqualFold(mt, "series") {
+				seriesTotal += cnt
+			} else {
+				moviesTotal += cnt
+			}
+		}
+	}
+	return perList, moviesTotal, seriesTotal, rows.Err()
+}
+
+func (s *SQLiteEventStore) AggregateListTiming(ctx context.Context) (map[int]AutomateListTimingRollup, error) {
+	out := make(map[int]AutomateListTimingRollup)
+	if s == nil || s.readDB == nil {
+		return out, nil
+	}
+	rows, err := s.readDB.QueryContext(ctx, `
+		SELECT list_id, COUNT(*), AVG(delivery_minutes * 60.0)
+		FROM orders
+		WHERE delivered_at > 0 AND delivery_minutes > 0 AND list_id != 0
+		GROUP BY list_id`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var lid, cnt int
+		var avgSec float64
+		if sErr := rows.Scan(&lid, &cnt, &avgSec); sErr != nil {
+			return out, sErr
+		}
+		if lid != 0 && avgSec > 0 {
+			out[lid] = AutomateListTimingRollup{
+				ListID:             lid,
+				EMASecondsPerTitle: avgSec,
+				SampleCount:        cnt,
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+
+	runRows, rErr := s.readDB.QueryContext(ctx, `
+		SELECT list_id, duration_ms / 1000.0, ordered_count + delivered_count
+		FROM runs
+		WHERE module IN ('nexus_automate','nexus_talk')
+		  AND finished_at > 0
+		  AND list_id != 0
+		  AND LOWER("trigger") NOT LIKE 'watched_sweep%'
+		  AND LOWER("trigger") NOT LIKE 'watchdog%'
+		ORDER BY finished_at DESC`)
+	if rErr == nil {
+		defer runRows.Close()
+		seenLast := make(map[int]bool)
+		for runRows.Next() {
+			var lid, titles int
+			var durSec float64
+			if runRows.Scan(&lid, &durSec, &titles) == nil && lid != 0 && !seenLast[lid] {
+				seenLast[lid] = true
+				entry := out[lid]
+				entry.ListID = lid
+				if durSec > 0 {
+					entry.LastJobDurationSeconds = durSec
+				}
+				if titles > 0 {
+					entry.LastJobTitles = titles
+				}
+				out[lid] = entry
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *SQLiteEventStore) Flush(ctx context.Context) error {
 	if s == nil || s.closed.Load() {
 		return nil
@@ -2105,9 +2356,12 @@ func orderToLedgerOrder(ord AutomateOrderRecord, runID string) LedgerOrder {
 		ProgressPct:       ord.ProgressPct,
 		TimeLeft:          ord.TimeLeft,
 		DeliveryMinutes:   deliveryMin,
-		Attempt:           ord.Attempt,
-		SearchRetryCount:  ord.SearchRetryCount,
-		PresetID:          ord.NexusTalkPresetID,
+		Attempt:                 ord.Attempt,
+		SearchRetryCount:        ord.SearchRetryCount,
+		BlocklistRetryCount:     ord.BlocklistRetryCount,
+		DownloadStartedNotified: ord.NexusTalkDownloadNotified,
+		ETASent:                 ord.NexusTalkETASent,
+		PresetID:                ord.NexusTalkPresetID,
 		PresetName:        ord.NexusTalkPresetName,
 		TGChatID:          ord.NexusTalkChatID,
 		TGMessageID:       ord.NexusTalkMessageID,
@@ -2144,15 +2398,18 @@ func ledgerOrderToAutomateRecord(lo LedgerOrder) AutomateOrderRecord {
 		ProgressPct:         lo.ProgressPct,
 		TimeLeft:            lo.TimeLeft,
 		SizeBytes:           lo.SizeBytes,
-		Attempt:             lo.Attempt,
-		SearchRetryCount:    lo.SearchRetryCount,
-		QualityName:         lo.QualityName,
-		QualityTier:         lo.QualityTier,
-		NexusTalkRequest:    isNT,
-		NexusTalkChatID:     lo.TGChatID,
-		NexusTalkPresetID:   lo.PresetID,
-		NexusTalkPresetName: lo.PresetName,
-		NexusTalkMessageID:  lo.TGMessageID,
+		Attempt:                   lo.Attempt,
+		SearchRetryCount:          lo.SearchRetryCount,
+		BlocklistRetryCount:       lo.BlocklistRetryCount,
+		QualityName:               lo.QualityName,
+		QualityTier:               lo.QualityTier,
+		NexusTalkRequest:          isNT,
+		NexusTalkChatID:           lo.TGChatID,
+		NexusTalkPresetID:         lo.PresetID,
+		NexusTalkPresetName:       lo.PresetName,
+		NexusTalkDownloadNotified: lo.DownloadStartedNotified,
+		NexusTalkETASent:          lo.ETASent,
+		NexusTalkMessageID:        lo.TGMessageID,
 		ProtectedKeep:       lo.KeepState == "keep",
 		OrderedAt:           time.UnixMilli(lo.OrderedAt).UTC().Format(time.RFC3339),
 		UpdatedAt:           time.UnixMilli(lo.UpdatedAt).UTC().Format(time.RFC3339),

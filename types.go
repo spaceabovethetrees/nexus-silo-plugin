@@ -144,6 +144,7 @@ const (
 	AutomateOrderStatusDeleted           = "deleted"
 	AutomateOrderStatusUnavailable       = "unavailable"
 	AutomateOrderStatusFailed            = "failed"
+	AutomateOrderStatusReplaced          = "replaced"
 
 	AutomateWatchedModeAdminOnly     = "admin_only"
 	AutomateWatchedModeSingleProfile = "single_profile"
@@ -291,6 +292,7 @@ type AutomateOrderRecord struct {
 	NexusTalkRequestedQuality  string  `json:"nexus_talk_requested_quality,omitempty"`
 	NexusTalkLastStage         string  `json:"nexus_talk_last_stage,omitempty"`
 	NexusTalkDownloadStartedAt string  `json:"nexus_talk_download_started_at,omitempty"`
+	NexusTalkDownloadNotified  bool    `json:"nexus_talk_download_notified,omitempty"`
 	NexusTalkETASent           bool    `json:"nexus_talk_eta_sent,omitempty"`
 	NexusTalkFallbackNotified  bool    `json:"nexus_talk_fallback_notified,omitempty"`
 	NexusTalkMessageID         int64   `json:"nexus_talk_message_id,omitempty"`
@@ -466,6 +468,7 @@ type WatchdogReport struct {
 	LocksCleared    int      `json:"locks_cleared"`
 	AdoptedCount    int      `json:"adopted_count,omitempty"`
 	ReleasedCount   int      `json:"released_count,omitempty"`
+	ReassignedCount int      `json:"reassigned_count,omitempty"`
 	Actions         []string `json:"actions,omitempty"`
 	Error           string   `json:"error,omitempty"`
 }

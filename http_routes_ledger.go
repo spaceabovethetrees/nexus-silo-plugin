@@ -147,6 +147,11 @@ func ledgerRunToAutomateSummary(lr LedgerRun) AutomateRunSummary {
 	}
 }
 
+func isMaintenanceRunTrigger(trig string) bool {
+	low := strings.ToLower(strings.TrimSpace(trig))
+	return strings.HasPrefix(low, "watched_sweep") || strings.HasPrefix(low, "watchdog")
+}
+
 func (a *App) hydrateStateResponseFromLedger(ctx context.Context, now time.Time, resp *StateResponse) {
 	if a.eventStore == nil || resp == nil {
 		return
@@ -166,42 +171,88 @@ func (a *App) hydrateStateResponseFromLedger(ctx context.Context, now time.Time,
 		resp.AutomateHasActiveOrders = hasAct
 	}
 
-	if runs, err := a.eventStore.QueryRuns(qCtx, "nexus_automate", 0, 5); err == nil && len(runs) > 0 {
-		outRuns := make([]AutomateRunSummary, 0, len(runs))
+	if perList, movTotal, showTotal, err := a.eventStore.CountOrdersSince(qCtx, now.UTC().Add(-24*time.Hour).UnixMilli()); err == nil {
+		if resp.AutomateQuotaUsed == nil {
+			resp.AutomateQuotaUsed = make(map[int]int)
+		}
+		for lid := range resp.AutomateQuotaUsed {
+			resp.AutomateQuotaUsed[lid] = perList[lid]
+		}
+		for lid, cnt := range perList {
+			if lid > 0 {
+				resp.AutomateQuotaUsed[lid] = cnt
+			}
+		}
+		resp.AutomateGlobalMovieQuotaUsed = movTotal
+		resp.AutomateGlobalShowQuotaUsed = showTotal
+	}
+
+	// Strictly filter maintenance triggers (watched_sweep, watchdog) so idle front-page status stays calm.
+	if runs, err := a.eventStore.QueryRuns(qCtx, "nexus_automate", 0, 20); err == nil {
+		outRuns := make([]AutomateRunSummary, 0, 5)
 		for _, r := range runs {
+			if isMaintenanceRunTrigger(r.Trigger) {
+				continue
+			}
 			outRuns = append(outRuns, ledgerRunToAutomateSummary(r))
+			if len(outRuns) >= 5 {
+				break
+			}
 		}
 		resp.RecentAutomateRuns = outRuns
-		cp := outRuns[0]
-		resp.LastAutomateRun = &cp
+		if len(outRuns) > 0 {
+			cp := outRuns[0]
+			resp.LastAutomateRun = &cp
+		} else {
+			resp.LastAutomateRun = nil
+		}
 	}
 
 	if ntSum, err := a.eventStore.GetNexusTalkStatus(qCtx, resp.Telegram.Configured, resp.Telegram.BotUsername, resp.Telegram.TwoWayVerified); err == nil {
 		resp.NexusTalkStatus = &ntSum
 	}
 
+	tiers, globalAvg, sampleCnt, _ := a.eventStore.AggregateQualityTiers(qCtx)
+	if tiers == nil {
+		tiers = make(map[string]*AutomateQualityTierTiming)
+	}
+	if listTimings, ltErr := a.eventStore.AggregateListTiming(qCtx); ltErr == nil && resp.AutomateListRuntime != nil {
+		for lid, rt := range resp.AutomateListRuntime {
+			if lt, ok := listTimings[lid]; ok {
+				if lt.EMASecondsPerTitle > 0 {
+					rt.EstimatedSecondsPerTitle = lt.EMASecondsPerTitle
+				}
+				rt.LastJobDurationSeconds = lt.LastJobDurationSeconds
+				rt.LastJobTitles = lt.LastJobTitles
+				resp.AutomateListRuntime[lid] = rt
+			} else {
+				rt.LastJobDurationSeconds = 0
+				rt.LastJobTitles = 0
+				resp.AutomateListRuntime[lid] = rt
+			}
+		}
+	}
+
 	winTotals, _, lastActiveMs, err := a.eventStore.AggregateStatsWindows(qCtx, "nexus_automate", now)
 	if err == nil {
-		if winTotals["all_time"].OrderedCount > 0 || winTotals["all_time"].DeliveredCount > 0 || winTotals["all_time"].RunsCount > 0 {
-			winNames := []string{"24h", "7d", "30d", "365d", "all_time"}
-			wins := make(map[string]AutomateStatsWindowSummary, len(winNames))
-			for _, wn := range winNames {
-				wins[wn] = statsRowToWindowSummary(winTotals[wn])
-			}
-			lastISO := ""
-			if lastActiveMs > 0 {
-				lastISO = time.UnixMilli(lastActiveMs).UTC().Format(time.RFC3339)
-			}
-			w30 := winTotals["30d"]
-			showFront := w30.OrderedCount > 0 || w30.DeliveredCount > 0 || w30.WatchedCount > 0 || w30.DeletedCount > 0 || w30.FillUpCount > 0
-			resp.AutomateStats = AutomateStatsOverview{
-				ShowFrontCard:            showFront,
-				LastActiveAt:             lastISO,
-				Windows:                  wins,
-				GlobalAvgSecondsPerTitle: resp.AutomateStats.GlobalAvgSecondsPerTitle,
-				TimingSampleCount:        resp.AutomateStats.TimingSampleCount,
-				QualityTiers:             resp.AutomateStats.QualityTiers,
-			}
+		winNames := []string{"24h", "7d", "30d", "365d", "all_time"}
+		wins := make(map[string]AutomateStatsWindowSummary, len(winNames))
+		for _, wn := range winNames {
+			wins[wn] = statsRowToWindowSummary(winTotals[wn])
+		}
+		lastISO := ""
+		if lastActiveMs > 0 {
+			lastISO = time.UnixMilli(lastActiveMs).UTC().Format(time.RFC3339)
+		}
+		w30 := winTotals["30d"]
+		showFront := w30.OrderedCount > 0 || w30.DeliveredCount > 0 || w30.WatchedCount > 0 || w30.DeletedCount > 0 || w30.FillUpCount > 0
+		resp.AutomateStats = AutomateStatsOverview{
+			ShowFrontCard:            showFront,
+			LastActiveAt:             lastISO,
+			Windows:                  wins,
+			GlobalAvgSecondsPerTitle: globalAvg,
+			TimingSampleCount:        sampleCnt,
+			QualityTiers:             tiers,
 		}
 	}
 }
@@ -224,7 +275,10 @@ func (a *App) buildStatisticsPayload(ctx context.Context, now time.Time, moduleP
 	windowsOut := make(map[string]AutomateStatsWindowSummary, len(winOrder))
 
 	a.mu.RLock()
-	memOv := a.buildAutomateStatsOverviewLocked(now)
+	var memOv AutomateStatsOverview
+	if a.eventStore == nil {
+		memOv = a.buildAutomateStatsOverviewLocked(now)
+	}
 	metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
 	for _, cl := range a.state.CachedLists {
 		metaMap[cl.ID] = cl
@@ -236,13 +290,15 @@ func (a *App) buildStatisticsPayload(ctx context.Context, now time.Time, moduleP
 		}
 	}
 	tgConfigured := a.isTelegramConfiguredLocked()
-	var listsEst = make(map[int]float64)
-	var listsLastDur = make(map[int]float64)
-	var listsLastTitles = make(map[int]int)
-	for _, ls := range memOv.Lists {
-		listsEst[ls.ListID] = ls.EstimatedSecondsPerTitle
-		listsLastDur[ls.ListID] = ls.LastJobDurationSeconds
-		listsLastTitles[ls.ListID] = ls.LastJobTitles
+	listsEst := make(map[int]float64)
+	listsLastDur := make(map[int]float64)
+	listsLastTitles := make(map[int]int)
+	if a.eventStore == nil {
+		for _, ls := range memOv.Lists {
+			listsEst[ls.ListID] = ls.EstimatedSecondsPerTitle
+			listsLastDur[ls.ListID] = ls.LastJobDurationSeconds
+			listsLastTitles[ls.ListID] = ls.LastJobTitles
+		}
 	}
 	a.mu.RUnlock()
 
@@ -265,6 +321,13 @@ func (a *App) buildStatisticsPayload(ctx context.Context, now time.Time, moduleP
 			breakdowns = append(breakdowns, talkBreakdowns...)
 		}
 		tiers, globalAvg, sampleCnt, _ = a.eventStore.AggregateQualityTiers(qCtx)
+		if ltMap, ltErr := a.eventStore.AggregateListTiming(qCtx); ltErr == nil {
+			for lid, lt := range ltMap {
+				listsEst[lid] = lt.EMASecondsPerTitle
+				listsLastDur[lid] = lt.LastJobDurationSeconds
+				listsLastTitles[lid] = lt.LastJobTitles
+			}
+		}
 		var sinceMs int64
 		if startT, normW := resolveWindowStart(now, win); !startT.IsZero() && normW != "all" {
 			sinceMs = startT.UnixMilli()
@@ -276,15 +339,10 @@ func (a *App) buildStatisticsPayload(ctx context.Context, now time.Time, moduleP
 		}); qErr == nil {
 			recentEvents = ledgerEventsToAPIItems(evs)
 		}
-	}
-
-	hasDBTotals := totals["all_time"].OrderedCount > 0 || totals["all_time"].DeliveredCount > 0 || totals["all_time"].RunsCount > 0 || totals["all_time"].DeletedCount > 0
-	if hasDBTotals {
 		for _, wn := range winOrder {
 			windowsOut[wn] = statsRowToWindowSummary(totals[wn])
 		}
 	} else {
-		// Fallback to in-memory rollups (plus 48h derived from Daily if available).
 		for _, wn := range winOrder {
 			if ws, ok := memOv.Windows[wn]; ok {
 				windowsOut[wn] = ws
@@ -308,7 +366,7 @@ func (a *App) buildStatisticsPayload(ctx context.Context, now time.Time, moduleP
 	}
 
 	var listsOut []AutomateListStatsSummary
-	if len(breakdowns) > 0 {
+	if a.eventStore != nil {
 		seenListKeys := make(map[string]bool)
 		for _, br := range breakdowns {
 			winMap := make(map[string]AutomateStatsWindowSummary, len(winOrder))
@@ -414,22 +472,30 @@ func (a *App) buildStatisticsPayload(ctx context.Context, now time.Time, moduleP
 		return listsOut[i].ListID < listsOut[j].ListID
 	})
 
-	if len(tiers) == 0 {
-		tiers = memOv.QualityTiers
+	if a.eventStore == nil {
+		if len(tiers) == 0 {
+			tiers = memOv.QualityTiers
+		}
+		if globalAvg <= 0 {
+			globalAvg = memOv.GlobalAvgSecondsPerTitle
+		}
+		if sampleCnt == 0 {
+			sampleCnt = memOv.TimingSampleCount
+		}
 	}
-	if globalAvg <= 0 {
-		globalAvg = memOv.GlobalAvgSecondsPerTitle
-	}
-	if sampleCnt == 0 {
-		sampleCnt = memOv.TimingSampleCount
+	if tiers == nil {
+		tiers = make(map[string]*AutomateQualityTierTiming)
 	}
 
-	lastActiveISO := memOv.LastActiveAt
+	lastActiveISO := ""
+	if a.eventStore == nil {
+		lastActiveISO = memOv.LastActiveAt
+	}
 	if lastActiveMs > 0 {
 		lastActiveISO = time.UnixMilli(lastActiveMs).UTC().Format(time.RFC3339)
 	}
 	w30 := windowsOut["30d"]
-	showFront := memOv.ShowFrontCard || w30.OrderedCount > 0 || w30.DeliveredCount > 0 || w30.RunsCount > 0
+	showFront := w30.OrderedCount > 0 || w30.DeliveredCount > 0 || w30.RunsCount > 0 || (a.eventStore == nil && memOv.ShowFrontCard)
 
 	if recentEvents == nil {
 		recentEvents = []apiEventItem{}

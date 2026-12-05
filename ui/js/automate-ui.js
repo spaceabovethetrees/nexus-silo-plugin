@@ -1,13 +1,13 @@
 function switchAutomateSubTab(subTab) {
-  const normalized = subTab === "config" ? "overview" : subTab;
-  const allowed = ["overview", "jobs", "lists", "servers", "history"];
+  const normalized = subTab === "servers" ? "config" : subTab;
+  const allowed = ["overview", "jobs", "lists", "config", "history"];
   activeAutomateSubTab = allowed.includes(normalized) ? normalized : "overview";
 
   const tabPairs = [
     ["overview", "automateSubTabOverview", "automateOverviewPane"],
     ["jobs", "automateSubTabJobs", "automateJobsPane"],
     ["lists", "automateSubTabLists", "automateListsPane"],
-    ["servers", "automateSubTabServers", "automateServersPane"],
+    ["config", "automateSubTabConfig", "automateConfigPane"],
     ["history", "automateSubTabHistory", "automateHistoryPane"]
   ];
   for (const [key, btnId, paneId] of tabPairs) {
@@ -23,7 +23,7 @@ function switchAutomateSubTab(subTab) {
     renderAutomateJobsTab();
   } else if (activeAutomateSubTab === "lists") {
     renderAutomateListsTab();
-  } else if (activeAutomateSubTab === "servers") {
+  } else if (activeAutomateSubTab === "config") {
     populateArrConfigUI();
   } else if (activeAutomateSubTab === "history") {
     renderAutomateHistoryTab(false);
@@ -254,7 +254,7 @@ function renderAutomateOverviewForecast() {
   let totalListDemand = 0;
   let estDailySeconds = 0;
   const stats = state?.automate_stats || {};
-  const fallbackPerTitleSec = Math.max(45, Number(stats?.timing?.overall_avg_sec || 120));
+  const fallbackPerTitleSec = Math.max(45, Number(stats?.global_avg_seconds_per_title || 120));
 
   for (const r of activeLists) {
     const qty = Math.max(1, Math.min(10, Number(r.automate_daily_limit || 3) || 3));
@@ -274,9 +274,9 @@ function renderAutomateOverviewForecast() {
   const estDurLabel = estDailySeconds > 0 ? formatCompactDurationSec(estDailySeconds) : "0m";
 
   const w7 = stats?.windows?.["7d"] || {};
-  const w7Ordered = Number(w7.ordered || 0);
-  const w7Delivered = Number(w7.delivered || 0);
-  const w7Watched = Number(w7.watched || 0);
+  const w7Ordered = Number(w7.ordered_count || 0);
+  const w7Delivered = Number(w7.delivered_count || 0);
+  const w7Watched = Number(w7.watched_count || 0);
   const relRate = w7Ordered > 0 ? `${Math.round((w7Delivered / w7Ordered) * 100)}%` : "—";
   const watchRate = w7Delivered > 0 ? `${Math.round((w7Watched / w7Delivered) * 100)}%` : "—";
 
@@ -668,17 +668,34 @@ async function saveAutomateWatchedConfig() {
   }
 }
 
+function syncArrEnabledSwitch(kind, enabled) {
+  const cap = kind === "sonarr" ? "Sonarr" : "Radarr";
+  const sw = document.getElementById(`sw${cap}Enabled`);
+  if (!sw) return;
+  const on = Boolean(enabled);
+  sw.classList.toggle("on", on);
+  sw.setAttribute("aria-checked", String(on));
+}
+
+async function toggleArrEnabled(kind) {
+  const cap = kind === "sonarr" ? "Sonarr" : "Radarr";
+  const sw = document.getElementById(`sw${cap}Enabled`);
+  if (!sw) return;
+  const prev = sw.classList.contains("on");
+  syncArrEnabledSwitch(kind, !prev);
+  await saveArrConfig(kind, { shouldProbe: true, preserveInputs: true });
+}
+
 function populateArrConfigUI() {
   for (const kind of ["radarr", "sonarr"]) {
     const srv = (state && state[kind]) || {};
     arrClearKeyFlags[kind] = false;
-    const enChk = document.getElementById(`${kind}EnabledChk`);
+    syncArrEnabledSwitch(kind, Boolean(srv.enabled));
     const urlIn = document.getElementById(`${kind}UrlInput`);
     const sslChk = document.getElementById(`${kind}InsecureSslChk`);
     const keyIn = document.getElementById(`${kind}ApiKeyInput`);
     const clrBtn = document.getElementById(`btn${kind === "sonarr" ? "Sonarr" : "Radarr"}ClearKey`);
 
-    if (enChk) enChk.checked = Boolean(srv.enabled);
     if (urlIn) urlIn.value = srv.url || "";
     if (sslChk) sslChk.checked = Boolean(srv.allow_insecure_ssl);
     if (keyIn) {
@@ -865,7 +882,7 @@ async function saveArrConfig(kind, opts = {}) {
     const urlEl = document.getElementById(`${kind}UrlInput`);
     const sslEl = document.getElementById(`${kind}InsecureSslChk`);
     const keyEl = document.getElementById(`${kind}ApiKeyInput`);
-    const enEl = document.getElementById(`${kind}EnabledChk`);
+    const swEl = document.getElementById(`sw${cap}Enabled`);
     const profSel = document.getElementById(`${kind}DefaultProfileSelect`);
     const rootSel = document.getElementById(`${kind}DefaultRootSelect`);
 
@@ -875,7 +892,7 @@ async function saveArrConfig(kind, opts = {}) {
     }
 
     const patch = {
-      enabled: Boolean(enEl?.checked),
+      enabled: Boolean(swEl?.classList.contains("on")),
       url: urlStr,
       allow_insecure_ssl: Boolean(sslEl?.checked),
       default_quality_profile_id: Number(profSel?.value || 0),
@@ -2318,8 +2335,6 @@ let statsPanelFetchSeq = 0;
 function setStatsPanelModule(mod) {
   const valid = ["all", "nexus_sync", "nexus_automate", "nexus_talk"];
   activeStatsPanelModule = valid.includes(mod) ? mod : "all";
-  const auditSel = document.getElementById("auditExportModuleSelect");
-  if (auditSel) auditSel.value = activeStatsPanelModule;
   renderStatisticsPanel(true);
 }
 
@@ -2331,7 +2346,7 @@ function setStatsPanelWindow(win) {
 
 function downloadAuditLog(win) {
   const w = win === "48h" ? "48h" : "24h";
-  const selMod = document.getElementById("auditExportModuleSelect")?.value || activeStatsPanelModule || "all";
+  const selMod = activeStatsPanelModule || "all";
   const url = resolvePluginPath(`api/audit-log?window=${encodeURIComponent(w)}&module=${encodeURIComponent(selMod)}&format=txt`);
   const a = document.createElement("a");
   a.href = url;
@@ -2344,11 +2359,10 @@ function downloadAuditLog(win) {
 function renderStatisticsControlsUI() {
   const modTabsEl = document.getElementById("statsPanelModuleTabs");
   const winTabsEl = document.getElementById("statsPanelWindowTabs");
-  const auditSel = document.getElementById("auditExportModuleSelect");
 
   const modKeys = [
     ["all", t("tabAll")],
-    ["nexus_sync", t("nexusModuleSync")],
+    ["nexus_sync", t("nexusModuleList")],
     ["nexus_automate", t("masterTabAutomate")],
     ["nexus_talk", t("masterTabNexusTalk")]
   ];
@@ -2369,16 +2383,6 @@ function renderStatisticsControlsUI() {
     winTabsEl.innerHTML = winKeys.map(([k, lbl]) =>
       `<button type="button" class="sm automate-hist-pill ${activeStatsPanelWindow === k ? "active" : ""}" onclick="setStatsPanelWindow('${k}')">${escapeHtml(lbl)}</button>`
     ).join("");
-  }
-
-  if (auditSel) {
-    const optsHtml = modKeys.map(([k, lbl]) =>
-      `<option value="${escapeHtml(k)}">${escapeHtml(k === "all" ? t("statsAuditAllModules") : lbl)}</option>`
-    ).join("");
-    if (auditSel.innerHTML !== optsHtml) {
-      auditSel.innerHTML = optsHtml;
-    }
-    auditSel.value = activeStatsPanelModule;
   }
 }
 

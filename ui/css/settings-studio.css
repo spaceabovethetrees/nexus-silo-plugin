@@ -1768,13 +1768,20 @@ html.light .log-dry-badge {
 /* --- Telegram Provider & Nexus Talk Settings --- */
 .tg-head-row,
 .tg-guide-head,
-.nt-panel-title-row,
 .nt-section-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.nt-panel-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
 }
 
 .tg-head-badges {
@@ -2099,6 +2106,74 @@ html.light .log-dry-badge {
 .nt-provider-desc {
   font-size: 11.5px;
   color: var(--muted-foreground);
+}
+
+/* --- v1.7.0 Settings Restructure: Disabled TMDb Motion Card & General Backups --- */
+.tmdb-card.tmdb-section-disabled {
+  opacity: 0.54;
+}
+
+.tmdb-card.tmdb-section-disabled input,
+.tmdb-card.tmdb-section-disabled button {
+  cursor: not-allowed;
+}
+
+.general-stub-card {
+  padding: 20px;
+  border-style: dashed;
+}
+
+.backup-header-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.backup-actions-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.backup-table-wrap {
+  overflow-x: auto;
+}
+
+.backup-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.backup-table th,
+.backup-table td {
+  text-align: start;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.backup-table th {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted-foreground);
+}
+
+.backup-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.arr-enabled-toggle-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 

@@ -418,7 +418,13 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 		return nil
 	}
 
-	trace := a.StartRunTrace("AUTOMATE", "watched_sweep_"+trig)
+	normTrig := strings.TrimPrefix(strings.TrimSpace(trig), "watched_sweep_")
+	if normTrig == "" || normTrig == "sweep" || normTrig == "watched_sweep" {
+		normTrig = "watched_sweep"
+	} else {
+		normTrig = "watched_sweep_" + normTrig
+	}
+	trace := a.StartRunTrace("AUTOMATE", normTrig)
 
 	// Ensure multi-list Keep-Wins membership is populated for active Automate lists that forbid watched deletion.
 	protectMembership := make(map[int]map[int]bool, len(protectRules))
@@ -949,20 +955,22 @@ func (a *App) RunAutomateWatchedSweep(ctx context.Context, trigger string) error
 				delCount++
 			}
 		}
-		a.eventStore.EnqueueRunFinish(LedgerRun{
-			RunID:        trace.RunID(),
-			Module:       "nexus_automate",
-			Provider:     "silo",
-			MediaType:    "movie",
-			Trigger:      "watched_sweep_" + trig,
-			Status:       "success",
-			StatusTone:   "ok",
-			DeletedCount: delCount,
-			Summary:      fmt.Sprintf("Watched sweep complete (deleted=%d)", delCount),
-			StartedAt:    now.UTC().UnixMilli(),
-			FinishedAt:   finMs,
-			DurationMs:   finMs - now.UTC().UnixMilli(),
-		})
+		if delCount > 0 {
+			a.eventStore.EnqueueRunFinish(LedgerRun{
+				RunID:        trace.RunID(),
+				Module:       "nexus_automate",
+				Provider:     "silo",
+				MediaType:    "movie",
+				Trigger:      normTrig,
+				Status:       "success",
+				StatusTone:   "ok",
+				DeletedCount: delCount,
+				Summary:      fmt.Sprintf("Watched sweep complete (deleted=%d)", delCount),
+				StartedAt:    now.UTC().UnixMilli(),
+				FinishedAt:   finMs,
+				DurationMs:   finMs - now.UTC().UnixMilli(),
+			})
+		}
 	}
 
 	if len(deletedLists) > 0 && hasSilo {

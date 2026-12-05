@@ -273,11 +273,13 @@ func (t NexusArrTags) MatchesOwner(tags []int, ownerTag string) bool {
 }
 
 func (t NexusArrTags) HasAnyManagedTag(tags []int) (bool, string) {
-	if t.AutomateID > 0 && hasArrTag(tags, t.AutomateID) {
-		return true, AutomateTagLabel
-	}
+	// Nexus Talk always takes precedence when a title carries both nexus-talk and nexus-automate tags
+	// so user-requested titles are never subject to autonomous Watched Cleanup or Auto-expire deletions.
 	if t.TalkID > 0 && hasArrTag(tags, t.TalkID) {
 		return true, NexusTalkTagLabel
+	}
+	if t.AutomateID > 0 && hasArrTag(tags, t.AutomateID) {
+		return true, AutomateTagLabel
 	}
 	return false, ""
 }
@@ -683,7 +685,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			ord  AutomateOrderRecord
 			kind string
 			arg  string
-		}{*ord, "delivered", note})
+		}{*ord, "delivered", "skip_sync"})
 	}
 
 	markRemovedFromRadarr := func(ord *AutomateOrderRecord, radMov radarrMovieRecord, isUnavailable bool, reason string) bool {
@@ -801,9 +803,32 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		return true
 	}
 
+	seenActiveMedia := make(map[string]bool, len(ordersSnapshot))
 	for i := range ordersSnapshot {
 		ord := &ordersSnapshot[i]
 		if !isAutomateOrderActiveStatus(ord.Status) {
+			continue
+		}
+		// Keep a single active record per media identity in case of legacy duplicate records.
+		mediaKey := ""
+		if ord.TMDBID > 0 {
+			mediaKey = fmt.Sprintf("movie:%d", ord.TMDBID)
+		} else if ord.TVDBID > 0 {
+			mediaKey = fmt.Sprintf("series:%d:%d:%d", ord.TVDBID, ord.SeasonNumber, ord.EpisodeNumber)
+		}
+		if mediaKey != "" {
+			if seenActiveMedia[mediaKey] {
+				ord.Status = AutomateOrderStatusReplaced
+				ord.StatusDetail = "Deduplicated duplicate active order"
+				ord.UpdatedAt = nowStr
+				ord.CompletedAt = nowStr
+				changed = true
+				continue
+			}
+			seenActiveMedia[mediaKey] = true
+		}
+		if strings.EqualFold(ord.MediaType, "series") {
+			// Sonarr execution/monitoring stays paused while automateSonarrExecutionEnabled == false.
 			continue
 		}
 		label := formatMovieTitleYear(ord.Title, ord.Year)
@@ -1195,18 +1220,29 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 						}
 					}
 				}
-				if ord.NexusTalkRequest && !ord.NexusTalkETASent {
+				if ord.NexusTalkRequest {
 					if strings.TrimSpace(ord.NexusTalkDownloadStartedAt) == "" {
 						ord.NexusTalkDownloadStartedAt = nowStr
 						changed = true
 					}
-					if dlStart, ok := parseFlexTime(ord.NexusTalkDownloadStartedAt); ok && now.UTC().Sub(dlStart) >= 50*time.Second {
+					if !ord.NexusTalkDownloadNotified {
 						ordCopy := *ord
-						a.notifyNexusTalkOrderProgress(ctx, &ordCopy, now, "downloading", "")
-						if ordCopy.NexusTalkETASent {
-							ord.NexusTalkETASent = true
+						a.notifyNexusTalkOrderProgress(ctx, &ordCopy, now, "downloading_started", "")
+						if ordCopy.NexusTalkDownloadNotified {
+							ord.NexusTalkDownloadNotified = true
 							ord.NexusTalkLastStage = ordCopy.NexusTalkLastStage
 							changed = true
+						}
+					}
+					if !ord.NexusTalkETASent {
+						if dlStart, ok := parseFlexTime(ord.NexusTalkDownloadStartedAt); ok && now.UTC().Sub(dlStart) >= 25*time.Second {
+							ordCopy := *ord
+							a.notifyNexusTalkOrderProgress(ctx, &ordCopy, now, "downloading", "")
+							if ordCopy.NexusTalkETASent {
+								ord.NexusTalkETASent = true
+								ord.NexusTalkLastStage = ordCopy.NexusTalkLastStage
+								changed = true
+							}
 						}
 					}
 				}
@@ -1490,7 +1526,11 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		}
 		go func(ids []int) {
 			for _, lid := range ids {
-				a.syncSingleList(context.Background(), lid, "automate_complete")
+				trig := "automate_complete"
+				if lid == NexusTalkListID {
+					trig = "nexus_talk_delivered"
+				}
+				a.syncSingleList(context.Background(), lid, trig)
 			}
 		}(completedIDs)
 	}

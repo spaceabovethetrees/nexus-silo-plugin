@@ -54,6 +54,41 @@ var credentialRegistry = []credentialProviderDef{
 		GetKey:   func(a *App) string { return strings.TrimSpace(a.state.TMDBAPIKey) },
 		Validate: validateTMDBCredential,
 	},
+	{
+		ID:       "telegram",
+		Name:     "Telegram",
+		Tier:     CredentialTierOptional,
+		GetKey:   func(a *App) string { return strings.TrimSpace(a.state.Telegram.BotToken) },
+		Validate: validateTelegramCredential,
+	},
+	{
+		ID:   "radarr",
+		Name: "Radarr",
+		Tier: CredentialTierOptional,
+		GetKey: func(a *App) string {
+			if !a.state.Radarr.Enabled || NormalizeArrURL(a.state.Radarr.URL) == "" {
+				return ""
+			}
+			return strings.TrimSpace(a.state.Radarr.APIKey)
+		},
+		Validate: func(ctx context.Context, a *App, secret string) error {
+			return validateArrCredential(ctx, a, "radarr", secret)
+		},
+	},
+	{
+		ID:   "sonarr",
+		Name: "Sonarr",
+		Tier: CredentialTierOptional,
+		GetKey: func(a *App) string {
+			if !a.state.Sonarr.Enabled || NormalizeArrURL(a.state.Sonarr.URL) == "" {
+				return ""
+			}
+			return strings.TrimSpace(a.state.Sonarr.APIKey)
+		},
+		Validate: func(ctx context.Context, a *App, secret string) error {
+			return validateArrCredential(ctx, a, "sonarr", secret)
+		},
+	},
 }
 
 func sanitizeCredentialError(raw, secret string) string {
@@ -215,6 +250,46 @@ func validateTMDBCredential(ctx context.Context, a *App, secret string) error {
 			}
 			return fmt.Errorf("%s", msg)
 		}
+	}
+	return nil
+}
+
+func validateTelegramCredential(ctx context.Context, a *App, secret string) error {
+	me, err := a.telegramGetMe(ctx, secret)
+	if err != nil {
+		return err
+	}
+	a.mu.RLock()
+	chatCount := len(a.state.Telegram.AuthorizedChats)
+	twoWay := a.state.Telegram.TwoWayVerified
+	a.mu.RUnlock()
+	if strings.TrimSpace(me.Username) == "" {
+		return fmt.Errorf("Telegram getMe returned empty bot username")
+	}
+	if !twoWay && chatCount == 0 {
+		a.writeLog("DEBUG", "CREDENTIALS", fmt.Sprintf("Telegram bot @%s reachable via getMe (0 chats paired yet)", me.Username), "")
+	}
+	return nil
+}
+
+func validateArrCredential(ctx context.Context, a *App, kind string, secret string) error {
+	a.mu.RLock()
+	cfg := a.state.Radarr
+	svcName := "Radarr"
+	if kind == "sonarr" {
+		cfg = a.state.Sonarr
+		svcName = "Sonarr"
+	}
+	a.mu.RUnlock()
+	if !cfg.Enabled || NormalizeArrURL(cfg.URL) == "" || strings.TrimSpace(secret) == "" {
+		return fmt.Errorf("%s is not enabled or configured", svcName)
+	}
+	var sysStatus struct {
+		Version string `json:"version"`
+		AppName string `json:"appName"`
+	}
+	if err := a.arrGetJSON(ctx, nil, svcName, cfg.URL, secret, cfg.AllowInsecureSSL, "/api/v3/system/status", &sysStatus); err != nil {
+		return err
 	}
 	return nil
 }

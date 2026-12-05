@@ -45,13 +45,13 @@ func (a *App) maybeSendTelegramDailySummary(ctx context.Context) {
 
 // --- Pinned "Nexus Talk" Silo Collection Sync ---
 
-func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, catalog []siloCatalogItem, byMgmtKey map[string]string) {
+func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, catalog []siloCatalogItem, byMgmtKey map[string]string) (matched, added, removed int, changed bool) {
 	a.mu.RLock()
 	rulePtr := a.state.Rules[NexusTalkListID]
 	if rulePtr == nil {
 		if !a.isTelegramConfiguredLocked() && len(a.state.NexusTalk.Items) == 0 {
 			a.mu.RUnlock()
-			return
+			return 0, 0, 0, false
 		}
 		a.mu.RUnlock()
 		a.mu.Lock()
@@ -159,7 +159,7 @@ func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, cata
 		colID, title, err = a.saveCollectionWithFallback(ctx, trace, "", &rule, title, sanitizeRuleDescription(rule.Description), visibility, mgmtKey, primaryLib)
 		if err != nil {
 			a.recordRuleStatus(NexusTalkListID, "nexus_talk", "", len(orderedContentIDs), len(items), previewPosters, "Create failed: "+err.Error())
-			return
+			return 0, 0, 0, false
 		}
 	} else {
 		_, title, _ = a.saveCollectionWithFallback(ctx, trace, colID, &rule, title, sanitizeRuleDescription(rule.Description), visibility, mgmtKey, primaryLib)
@@ -192,7 +192,10 @@ func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, cata
 	for _, cid := range currentIDs {
 		currentSet[cid] = true
 		if !desiredSet[cid] {
-			_, _, _ = a.siloRequestWithTrace(ctx, trace, http.MethodDelete, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, cid), nil, map[string]string{"If-Match": "*"})
+			if _, _, delErr := a.siloRequestWithTrace(ctx, trace, http.MethodDelete, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, cid), nil, map[string]string{"If-Match": "*"}); delErr == nil {
+				removed++
+				changed = true
+			}
 			delete(memberPos, cid)
 		}
 	}
@@ -201,6 +204,8 @@ func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, cata
 			_, _, putErr := a.siloRequestWithTrace(ctx, trace, http.MethodPut, fmt.Sprintf("/api/v2/admin/collections/%s/items/%s", colID, cid), map[string]any{"position": idx}, map[string]string{"If-Match": "*"})
 			if putErr == nil {
 				memberPos[cid] = idx
+				added++
+				changed = true
 			}
 		}
 	}
@@ -209,5 +214,6 @@ func (a *App) syncNexusTalkCollection(ctx context.Context, trace *RunTrace, cata
 	}
 	_ = a.syncCollectionPosterIfNeededWithTrace(ctx, trace, NexusTalkListID, meta, true, colID, isNew, false)
 	a.recordRuleStatus(NexusTalkListID, "nexus_talk", colID, len(orderedContentIDs), len(items), previewPosters, "OK")
+	return len(orderedContentIDs), added, removed, isNew || changed
 }
 

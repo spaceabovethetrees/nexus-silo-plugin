@@ -4,6 +4,13 @@ All notable changes to **Nexus - Silo Plugin** — Sync & Automate for Silo Serv
 
 ## [Unreleased]
 
+## [1.7.0-beta.1] - 2026-12-05 (Unified Engine, Settings Overhaul & SQLite Truth)
+
+- **Backward-Compatible SQLite Schema Migrations & Automated Daily `06:00` Backups:** Added `PRAGMA user_version` migrations in `nexus.db` with automatic pre-migration `VACUUM INTO` snapshots stored under `backups/`, daily `06:00` local-time scheduled `.zip` backups (`nexus.db` + `state.json`, 14-day retention), and a dedicated `Settings → General → Backup` manager with manual **Backup Now** and direct archive downloads.
+- **Global Module Rename (`Nexus Sync` → `Nexus List`) & Complete `Settings` Overhaul:** Added `Nexus List` (`Overview | MDBList`), moved HD Backdrops & Ken Burns controls into `Settings → Interface` with automatic MDBList fallback when TMDb is unavailable, expanded `Providers` to 6 tabs (`Status | Telegram | TMDb | MDBList | Radarr | Sonarr`) with full 6-service validation, split `Nexus Automate → Config` cleanly from provider credentials, elevated `Statistics` to a top-level Settings section, simplified `Logs` to 30-day retention, and renamed `GitHub & Issues` to `Feedback`.
+- **Unified Order / Queue / Self-Healing Engine & Telegram Feedback:** Enforced atomic SQLite active-order deduplication (`CreateOrAttachActiveOrder`) across Nexus Automate & Nexus Talk, immediate `Downloading <Title>...` notifications followed by ~25s ETA updates, `nexus-talk` > `nexus-automate` deterministic tag precedence (eliminating 5-minute tag ping-pong), single post-delivery Nexus Talk collection syncs, and noise-free frontpage status summaries.
+- **100% SQLite One Source of Truth:** Removed remaining `state.json` timing/stat caches, fixed `Measured Delivery Speed` and 7-day reliability metrics (`ordered_count` / `delivered_count` / `watched_count`), fixed `"watched_sweep"` double-prefix logs, and wired `Feedback` anonymized diagnostics to read across all retained 30-day logs with live plugin version reporting.
+
 ## [1.6.0-beta.5] - 2026-12-05 (Nexus Goes Database)
 
 - **Embedded SQLite Event Ledger (`nexus.db`) & Config-Only `state.json`:** Unified "One Source of Truth" database (`runs`, `orders`, `events`, `stats_daily`, `quarantine`, `artifacts`) with WAL mode, async batch writes, 24/7 crash recovery, and dramatically reduced NAS/ZFS disk writes.

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/zip"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -1370,4 +1372,272 @@ func TestSiloCollectionDelete409FriendlyMessage(t *testing.T) {
 	if !strings.Contains(strings.ToLower(rec.Body.String()), "pinned to a section") {
 		t.Fatalf("expected actionable unpin guidance in error message, got %q", rec.Body.String())
 	}
+}
+
+func TestSQLiteMigrationFromV160Beta5PreservesAllDataAndCreatesPreMigrationBackup(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "nexus.db")
+	backupsDir := filepath.Join(tmpDir, "backups")
+	statePath := filepath.Join(tmpDir, "state.json")
+	if err := os.WriteFile(statePath, []byte(`{"plugin_version":"1.6.0-beta.5","radarr":{"enabled":true}}`), 0o600); err != nil {
+		t.Fatalf("write fixture state.json failed: %v", err)
+	}
+
+	// Build an authentic v1.6.0-beta.5 schema fixture (PRAGMA user_version = 1, before v1.7 columns).
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open fixture failed: %v", err)
+	}
+	v160DDL := `
+CREATE TABLE runs (
+	run_id          TEXT PRIMARY KEY,
+	module          TEXT NOT NULL,
+	provider        TEXT NOT NULL DEFAULT '',
+	media_type      TEXT NOT NULL DEFAULT 'mixed',
+	trigger         TEXT NOT NULL DEFAULT '',
+	status          TEXT NOT NULL DEFAULT 'running',
+	status_tone     TEXT NOT NULL DEFAULT 'ok',
+	list_id         INTEGER NOT NULL DEFAULT 0,
+	list_name       TEXT NOT NULL DEFAULT '',
+	total_lists     INTEGER NOT NULL DEFAULT 0,
+	matched_count   INTEGER NOT NULL DEFAULT 0,
+	ordered_count   INTEGER NOT NULL DEFAULT 0,
+	delivered_count INTEGER NOT NULL DEFAULT 0,
+	skipped_count   INTEGER NOT NULL DEFAULT 0,
+	failed_count    INTEGER NOT NULL DEFAULT 0,
+	warning_count   INTEGER NOT NULL DEFAULT 0,
+	deleted_count   INTEGER NOT NULL DEFAULT 0,
+	summary         TEXT NOT NULL DEFAULT '',
+	error_detail    TEXT NOT NULL DEFAULT '',
+	meta_json       TEXT NOT NULL DEFAULT '{}',
+	started_at      INTEGER NOT NULL,
+	finished_at     INTEGER NOT NULL DEFAULT 0,
+	duration_ms     INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE orders (
+	order_id            TEXT PRIMARY KEY,
+	run_id              TEXT REFERENCES runs(run_id) ON DELETE SET NULL,
+	owner_tag           TEXT NOT NULL,
+	module              TEXT NOT NULL,
+	provider            TEXT NOT NULL DEFAULT 'radarr',
+	list_provider       TEXT NOT NULL DEFAULT 'mdblist',
+	media_type          TEXT NOT NULL DEFAULT 'movie',
+	list_id             INTEGER NOT NULL DEFAULT 0,
+	automate_id         INTEGER NOT NULL DEFAULT 0,
+	tmdb_id             INTEGER NOT NULL DEFAULT 0,
+	tvdb_id             INTEGER NOT NULL DEFAULT 0,
+	imdb_id             TEXT NOT NULL DEFAULT '',
+	season_number       INTEGER NOT NULL DEFAULT 0,
+	episode_number      INTEGER NOT NULL DEFAULT 0,
+	title               TEXT NOT NULL,
+	year                INTEGER NOT NULL DEFAULT 0,
+	arr_id              INTEGER NOT NULL DEFAULT 0,
+	silo_item_id        TEXT NOT NULL DEFAULT '',
+	status              TEXT NOT NULL,
+	keep_state          TEXT NOT NULL DEFAULT 'none',
+	status_detail       TEXT NOT NULL DEFAULT '',
+	failure_reason      TEXT NOT NULL DEFAULT '',
+	quality_name        TEXT NOT NULL DEFAULT '',
+	quality_tier        TEXT NOT NULL DEFAULT '',
+	size_bytes          INTEGER NOT NULL DEFAULT 0,
+	progress_pct        REAL NOT NULL DEFAULT 0,
+	time_left           TEXT NOT NULL DEFAULT '',
+	delivery_minutes    REAL NOT NULL DEFAULT 0,
+	attempt             INTEGER NOT NULL DEFAULT 1,
+	search_retry_count  INTEGER NOT NULL DEFAULT 0,
+	preset_id           TEXT NOT NULL DEFAULT '',
+	preset_name         TEXT NOT NULL DEFAULT '',
+	tg_chat_id          INTEGER NOT NULL DEFAULT 0,
+	tg_message_id       INTEGER NOT NULL DEFAULT 0,
+	ordered_at          INTEGER NOT NULL,
+	download_started_at INTEGER NOT NULL DEFAULT 0,
+	delivered_at        INTEGER NOT NULL DEFAULT 0,
+	watched_at          INTEGER NOT NULL DEFAULT 0,
+	grace_until         INTEGER NOT NULL DEFAULT 0,
+	deleted_at          INTEGER NOT NULL DEFAULT 0,
+	updated_at          INTEGER NOT NULL
+);
+CREATE TABLE events (
+	event_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+	dedupe_key     TEXT NOT NULL DEFAULT '',
+	run_id         TEXT,
+	order_id       TEXT,
+	module         TEXT NOT NULL,
+	provider       TEXT NOT NULL DEFAULT '',
+	media_type     TEXT NOT NULL DEFAULT 'mixed',
+	category       TEXT NOT NULL,
+	severity       TEXT NOT NULL DEFAULT 'info',
+	list_id        INTEGER NOT NULL DEFAULT 0,
+	list_name      TEXT NOT NULL DEFAULT '',
+	tmdb_id        INTEGER NOT NULL DEFAULT 0,
+	tvdb_id        INTEGER NOT NULL DEFAULT 0,
+	season_number  INTEGER NOT NULL DEFAULT 0,
+	episode_number INTEGER NOT NULL DEFAULT 0,
+	title          TEXT NOT NULL DEFAULT '',
+	year           INTEGER NOT NULL DEFAULT 0,
+	summary        TEXT NOT NULL,
+	details_json   TEXT NOT NULL DEFAULT '{}',
+	ts             INTEGER NOT NULL
+);
+CREATE TABLE stats_daily (
+	day                  TEXT NOT NULL,
+	module               TEXT NOT NULL,
+	list_id              INTEGER NOT NULL DEFAULT 0,
+	provider             TEXT NOT NULL DEFAULT '',
+	media_type           TEXT NOT NULL DEFAULT 'movie',
+	runs_count           INTEGER NOT NULL DEFAULT 0,
+	warnings_count       INTEGER NOT NULL DEFAULT 0,
+	errors_count         INTEGER NOT NULL DEFAULT 0,
+	ordered_count        INTEGER NOT NULL DEFAULT 0,
+	delivered_count      INTEGER NOT NULL DEFAULT 0,
+	watched_count        INTEGER NOT NULL DEFAULT 0,
+	deleted_count        INTEGER NOT NULL DEFAULT 0,
+	protected_keep_count INTEGER NOT NULL DEFAULT 0,
+	reverted_count       INTEGER NOT NULL DEFAULT 0,
+	freed_bytes          INTEGER NOT NULL DEFAULT 0,
+	fillup_count         INTEGER NOT NULL DEFAULT 0,
+	skipped_count        INTEGER NOT NULL DEFAULT 0,
+	pacer_pause_count    INTEGER NOT NULL DEFAULT 0,
+	quota_stop_count     INTEGER NOT NULL DEFAULT 0,
+	watchdog_count       INTEGER NOT NULL DEFAULT 0,
+	delivery_sec_sum     REAL NOT NULL DEFAULT 0,
+	delivery_sec_count   INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (day, module, list_id, provider, media_type)
+);
+CREATE TABLE kv_runtime (
+	k          TEXT PRIMARY KEY,
+	v          TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+PRAGMA user_version = 1;
+`
+	if _, err := rawDB.Exec(v160DDL); err != nil {
+		t.Fatalf("seed v1.6.0-beta.5 DDL failed: %v", err)
+	}
+	nowMs := time.Now().UTC().UnixMilli()
+	if _, err := rawDB.Exec(`INSERT INTO runs(run_id, module, trigger, status, status_tone, list_id, list_name, summary, started_at, finished_at, ordered_count, delivered_count) VALUES ('RUN-160', 'nexus_automate', 'manual', 'completed', 'ok', 55, 'Legacy Picks', 'Legacy automate run', ?, ?, 1, 1)`, nowMs-60000, nowMs-10000); err != nil {
+		t.Fatalf("seed run failed: %v", err)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO orders(order_id, run_id, owner_tag, module, provider, media_type, list_id, tmdb_id, title, year, arr_id, status, ordered_at, delivered_at, updated_at, delivery_minutes, quality_tier) VALUES ('ORD-160', 'RUN-160', 'nexus-automate', 'nexus_automate', 'radarr', 'movie', 55, 603, 'The Matrix', 1999, 88, 'complete', ?, ?, ?, 7.0, '2160p_web')`, nowMs-60000, nowMs-10000, nowMs-10000); err != nil {
+		t.Fatalf("seed order failed: %v", err)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO events(run_id, order_id, module, provider, media_type, category, severity, list_id, list_name, tmdb_id, title, year, summary, ts) VALUES ('RUN-160', 'ORD-160', 'nexus_automate', 'radarr', 'movie', 'delivered', 'info', 55, 'Legacy Picks', 603, 'The Matrix', 1999, 'Delivered The Matrix (1999)', ?)`, nowMs-10000); err != nil {
+		t.Fatalf("seed event failed: %v", err)
+	}
+	_ = rawDB.Close()
+
+	// Boot v1.7.0-beta.1 SQLiteEventStore on the v1.6.0-beta.5 fixture (triggers automatic pre-migration snapshot).
+	store, err := NewSQLiteEventStore(dbPath)
+	if err != nil {
+		t.Fatalf("NewSQLiteEventStore failed on v1.6.0-beta.5 DB: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	ctx := context.Background()
+	var userVer int
+	if err := store.readDB.QueryRowContext(ctx, "PRAGMA user_version").Scan(&userVer); err != nil {
+		t.Fatalf("PRAGMA user_version query failed: %v", err)
+	}
+	if userVer != sqliteSchemaVersion {
+		t.Fatalf("expected migrated PRAGMA user_version=%d, got %d", sqliteSchemaVersion, userVer)
+	}
+
+	// Verify automatic pre-migration snapshot zip exists and includes nexus.db + state.json + backup_meta.json.
+	entries, err := os.ReadDir(backupsDir)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("expected pre-migration backup zip in %s, entries=%d err=%v", backupsDir, len(entries), err)
+	}
+	zr, err := zip.OpenReader(filepath.Join(backupsDir, entries[0].Name()))
+	if err != nil {
+		t.Fatalf("open pre-migration zip failed: %v", err)
+	}
+	zipNames := map[string]bool{}
+	for _, f := range zr.File {
+		zipNames[f.Name] = true
+	}
+	_ = zr.Close()
+	if !zipNames["nexus.db"] || !zipNames["state.json"] || !zipNames["backup_meta.json"] {
+		t.Fatalf("pre-migration backup archive missing required files: %+v", zipNames)
+	}
+
+	// Verify 100% of v1.6.0-beta.5 orders, runs, events, and timing data are intact.
+	orders, oErr := store.ListManagedOrdersByProvider(ctx, "radarr")
+	if oErr != nil || len(orders) != 1 || orders[0].OrderID != "ORD-160" || orders[0].Title != "The Matrix" || orders[0].DeliveryMinutes != 7.0 || orders[0].QualityTier != "2160p_web" {
+		t.Fatalf("lost or corrupted migrated order ORD-160: err=%v orders=%+v", oErr, orders)
+	}
+	runs, err := store.QueryRuns(ctx, "nexus_automate", 0, 10)
+	if err != nil || len(runs) != 1 || runs[0].RunID != "RUN-160" {
+		t.Fatalf("lost migrated run RUN-160: len=%d err=%v", len(runs), err)
+	}
+	evs, total, err := store.QueryEvents(ctx, EventQuery{Module: "nexus_automate", Limit: 10})
+	if err != nil || total != 1 || len(evs) != 1 || evs[0].Title != "The Matrix" {
+		t.Fatalf("lost migrated event: total=%d len=%d err=%v", total, len(evs), err)
+	}
+	if normalizeLedgerModule("Nexus List") != "nexus_sync" {
+		t.Fatalf("expected Nexus List module alias to map to nexus_sync cleanly")
+	}
+}
+
+func TestDailyBackupCreateListDownloadAndRetentionPruning(t *testing.T) {
+	app := newTestAppForAutomate(t)
+	tmpDir := filepath.Dir(app.statePath)
+	ctx := context.Background()
+
+	// Verify daily 06:00 local-time scheduler helper.
+	loc, _ := time.LoadLocation("Europe/Amsterdam")
+	beforeSix := time.Date(2026, 12, 5, 5, 30, 0, 0, loc).UTC()
+	nextDue := nextDailyBackupTime(beforeSix, "Europe/Amsterdam").In(loc)
+	if nextDue.Hour() != 6 || nextDue.Day() != 5 {
+		t.Fatalf("expected 05:30 local -> 06:00 same day, got %s", nextDue)
+	}
+	afterSix := time.Date(2026, 12, 5, 6, 15, 0, 0, loc).UTC()
+	nextDayDue := nextDailyBackupTime(afterSix, "Europe/Amsterdam").In(loc)
+	if nextDayDue.Hour() != 6 || nextDayDue.Day() != 6 {
+		t.Fatalf("expected 06:15 local -> 06:00 next day, got %s", nextDayDue)
+	}
+
+	// Seed an expired 16-day-old backup zip that must be pruned.
+	backupsDir := filepath.Join(tmpDir, "backups")
+	if err := os.MkdirAll(backupsDir, 0o755); err != nil {
+		t.Fatalf("mkdir backups failed: %v", err)
+	}
+	oldStamp := time.Now().UTC().Add(-16 * 24 * time.Hour).Format("2006-01-02-150405")
+	oldPath := filepath.Join(backupsDir, "nexus-backup-"+oldStamp+".zip")
+	if err := os.WriteFile(oldPath, []byte("expired-archive"), 0o600); err != nil {
+		t.Fatalf("write expired backup failed: %v", err)
+	}
+
+	mux := app.buildHTTPMux()
+	createRec := httptest.NewRecorder()
+	mux.ServeHTTP(createRec, httptest.NewRequest(http.MethodPost, "/api/backups/now", nil))
+	if createRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/backups/now status=%d body=%s", createRec.Code, createRec.Body.String())
+	}
+	var createPayload struct {
+		OK      bool                `json:"ok"`
+		Backup  *BackupArchiveInfo  `json:"backup"`
+		Backups []BackupArchiveInfo `json:"backups"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &createPayload); err != nil {
+		t.Fatalf("decode backup response failed: %v", err)
+	}
+	if !createPayload.OK || createPayload.Backup == nil || len(createPayload.Backups) != 1 {
+		t.Fatalf("expected 1 retained backup after pruning expired archive, got %+v", createPayload)
+	}
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Fatalf("expected expired 16-day-old backup pruned automatically")
+	}
+
+	// Verify download succeeds for valid filename and rejects path traversal.
+	dlRec := httptest.NewRecorder()
+	mux.ServeHTTP(dlRec, httptest.NewRequest(http.MethodGet, "/api/backups/download?file="+createPayload.Backup.File, nil))
+	if dlRec.Code != http.StatusOK || dlRec.Body.Len() == 0 {
+		t.Fatalf("GET /api/backups/download failed: status=%d len=%d", dlRec.Code, dlRec.Body.Len())
+	}
+	badRec := httptest.NewRecorder()
+	mux.ServeHTTP(badRec, httptest.NewRequest(http.MethodGet, "/api/backups/download?file=../../state.json", nil))
+	if badRec.Code != http.StatusNotFound {
+		t.Fatalf("expected path traversal download blocked with 404, got %d", badRec.Code)
+	}
+	_ = ctx
 }

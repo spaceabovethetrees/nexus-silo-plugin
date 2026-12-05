@@ -465,6 +465,10 @@ func runIDPrefixForModule(module string) string {
 		return "cred"
 	case "AUTOMATE":
 		return "auto"
+	case "BACKUP":
+		return "backup"
+	case "LIST":
+		return "sync"
 	default:
 		clean := strings.ToLower(strings.TrimSpace(module))
 		var b strings.Builder
@@ -852,7 +856,7 @@ func (a *App) BuildDebugDownloadLog() string {
 	sb.WriteString(fmt.Sprintf("Flags: debug_logging=%v | auto_sync_on_event=%v\n", debugOn, autoEvent))
 	sb.WriteString(fmt.Sprintf("Credentials (%s): %s\n", checkedAt, strings.Join(credParts, ", ")))
 	sb.WriteString(fmt.Sprintf("Schedule: %s | Active Rules: %d/%d | MDBList Plan: %s\n", schedSummary, activeCount, totalLists, plan))
-	sb.WriteString(fmt.Sprintf("Entries: %d (14-day daily JSONL retention, credential-only redaction)\n", len(entries)))
+	sb.WriteString(fmt.Sprintf("Entries: %d (30-day daily JSONL retention, credential-only redaction)\n", len(entries)))
 	sb.WriteString("====================================================\n\n")
 
 	if len(entries) == 0 {
@@ -902,7 +906,7 @@ func (a *App) BuildDebugDownloadLog() string {
 // BuildAnonymizedReportLog formats the last 24 hours of logs with credentials, list titles,
 // collection IDs, and local network addresses redacted for safe GitHub issue reporting.
 func (a *App) BuildAnonymizedReportLog() string {
-	entries := a.readLogs()
+	entries := a.readAllRetainedLogs()
 	secrets := a.activeSecrets()
 	cutoff := time.Now().UTC().Add(-24 * time.Hour)
 
@@ -979,7 +983,7 @@ func (a *App) BuildAnonymizedReportLog() string {
 
 	var sb strings.Builder
 	sb.WriteString("=== Nexus Diagnostic Log (Anonymized 24h) ===\n")
-	sb.WriteString(fmt.Sprintf("Plugin: %s v%s (%s/%s)\n", pluginID, pluginVersion, goruntime.GOOS, goruntime.GOARCH))
+	sb.WriteString(fmt.Sprintf("Plugin: %s v%s (%s/%s)\n", pluginID, a.effectivePluginVersion(), goruntime.GOOS, goruntime.GOARCH))
 	sb.WriteString(fmt.Sprintf("Active Rules: %d/%d | MDBList Plan: %s | Schedule: %s | AutoSyncOnEvent: %v\n", activeCount, totalLists, plan, schedSummary, autoEvent))
 	sb.WriteString("====================================================\n\n")
 

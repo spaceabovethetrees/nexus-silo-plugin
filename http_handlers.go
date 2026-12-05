@@ -553,6 +553,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			return
 		}
 		a.wakeAutomatePacer()
+		a.wakeBackupScheduler()
 		a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Date & Time settings (tz=%s, week=%s, time=%s, short=%s, relative=%v)", saved.Timezone, saved.FirstDayOfWeek, saved.TimeFormat, saved.ShortDateFormat, saved.ShowRelativeDates), "")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -936,6 +937,7 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 	a.registerStudioTMDBRoutes(mux)
 	a.registerLedgerRoutes(mux)
+	a.registerBackupRoutes(mux)
 
 	return mux
 }

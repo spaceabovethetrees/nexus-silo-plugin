@@ -371,8 +371,8 @@ func (a *App) registerStudioTMDBRoutes(mux *http.ServeMux) {
 
 
 	mux.HandleFunc("POST /api/tmdb/backdrops/refresh", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isTMDBValid() {
-			http.Error(w, "TMDB API key is not configured or invalid", http.StatusBadRequest)
+		if !a.isTMDBValid() && !a.isMDBListValid() {
+			http.Error(w, "TMDB or MDBList credentials are required to refresh backdrops", http.StatusBadRequest)
 			return
 		}
 		backdrops, err := a.ForceRefreshHeroBackdrops(r.Context())
@@ -380,10 +380,15 @@ func (a *App) registerStudioTMDBRoutes(mux *http.ServeMux) {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
+		src := "mdblist"
+		if a.isTMDBValid() {
+			src = "tmdb"
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":             true,
+			"source":         src,
 			"hero_backdrops": backdrops,
 			"count":          len(backdrops),
 		})

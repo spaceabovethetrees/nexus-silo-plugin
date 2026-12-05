@@ -30,18 +30,9 @@ function renderLogsHeaderDebugSwitch() {
 }
 
 function renderGeneralPanel() {
-  const debugOn = Boolean(state && state.debug_logging);
   renderAutoEventSwitch();
-
-  const swDbg = document.getElementById("swGeneralDebugLogging");
-  if (swDbg) {
-    swDbg.classList.toggle("on", debugOn);
-    swDbg.setAttribute("aria-checked", String(debugOn));
-  }
-  const dbgBadge = document.getElementById("generalDebugBadge");
-  if (dbgBadge) {
-    dbgBadge.textContent = debugOn ? t("generalDebugOn") : t("generalDebugOff");
-    dbgBadge.classList.toggle("ok", debugOn);
+  if (activeMasterTab === "general" && activeGeneralSubTab === "backup" && typeof loadBackupsUI === "function") {
+    loadBackupsUI(false);
   }
 }
 
@@ -287,12 +278,14 @@ async function loadState(captureInitialOrder = false, opts = {}) {
   if (activeMasterTab === "general") {
     safeUiCall("renderGeneralPanel", () => renderGeneralPanel());
   }
-  if (activeMasterTab === "scheduler") {
-    if (activeSchedulerSubTab === "statistics" && typeof renderStatisticsPanel === "function") {
-      safeUiCall("renderStatisticsPanel", () => renderStatisticsPanel(false));
-    } else {
-      safeUiCall("renderSchedulerPanel", () => renderSchedulerPanel());
+  if (activeMasterTab === "nexuslist") {
+    safeUiCall("renderSchedulerPanel", () => renderSchedulerPanel());
+    if (typeof populateMDBListSettingsUI === "function") {
+      safeUiCall("populateMDBListSettingsUI", () => populateMDBListSettingsUI());
     }
+  }
+  if (activeMasterTab === "statistics" && typeof renderStatisticsPanel === "function") {
+    safeUiCall("renderStatisticsPanel", () => renderStatisticsPanel(false));
   }
   if (activeMasterTab === "automate") {
     safeUiCall("renderAutomateTabLive", () => {
@@ -310,7 +303,7 @@ async function loadState(captureInitialOrder = false, opts = {}) {
         patchAutomateListsLiveUI();
       } else if (activeAutomateSubTab === "history") {
         renderAutomateHistoryTab(false);
-      } else if (activeAutomateSubTab === "servers" && opts.refreshArrConfig) {
+      } else if ((activeAutomateSubTab === "config" || activeAutomateSubTab === "servers") && opts.refreshArrConfig) {
         populateArrConfigUI();
       }
     });
@@ -1274,7 +1267,11 @@ function renderFrontStatusSection() {
     if (rawRuns.length === 0 && state?.last_automate_run && state.last_automate_run.timestamp) {
       rawRuns = [state.last_automate_run];
     }
-    const visibleRuns = rawRuns.filter(run => Boolean(run && run.timestamp)).slice(0, 5);
+    const visibleRuns = rawRuns.filter(run => {
+      if (!run || !run.timestamp) return false;
+      const trig = String(run.trigger || "").toLowerCase();
+      return !trig.startsWith("watched_sweep") && !trig.startsWith("watchdog");
+    }).slice(0, 5);
 
     let runsHTML = "";
     if (visibleRuns.length === 0) {

@@ -172,7 +172,7 @@ async function loadWhatsNewSection() {
 }
 
 
-const CORE_LOG_MODULES = ["SYNC", "AUTOMATE", "TELEGRAM", "NEXUS_TALK", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG"];
+const CORE_LOG_MODULES = ["SYNC", "AUTOMATE", "TELEGRAM", "NEXUS_TALK", "BACKUP", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG"];
 
 function populateLogModuleFilter() {
   const msel = document.getElementById("logModuleFilter");
@@ -473,24 +473,38 @@ function refreshAllVisibleTimestamps() {
   if (activeAutomateSubTab === "jobs" && typeof renderAutomateJobsTab === "function") renderAutomateJobsTab();
   if (activeAutomateSubTab === "history") renderAutomateHistoryTab();
   if (activeMasterTab === "nexustalk" && activeNexusTalkSubTab === "history" && typeof renderNexusTalkHistoryTab === "function") renderNexusTalkHistoryTab();
-  if (activeMasterTab === "scheduler" && activeSchedulerSubTab === "statistics" && typeof renderStatisticsPanel === "function") renderStatisticsPanel(false);
+  if (activeMasterTab === "statistics" && typeof renderStatisticsPanel === "function") renderStatisticsPanel(false);
 }
 
 function applyMasterSettingsTranslations() {
   setTextById("masterTabGeneral", t("masterTabGeneral"));
   setTextById("masterTabInterface", t("masterTabInterface"));
-  setTextById("masterTabPoster", t("masterTabPoster"));
   setTextById("masterTabProviders", t("masterTabProviders"));
+  setTextById("masterTabNexusList", t("masterTabNexusList"));
   setTextById("masterTabAutomate", t("masterTabAutomate"));
   setTextById("masterTabNexusTalk", t("masterTabNexusTalk"));
-  setTextById("masterTabScheduler", t("masterTabScheduler"));
+  setTextById("masterTabPoster", t("masterTabPoster"));
+  setTextById("masterTabStatistics", t("masterTabStatistics"));
   setTextById("masterTabLogs", t("masterTabLogs"));
-  setTextById("masterTabWhatsNew", t("masterTabWhatsNew"));
   setTextById("masterTabGithub", t("masterTabGithub"));
+  setTextById("masterTabWhatsNew", t("masterTabWhatsNew"));
   setTextById("masterTabAbout", t("masterTabAbout"));
 
   setTextById("generalPanelTitle", t("generalPanelTitle"));
   setTextById("generalPanelSub", t("generalPanelSub"));
+  setTextById("generalSubTabOverview", t("automateSubTabOverview"));
+  setTextById("generalSubTabBackup", t("generalSubTabBackup"));
+  setTextById("generalOverviewStubTitle", t("generalOverviewStubTitle"));
+  setTextById("generalOverviewStubDesc", t("generalOverviewStubDesc"));
+  setTextById("backupCardTitle", t("backupCardTitle"));
+  setTextById("backupRetentionBadge", t("backupRetentionBadge"));
+  setTextById("backupCardDesc", t("backupCardDesc"));
+  setTextById("btnBackupNow", t("backupNowBtn"));
+
+  setTextById("nexusListPanelTitle", t("masterTabNexusList"));
+  setTextById("nexusListPanelSub", t("nexusListPanelSub"));
+  setTextById("nlSubTabOverview", t("automateSubTabOverview"));
+  setTextById("nlSubTabMdblist", t("providerTabMdblist"));
   setTextById("generalSyncActiveTitle", t("generalSyncActiveTitle"));
   setTextById("generalSyncActiveDesc", t("generalSyncActiveDesc"));
   setTextById("btnSyncAll", t("generalSyncNowBtn"));
@@ -499,8 +513,6 @@ function applyMasterSettingsTranslations() {
   setTextById("btnRefresh", t("refresh"));
   setTextById("lblAutoEvent", t("generalAutoSyncTitle"));
   setTextById("generalAutoEventDesc", t("generalAutoSyncDesc"));
-  setTextById("generalDebugTitle", t("generalDebugTitle"));
-  setTextById("generalDebugDesc", t("generalDebugDesc"));
 
   setTextById("interfacePanelTitle", t("interfacePanelTitle"));
   setTextById("interfacePanelSub", t("interfacePanelSub"));
@@ -532,6 +544,9 @@ function applyMasterSettingsTranslations() {
   setTextById("lblUiBackdropOff", t("uiBackdropModeOff"));
   setTextById("descUiBackdropOff", t("uiBackdropModeOffDesc"));
   setTextById("btnUiRefreshBackdrop", t("uiBackdropRefreshBtn"));
+  setTextById("tmdbMotionCardTitle", t("tmdbMotionCardTitle"));
+  setTextById("tmdbMotionCardDesc", t("tmdbMotionCardDesc"));
+  setTextById("interfaceTmdbRequiredBadge", t("tmdbRequiredBadge"));
 
   setTextById("providersPanelTitle", t("providersPanelTitle"));
   setTextById("providersPanelSub", t("providersPanelSub"));
@@ -539,6 +554,8 @@ function applyMasterSettingsTranslations() {
   setTextById("providerSubTabTelegram", t("providerTabTelegram"));
   setTextById("providerSubTabTmdb", t("providerTabTmdb"));
   setTextById("providerSubTabMdblist", t("providerTabMdblist"));
+  setTextById("providerSubTabRadarr", "Radarr");
+  setTextById("providerSubTabSonarr", "Sonarr");
   setTextById("tgPanelTitle", t("tgPanelTitle"));
   setTextById("tgPanelSub", t("tgPanelSub"));
   setTextById("tgGuideTitle", t("tgGuideTitle"));
@@ -636,8 +653,13 @@ function applyMasterSettingsTranslations() {
   setTextById("automateSubTabOverview", t("automateSubTabOverview"));
   setTextById("automateSubTabJobs", t("automateSubTabJobs"));
   setTextById("automateSubTabLists", t("automateSubTabLists"));
-  setTextById("automateSubTabServers", t("automateSubTabServers"));
+  setTextById("automateSubTabConfig", t("automateSubTabConfig"));
   setTextById("automateSubTabHistory", t("automateSubTabHistory"));
+  setTextById("radarrConfigCardTitle", t("radarrConfigCardTitle"));
+  setTextById("radarrConfigCardSub", t("radarrConfigCardSub"));
+  setTextById("sonarrConfigCardTitle", t("sonarrConfigCardTitle"));
+  setTextById("sonarrConfigCardSub", t("sonarrConfigCardSub"));
+  setTextById("sonarrConfigBetaBadge", t("sonarrConfigBetaBadge"));
   setTextById("overviewCapacityTitle", t("overviewCapacityTitle"));
   setTextById("overviewCapacitySub", t("overviewCapacitySub"));
   setTextById("btnCapPresetLight", t("overviewPresetLight"));
@@ -716,10 +738,8 @@ function applyMasterSettingsTranslations() {
 
   setTextById("candidatePreviewTitle", t("automatePreviewTitle"));
 
-  setTextById("schedulerPanelTitle", t("schedulerPanelTitle"));
-  setTextById("schedulerPanelSub", t("schedulerPanelSub"));
-  setTextById("schedulerSubTabConfig", t("schedulerTabConfig"));
-  setTextById("schedulerSubTabStatistics", t("masterTabStatistics"));
+  setTextById("statisticsPanelTitle", t("masterTabStatistics"));
+  setTextById("statisticsPanelSub", t("statisticsPanelSub"));
   setTextById("schedulerTakeoverText", t("schedulerTakeoverBanner"));
   setTextById("schedulerCardTitle", t("schedulerCardTitle"));
   setTextById("schedulerCardDesc", t("schedulerCardDesc"));
@@ -802,45 +822,173 @@ function switchProviderSubTab(tab) {
       populateTMDBSettingsUI();
     } else if (next === "mdblist") {
       populateMDBListSettingsUI();
+    } else if (next === "radarr" || next === "sonarr") {
+      if (typeof populateArrConfigUI === "function") populateArrConfigUI();
+      if (typeof autoResolveArrConfigProbes === "function") autoResolveArrConfigProbes();
     }
   }
 }
 
-function switchSchedulerSubTab(tab) {
-  const buttons = Array.from(document.querySelectorAll("#schedulerSubNav [data-scheduler-tab]"));
-  const validTabs = buttons.map(b => b.getAttribute("data-scheduler-tab")).filter(Boolean);
-  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "config");
-  activeSchedulerSubTab = next;
-  for (const btn of buttons) {
-    const isAct = btn.getAttribute("data-scheduler-tab") === next;
-    btn.classList.toggle("active", isAct);
-    btn.setAttribute("aria-selected", String(isAct));
+let backupsListCache = [];
+let backupsLoadInFlight = false;
+
+function formatBackupSizeBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function renderBackupsTable(list) {
+  const wrap = document.getElementById("backupsTableWrap");
+  if (!wrap) return;
+  const rows = Array.isArray(list) ? list : [];
+  if (rows.length === 0) {
+    wrap.innerHTML = `<div class="muted-empty-inline">${escapeHtml(t("backupEmptyState"))}</div>`;
+    return;
   }
-  const panes = Array.from(document.querySelectorAll("#masterPanelScheduler [data-scheduler-pane]"));
-  for (const pane of panes) {
-    const isAct = pane.getAttribute("data-scheduler-pane") === next;
-    pane.classList.toggle("hidden", !isAct);
+  wrap.innerHTML = `
+    <div class="backup-table-scroll">
+      <table class="backup-table">
+        <thead>
+          <tr>
+            <th>${escapeHtml(t("backupColDate"))}</th>
+            <th>${escapeHtml(t("backupColTrigger"))}</th>
+            <th>${escapeHtml(t("backupColSize"))}</th>
+            <th>${escapeHtml(t("backupColAction"))}</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map(b => `
+            <tr>
+              <td>${escapeHtml(b.created_at ? formatDateTime(b.created_at) : (b.file || "—"))}</td>
+              <td><span class="badge">${escapeHtml(b.trigger_label || b.trigger || "Manual")}</span></td>
+              <td>${escapeHtml(formatBackupSizeBytes(b.size_bytes))}</td>
+              <td class="backup-action-cell">
+                <button type="button" class="sm" onclick="downloadBackupArchive('${escapeHtml(b.file || "")}')">${escapeHtml(t("backupDownloadBtn"))}</button>
+              </td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+async function loadBackupsUI(showLoading = true) {
+  const wrap = document.getElementById("backupsTableWrap");
+  if (!wrap) return;
+  if (showLoading && backupsListCache.length === 0) {
+    wrap.innerHTML = `<div class="muted-empty-inline">${spinnerHTML()} ${escapeHtml(t("backupLoading"))}</div>`;
   }
-  if (next === "config") {
-    renderSchedulerPanel();
-  } else if (next === "statistics" && typeof renderStatisticsPanel === "function") {
-    renderStatisticsPanel(true);
+  if (backupsLoadInFlight) return;
+  backupsLoadInFlight = true;
+  try {
+    const res = await apiFetch("api/backups?_t=" + Date.now());
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    backupsListCache = Array.isArray(data?.backups) ? data.backups : [];
+    renderBackupsTable(backupsListCache);
+  } catch (e) {
+    if (backupsListCache.length === 0) {
+      wrap.innerHTML = `<div class="muted-empty-inline">${escapeHtml(e.message || t("requestFailed"))}</div>`;
+    }
+  } finally {
+    backupsLoadInFlight = false;
   }
 }
 
-const VALID_MASTER_TABS = ["general", "interface", "providers", "scheduler", "automate", "nexustalk", "poster", "logs", "github", "whatsnew", "about"];
+async function createBackupNowUI() {
+  const btn = document.getElementById("btnBackupNow");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("api/backups/now", { method: "POST" });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (Array.isArray(data?.backups)) {
+      backupsListCache = data.backups;
+      renderBackupsTable(backupsListCache);
+    } else {
+      await loadBackupsUI(false);
+    }
+    showSavedPill("masterSavedPill");
+    setActionStatus(`✓ ${t("backupCreatedToast")}`, "ok", false);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function downloadBackupArchive(file) {
+  const fname = String(file || "").trim();
+  if (!fname) return;
+  const url = resolvePluginPath(`api/backups/download?file=${encodeURIComponent(fname)}`);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname;
+  document.body.appendChild(a);
+  a.click();
+  if (a.remove) a.remove();
+}
+
+function switchGeneralSubTab(tab) {
+  const buttons = Array.from(document.querySelectorAll("#generalSubNav [data-general-tab]"));
+  const validTabs = buttons.map(b => b.getAttribute("data-general-tab")).filter(Boolean);
+  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "overview");
+  activeGeneralSubTab = next;
+  for (const btn of buttons) {
+    const isAct = btn.getAttribute("data-general-tab") === next;
+    btn.classList.toggle("active", isAct);
+    btn.setAttribute("aria-selected", String(isAct));
+  }
+  const panes = Array.from(document.querySelectorAll("#masterPanelGeneral [data-general-pane]"));
+  for (const pane of panes) {
+    const isAct = pane.getAttribute("data-general-pane") === next;
+    pane.classList.toggle("hidden", !isAct);
+  }
+  if (next === "backup") {
+    loadBackupsUI(true);
+  }
+}
+
+function switchNexusListSubTab(tab) {
+  const buttons = Array.from(document.querySelectorAll("#nexusListSubNav [data-nl-tab]"));
+  const validTabs = buttons.map(b => b.getAttribute("data-nl-tab")).filter(Boolean);
+  const next = validTabs.includes(tab) ? tab : (validTabs[0] || "overview");
+  activeNexusListSubTab = next;
+  for (const btn of buttons) {
+    const isAct = btn.getAttribute("data-nl-tab") === next;
+    btn.classList.toggle("active", isAct);
+    btn.setAttribute("aria-selected", String(isAct));
+  }
+  const panes = Array.from(document.querySelectorAll("#masterPanelNexusList [data-nl-pane]"));
+  for (const pane of panes) {
+    const isAct = pane.getAttribute("data-nl-pane") === next;
+    pane.classList.toggle("hidden", !isAct);
+  }
+  if (next === "overview") {
+    renderAutoEventSwitch();
+    renderSchedulerPanel();
+  } else if (next === "mdblist") {
+    populateMDBListSettingsUI();
+  }
+}
+
+const VALID_MASTER_TABS = ["general", "interface", "providers", "nexuslist", "automate", "nexustalk", "poster", "statistics", "logs", "github", "whatsnew", "about"];
 
 function normalizeMasterTab(tab) {
   if (tab === "datetime" || tab === "uilanguage") return "interface";
-  if (tab === "tmdb" || tab === "status") return "providers";
-  if (tab === "statistics") return "scheduler";
+  if (tab === "tmdb" || tab === "status" || tab === "radarr" || tab === "sonarr") return "providers";
+  if (tab === "scheduler" || tab === "nexussync") return "nexuslist";
   return VALID_MASTER_TABS.includes(tab) ? tab : null;
 }
 
 function switchMasterTab(tab) {
-  if (tab === "status") activeProviderSubTab = "status";
-  if (tab === "tmdb") activeProviderSubTab = "tmdb";
-  if (tab === "statistics") activeSchedulerSubTab = "statistics";
+  if (tab === "status" || tab === "tmdb" || tab === "radarr" || tab === "sonarr") {
+    activeProviderSubTab = tab;
+  }
 
   const valid = normalizeMasterTab(tab) || "general";
   activeMasterTab = valid;
@@ -853,10 +1001,11 @@ function switchMasterTab(tab) {
     general: ["masterTabGeneral", "masterPanelGeneral"],
     interface: ["masterTabInterface", "masterPanelInterface"],
     providers: ["masterTabProviders", "masterPanelProviders"],
-    scheduler: ["masterTabScheduler", "masterPanelScheduler"],
+    nexuslist: ["masterTabNexusList", "masterPanelNexusList"],
     automate: ["masterTabAutomate", "masterPanelAutomate"],
     nexustalk: ["masterTabNexusTalk", "masterPanelNexusTalk"],
     poster: ["masterTabPoster", "masterPanelPoster"],
+    statistics: ["masterTabStatistics", "masterPanelStatistics"],
     logs: ["masterTabLogs", "masterPanelLogs"],
     github: ["masterTabGithub", "masterPanelGithub"],
     whatsnew: ["masterTabWhatsNew", "masterPanelWhatsNew"],
@@ -867,18 +1016,25 @@ function switchMasterTab(tab) {
     document.getElementById(btnId)?.classList.toggle("active", isAct);
     document.getElementById(panelId)?.classList.toggle("hidden", !isAct);
   }
-  if (valid === "general") renderGeneralPanel();
+  if (valid === "general") {
+    renderGeneralPanel();
+    switchGeneralSubTab(activeGeneralSubTab);
+  }
   if (valid === "interface") {
     populateDateTimeSettingsUI();
     renderUiBackdropControls();
+    populateTMDBSettingsUI();
   }
   if (valid === "providers") {
     switchProviderSubTab(activeProviderSubTab);
   } else if (typeof stopTelegramVerifyPoller === "function") {
     stopTelegramVerifyPoller();
   }
-  if (valid === "scheduler") {
-    switchSchedulerSubTab(activeSchedulerSubTab);
+  if (valid === "nexuslist") {
+    switchNexusListSubTab(activeNexusListSubTab);
+  }
+  if (valid === "statistics" && typeof renderStatisticsPanel === "function") {
+    renderStatisticsPanel(true);
   }
   if (valid === "automate") {
     renderAutomatePanel();
@@ -1039,7 +1195,10 @@ function renderStatusPanel() {
     : [
         { id: "mdblist", name: "MDBList API Key", tier: "required", configured: Boolean(state.has_mdblist_key), valid: isMDBListValid(), status: getCredentialStatus("mdblist") },
         { id: "silo", name: "Silo Server API Key", tier: "required", configured: Boolean(state.has_silo_key), valid: getCredentialStatus("silo") === "valid", status: getCredentialStatus("silo") },
-        { id: "tmdb", name: "The Movie Database (TMDb)", tier: "optional", configured: Boolean(state.has_tmdb_key), valid: isTMDBValid(), status: getCredentialStatus("tmdb") }
+        { id: "tmdb", name: "The Movie Database (TMDb)", tier: "optional", configured: Boolean(state.has_tmdb_key), valid: isTMDBValid(), status: getCredentialStatus("tmdb") },
+        { id: "telegram", name: "Telegram Bot", tier: "optional", configured: Boolean(state?.telegram?.has_bot_token), valid: getCredentialStatus("telegram") === "valid", status: getCredentialStatus("telegram") },
+        { id: "radarr", name: "Radarr", tier: "optional", configured: Boolean(state?.radarr?.url && state?.radarr?.has_api_key), valid: getCredentialStatus("radarr") === "valid", status: getCredentialStatus("radarr") },
+        { id: "sonarr", name: "Sonarr", tier: "optional", configured: Boolean(state?.sonarr?.url && state?.sonarr?.has_api_key), valid: getCredentialStatus("sonarr") === "valid", status: getCredentialStatus("sonarr") }
       ];
 
   const requiredCreds = creds.filter(c => c && c.tier === "required");
@@ -1075,7 +1234,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.6.0-beta.5").trim();
+  const rawVer = String(state.plugin_version || "1.7.0-beta.1").trim();
   const verTxt = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = verTxt;
@@ -1185,6 +1344,12 @@ function populateTMDBSettingsUI() {
   const tmdbStatus = getCredentialStatus("tmdb");
   const hasKey = tmdbStatus === "valid";
   const hint = hasKey ? "" : t("tmdbKeyRequiredHint");
+  document.getElementById("interfaceTmdbCard")?.classList.toggle("tmdb-section-disabled", !hasKey);
+  const reqBadgeEl = document.getElementById("interfaceTmdbRequiredBadge");
+  if (reqBadgeEl) {
+    reqBadgeEl.textContent = t("tmdbRequiredBadge");
+    reqBadgeEl.classList.toggle("hidden", hasKey);
+  }
   if (keyBadge) {
     keyBadge.classList.remove("ok", "warn");
     if (tmdbStatus === "valid") {
@@ -1208,7 +1373,7 @@ function populateTMDBSettingsUI() {
       ctl.title = hint;
     }
   }
-  const count = hasKey && Array.isArray(state.hero_backdrops) ? state.hero_backdrops.length : 0;
+  const count = Array.isArray(state.hero_backdrops) ? state.hero_backdrops.length : 0;
   if (poolEl) {
     poolEl.textContent = count > 0
       ? t("tmdbPoolCount", { count })
@@ -1325,8 +1490,10 @@ function openMasterSettingsModal(initialTab = null, initialSubTab = null) {
     openFreeTierSettingsModal();
     return;
   }
-  if (initialTab === "scheduler" && initialSubTab) {
-    activeSchedulerSubTab = initialSubTab;
+  if (initialTab === "general" && initialSubTab) {
+    activeGeneralSubTab = initialSubTab;
+  } else if (initialTab === "nexuslist" && initialSubTab) {
+    activeNexusListSubTab = initialSubTab;
   } else if (initialTab === "providers" && initialSubTab) {
     activeProviderSubTab = initialSubTab;
   } else if (initialTab === "automate" && initialSubTab) {

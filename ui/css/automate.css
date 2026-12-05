@@ -65,7 +65,7 @@ html.light .automate-config-link {
   color: #b45309;
 }
 
-/* Master Settings: Automate & Scheduler Panels */
+/* Master Settings: Automate & Panel Headers */
 .automate-panel-header {
   display: flex;
   align-items: flex-start;
@@ -74,9 +74,15 @@ html.light .automate-config-link {
   gap: 12px;
 }
 
+.automate-panel-header > .master-panel-head {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
 .automate-subnav {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 4px;
   padding: 3px;
   border-radius: 9px;

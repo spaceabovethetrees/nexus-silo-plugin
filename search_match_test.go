@@ -2973,6 +2973,12 @@ func TestPerKeyConfigClearingAndCredentialValidationRegistry(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"images":{"base_url":"https://image.tmdb.org/t/p/"}}`))
+		case "/lists/1/items":
+			_, _ = w.Write([]byte(`{"movies":[{"id":101,"title":"Fallback Movie","release_year":2024,"ids":{"tmdb":101}}],"shows":[]}`))
+		case "/sync/watched":
+			_, _ = w.Write([]byte(`{"movies":[{"movie":{"title":"Fallback Movie","release_year":2024,"ids":{"tmdb":101}}}],"shows":[]}`))
+		case "/tmdb/movie/101":
+			_, _ = w.Write([]byte(`{"title":"Fallback Movie","backdrop":"https://image.tmdb.org/t/p/w1280/fallback.jpg","genres":[]}`))
 		default:
 			_, _ = w.Write([]byte(`{}`))
 		}
@@ -3047,7 +3053,7 @@ func TestPerKeyConfigClearingAndCredentialValidationRegistry(t *testing.T) {
 	if err := json.Unmarshal(valRec.Body.Bytes(), &valPayload); err != nil {
 		t.Fatalf("decode validate payload failed: %v", err)
 	}
-	if !valPayload.OK || !valPayload.RequiredValid || !valPayload.TMDBValid || len(valPayload.Credentials) != 3 || valPayload.CredentialsCheckedAt == "" {
+	if !valPayload.OK || !valPayload.RequiredValid || !valPayload.TMDBValid || len(valPayload.Credentials) != 6 || valPayload.CredentialsCheckedAt == "" {
 		t.Fatalf("unexpected validate payload: %+v", valPayload)
 	}
 	if valPayload.Credentials[0].ID != "mdblist" || valPayload.Credentials[0].Tier != "required" || valPayload.Credentials[0].Status != "valid" ||
@@ -3056,7 +3062,7 @@ func TestPerKeyConfigClearingAndCredentialValidationRegistry(t *testing.T) {
 		t.Fatalf("unexpected ordered credential registry statuses: %+v", valPayload.Credentials)
 	}
 
-	// 2. Invalid TMDB key disables TMDB endpoints & purges TMDB caches, while keeping required valid.
+	// 2. Invalid TMDB key disables TMDB-only endpoints & purges TMDB caches, while backdrop refresh falls back smoothly to MDBList and required credentials stay valid.
 	validTMDB.Store(false)
 	creds, _ := app.ValidateAllCredentials(context.Background())
 	if creds[2].Status != "invalid" || creds[2].Valid || !creds[2].Configured {
@@ -3068,16 +3074,17 @@ func TestPerKeyConfigClearingAndCredentialValidationRegistry(t *testing.T) {
 	if app.isTMDBValid() {
 		t.Fatal("expected isTMDBValid() false when tmdb validation failed")
 	}
-	for _, p := range []string{"/api/tmdb/search?type=movie&q=test", "/api/tmdb/title-posters?type=movie&tmdb_id=1", "/api/poster/artwork?source=genre:action", "/api/tmdb/backdrops/refresh"} {
-		method := http.MethodGet
-		if strings.Contains(p, "refresh") {
-			method = http.MethodPost
-		}
+	for _, p := range []string{"/api/tmdb/search?type=movie&q=test", "/api/tmdb/title-posters?type=movie&tmdb_id=1", "/api/poster/artwork?source=genre:action"} {
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(method, p, nil))
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 when TMDB invalid for %s, got %d", p, rec.Code)
 		}
+	}
+	backdropRec := httptest.NewRecorder()
+	mux.ServeHTTP(backdropRec, httptest.NewRequest(http.MethodPost, "/api/tmdb/backdrops/refresh", nil))
+	if backdropRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 MDBList fallback on POST /api/tmdb/backdrops/refresh when TMDB invalid, got %d: %s", backdropRec.Code, backdropRec.Body.String())
 	}
 
 	// 3. Clearing TMDB key via omitted key in Silo ApplyConfigEntries immediately clears TMDB key + all TMDB memory & disk caches.
@@ -3167,7 +3174,7 @@ func TestPerKeyConfigClearingAndCredentialValidationRegistry(t *testing.T) {
 	if err := json.Unmarshal(stRec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("decode /api/state failed: %v", err)
 	}
-	if len(st.Credentials) != 3 || st.CredentialsCheckedAt == "" || st.Credentials[1].Status != "not_configured" {
+	if len(st.Credentials) != 6 || st.CredentialsCheckedAt == "" || st.Credentials[1].Status != "not_configured" {
 		t.Fatalf("unexpected /api/state credentials: checkedAt=%q creds=%+v", st.CredentialsCheckedAt, st.Credentials)
 	}
 }

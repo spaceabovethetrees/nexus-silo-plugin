@@ -109,7 +109,7 @@ function buildHarness(pathname, options = {}) {
   };
 
   const mockState = {
-    plugin_version: "1.6.0-beta.5",
+    plugin_version: "1.7.0-beta.1",
     is_prerelease: true,
     has_tmdb_key: true,
     is_supporter: true,
@@ -254,6 +254,16 @@ function buildHarness(pathname, options = {}) {
           })
         };
       }
+      if (String(url).includes("api/backups")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            backups: [{ file: "nexus-backup-2026-12-05-060000.zip", created_at: "2026-12-05T05:00:00Z", trigger: "scheduled", trigger_label: "Scheduled 06:00", size_bytes: 20480 }],
+            retention_days: 14
+          })
+        };
+      }
       return { ok: true, status: 200, json: async () => ({ ok: true }) };
     },
   };
@@ -262,7 +272,7 @@ function buildHarness(pathname, options = {}) {
   for (const scriptFile of scriptPaths) {
     vm.runInContext(fs.readFileSync(scriptFile, "utf8"), sandbox, { filename: scriptFile });
   }
-  return { sandbox, elements, fetchedURLs };
+  return { sandbox, elements, fetchedURLs, evalCode: (code) => vm.runInContext(code, sandbox) };
 }
 
 (async function main() {
@@ -304,32 +314,50 @@ function buildHarness(pathname, options = {}) {
   assert.strictEqual(silo.sandbox.t("masterSettingsTitle"), enLocale.masterSettingsTitle);
   assert.strictEqual(silo.sandbox.t("notFetched"), enLocale.notFetched);
 
-  // 3. Verify Phase 3 3-block Settings, complete removal of Simulate/Dry-Run/Lab,
-  // 4-tab Nexus Talk UI (incl. History), balanced Frontpage STATUS, and Scheduler -> Statistics.
-  for (const deadId of ["dryRunTopbarPill", "swGeneralDebugSimulate", "automateSubTabLab", "betaDeleteModal", "histFilterLab", "masterTabDateTime", "masterTabUiLanguage"]) {
+  // 3. Verify v1.7.0 Settings structure, Nexus List rebrand, Interface TMDB card, 6 Providers, Statistics, Logs & Feedback.
+  for (const deadId of [
+    "dryRunTopbarPill", "swGeneralDebugSimulate", "automateSubTabLab", "betaDeleteModal", "histFilterLab",
+    "masterTabDateTime", "masterTabUiLanguage", "masterTabScheduler", "swGeneralDebugLogging",
+    "automateSubTabServers", "radarrEnabledChk", "sonarrEnabledChk", "auditExportModuleSelect"
+  ]) {
     assert.strictEqual(silo.elements.get(deadId), undefined, `Expected purged DOM element ${deadId} to be absent`);
   }
   for (const tabId of [
-    "masterTabGeneral", "masterTabInterface", "masterTabProviders", "masterTabScheduler",
-    "masterTabAutomate", "masterTabNexusTalk", "masterTabPoster",
+    "masterTabGeneral", "masterTabInterface", "masterTabProviders", "masterTabNexusList",
+    "masterTabAutomate", "masterTabNexusTalk", "masterTabPoster", "masterTabStatistics",
     "masterTabLogs", "masterTabGithub", "masterTabWhatsNew", "masterTabAbout"
   ]) {
-    assert(silo.elements.get(tabId), `Expected 3-block Settings tab ${tabId} to exist`);
+    assert(silo.elements.get(tabId), `Expected 12-section Settings tab ${tabId} to exist`);
   }
-  assert(silo.elements.get("providerSubTabStatus") && silo.elements.get("providerPaneStatus"), "Expected Providers -> Status default subtab");
-  assert(silo.elements.get("schedulerSubTabConfig") && silo.elements.get("schedulerSubTabStatistics"), "Expected Scheduler Config & Statistics subtabs");
-  assert(silo.elements.get("btnExportAudit24h") && silo.elements.get("btnExportAudit48h"), "Expected 24h & 48h audit export buttons");
+  assert(silo.elements.get("generalSubTabOverview") && silo.elements.get("generalSubTabBackup") && silo.elements.get("btnBackupNow"), "Expected General Overview & Backup controls");
+  assert(silo.elements.get("interfaceTmdbCard") && silo.elements.get("interfaceTmdbRequiredBadge"), "Expected Interface HD Backdrops & Ken Burns card");
+  assert(silo.elements.get("providerSubTabStatus") && silo.elements.get("providerPaneStatus") && silo.elements.get("providerSubTabRadarr") && silo.elements.get("providerSubTabSonarr"), "Expected 6-tab Providers section");
+  assert(silo.elements.get("swRadarrEnabled") && silo.elements.get("swSonarrEnabled"), "Expected Radarr & Sonarr ON/OFF switches in Providers");
+  assert(silo.elements.get("nlSubTabOverview") && silo.elements.get("nlSubTabMdblist"), "Expected Nexus List Overview & MDBList subtabs");
+  assert(silo.elements.get("automateSubTabConfig") && silo.elements.get("radarrConfigCardTitle") && silo.elements.get("sonarrConfigCardTitle"), "Expected Automate Config Radarr/Sonarr split");
+  assert(silo.elements.get("btnExportAudit24h") && silo.elements.get("btnExportAudit48h"), "Expected 24h & 48h audit export buttons in Statistics");
 
-  // Frontpage 2-row balanced STATUS card check (Nexus Sync + Nexus Talk top row, Nexus Automate bottom row).
+  // Frontpage 2-row balanced STATUS card check (Nexus List + Nexus Talk top row, Nexus Automate bottom row).
   silo.sandbox.renderFrontStatusSection();
-  assert(silo.elements.get("frontStatusSyncBox").innerHTML.includes("Nexus Sync"), "Expected Nexus Sync title on frontpage status");
+  assert(silo.elements.get("frontStatusSyncBox").innerHTML.includes("Nexus List"), "Expected Nexus List title on frontpage status");
+  assert(!silo.elements.get("frontStatusSyncBox").innerHTML.includes("Nexus Sync"), "Expected old Nexus Sync label absent from frontpage status");
   assert(silo.elements.get("frontStatusNexusTalkBox").innerHTML.includes("Inception"), "Expected Nexus Talk latest delivery on frontpage status");
   assert(silo.elements.get("frontStatusAutomateBox").innerHTML.includes("Nexus Automate"), "Expected Nexus Automate title on frontpage status");
   assert(silo.elements.get("btnFrontStatusStatistics").textContent.includes("Statistics"), "Expected Statistics quick-jump button on frontpage status");
 
   silo.sandbox.applyStaticTranslations();
+  assert.strictEqual(silo.elements.get("masterTabLogs").textContent, "Logs");
+  assert.strictEqual(silo.elements.get("masterTabGithub").textContent, "Feedback");
+  assert.strictEqual(silo.elements.get("masterTabNexusList").textContent, "Nexus List");
+
+  // Verify TMDB disabled indicator when TMDb key is absent
+  silo.evalCode('state.credentials = [{ id: "mdblist", status: "valid" }, { id: "silo", status: "valid" }, { id: "tmdb", status: "not_configured" }]; state.has_tmdb_key = false; populateTMDBSettingsUI();');
+  assert(silo.elements.get("interfaceTmdbCard").classList.contains("tmdb-section-disabled"), "Expected Interface TMDb card greyed out when key invalid/missing");
+  assert(!silo.elements.get("interfaceTmdbRequiredBadge").classList.contains("hidden"), "Expected TMDb API key required badge shown when key missing");
+
   silo.sandbox.renderNexusTalkPanel();
   assert(silo.elements.get("ntSubTabPresets").classList.contains("active"), "Presets tab should be default active");
+  assert(silo.elements.get("ntPresetsList").innerHTML.includes("Preset:"), "Expected Preset: badge prefix on preset card");
   assert(silo.elements.get("ntPresetsList").innerHTML.includes("/express"), "Expected /express badge on default preset card");
   assert(!silo.elements.get("ntPresetsList").innerHTML.includes("/justdownload"), "Expected /justdownload purged from preset card");
   assert(silo.elements.get("lblNtJustDownloadDefault").textContent.includes("/express"), "Expected /express Default Preset label");

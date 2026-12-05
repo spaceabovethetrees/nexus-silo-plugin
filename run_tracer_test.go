@@ -122,16 +122,16 @@ func TestDailyJSONLRotationRetentionAndLegacyMigration(t *testing.T) {
 	now := time.Now().UTC()
 	todayStr := now.Format("2006-01-02")
 	recentDayStr := now.AddDate(0, 0, -3).Format("2006-01-02")
-	expiredDayStr := now.AddDate(0, 0, -16).Format("2006-01-02")
+	expiredDayStr := now.AddDate(0, 0, -31).Format("2006-01-02")
 
 	if err := os.MkdirAll(app.logDir, 0o755); err != nil {
 		t.Fatalf("mkdir logDir failed: %v", err)
 	}
 
-	// Seed an expired (16-day-old) file and a valid (3-day-old) file.
+	// Seed an expired (31-day-old) file and a valid (3-day-old) file.
 	expiredFile := filepath.Join(app.logDir, "nexus-"+expiredDayStr+".jsonl")
 	recentFile := filepath.Join(app.logDir, "nexus-"+recentDayStr+".jsonl")
-	expiredLine, _ := json.Marshal(LogEntry{Timestamp: now.AddDate(0, 0, -16).Format(time.RFC3339), Level: "INFO", Category: "SYNC", Message: "Old expired"})
+	expiredLine, _ := json.Marshal(LogEntry{Timestamp: now.AddDate(0, 0, -31).Format(time.RFC3339), Level: "INFO", Category: "SYNC", Message: "Old expired"})
 	recentLine, _ := json.Marshal(LogEntry{Timestamp: now.AddDate(0, 0, -3).Format(time.RFC3339), Level: "INFO", Category: "SYNC", Message: "Recent retained"})
 	_ = os.WriteFile(expiredFile, append(expiredLine, '\n'), 0o600)
 	_ = os.WriteFile(recentFile, append(recentLine, '\n'), 0o600)
@@ -140,11 +140,11 @@ func TestDailyJSONLRotationRetentionAndLegacyMigration(t *testing.T) {
 	legacyLine, _ := json.Marshal(LogEntry{Timestamp: now.Format(time.RFC3339), Level: "INFO", Category: "SYSTEM", Message: "Migrated legacy entry"})
 	_ = os.WriteFile(app.logPath, append(legacyLine, '\n'), 0o600)
 
-	// Append new entry via writeLog, triggering migration + 14-day purge.
+	// Append new entry via writeLog, triggering migration + 30-day purge.
 	app.writeLog("INFO", "SYNC", "Fresh daily entry", "")
 
 	if _, err := os.Stat(expiredFile); !os.IsNotExist(err) {
-		t.Fatalf("expected 16-day-old log file %s to be purged, statErr=%v", expiredFile, err)
+		t.Fatalf("expected 31-day-old log file %s to be purged, statErr=%v", expiredFile, err)
 	}
 	if _, err := os.Stat(recentFile); err != nil {
 		t.Fatalf("expected 3-day-old log file %s to be retained: %v", recentFile, err)
@@ -423,17 +423,26 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`id="uiBackdropModeOff"`,
 		`id="btnUiRefreshBackdrop"`,
 		`id="uiBackdropActiveStatus"`,
+		`id="generalSubTabBackup"`,
+		`id="btnBackupNow"`,
+		`id="interfaceTmdbCard"`,
 		`id="masterTabProviders"`,
 		`id="masterPanelProviders"`,
 		`id="providersSubNav"`,
 		`id="providerSubTabStatus"`,
 		`id="providerPaneStatus"`,
+		`id="providerSubTabRadarr"`,
+		`id="providerSubTabSonarr"`,
 		`data-provider-tab="tmdb"`,
 		`id="providerPaneTmdb"`,
-		`id="masterTabScheduler"`,
-		`id="masterPanelScheduler"`,
-		`id="schedulerSubTabConfig"`,
-		`id="schedulerSubTabStatistics"`,
+		`id="masterTabNexusList"`,
+		`id="masterPanelNexusList"`,
+		`id="nlSubTabOverview"`,
+		`id="nlSubTabMdblist"`,
+		`id="automateSubTabConfig"`,
+		`id="automateConfigPane"`,
+		`id="masterTabStatistics"`,
+		`id="masterPanelStatistics"`,
 		`id="schedulerPaneStatistics"`,
 		`id="btnExportAudit24h"`,
 		`id="btnExportAudit48h"`,
@@ -458,8 +467,13 @@ func TestV150Beta2UIArchitectureAndSessionPreflight(t *testing.T) {
 		`id="masterTabDateTime"`,
 		`id="masterTabUiLanguage"`,
 		`id="masterTabStatus"`,
-		`id="masterTabStatistics"`,
-		`id="masterPanelStatistics"`,
+		`id="masterTabScheduler"`,
+		`id="masterPanelScheduler"`,
+		`id="schedulerSubTabConfig"`,
+		`id="schedulerSubTabStatistics"`,
+		`id="swGeneralDebugLogging"`,
+		`id="automateSubTabServers"`,
+		`id="auditExportModuleSelect"`,
 		`id="dryRunTopbarPill"`,
 		`id="swGeneralDebugSimulate"`,
 		`id="generalDebugSimulateBanner"`,
