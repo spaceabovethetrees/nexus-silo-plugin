@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.nexus",
-  "version": "1.7.0-beta.1",
+  "version": "1.7.0-beta.2",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
@@ -328,6 +328,14 @@
             "static_asset": false
           },
           {
+            "id": "automate-sabnzbd-test",
+            "method": "POST",
+            "path": "/api/automate/sabnzbd/test",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
             "id": "automate-rule-put",
             "method": "PUT",
             "path": "/api/automate/rule",
@@ -347,6 +355,30 @@
             "id": "automate-jobs-forecast-get",
             "method": "GET",
             "path": "/api/automate/jobs/forecast",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "automate-jobs-reorder-post",
+            "method": "POST",
+            "path": "/api/automate/jobs/reorder",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "automate-jobs-run-post",
+            "method": "POST",
+            "path": "/api/automate/jobs/run",
+            "access": "admin",
+            "navigable": false,
+            "static_asset": false
+          },
+          {
+            "id": "automate-quarantine-clear-post",
+            "method": "POST",
+            "path": "/api/automate/quarantine/clear",
             "access": "admin",
             "navigable": false,
             "static_asset": false
@@ -948,6 +980,14 @@
       "static_asset": false
     },
     {
+      "id": "automate-sabnzbd-test",
+      "method": "POST",
+      "path": "/api/automate/sabnzbd/test",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
       "id": "automate-rule-put",
       "method": "PUT",
       "path": "/api/automate/rule",
@@ -967,6 +1007,30 @@
       "id": "automate-jobs-forecast-get",
       "method": "GET",
       "path": "/api/automate/jobs/forecast",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-jobs-reorder-post",
+      "method": "POST",
+      "path": "/api/automate/jobs/reorder",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-jobs-run-post",
+      "method": "POST",
+      "path": "/api/automate/jobs/run",
+      "access": "admin",
+      "navigable": false,
+      "static_asset": false
+    },
+    {
+      "id": "automate-quarantine-clear-post",
+      "method": "POST",
+      "path": "/api/automate/quarantine/clear",
       "access": "admin",
       "navigable": false,
       "static_asset": false

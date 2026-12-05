@@ -601,6 +601,7 @@ func TestNexusTalkFlows_WatchlistJustDownloadPresetCustomProfileAndSofaControl(t
 	app.mu.Lock()
 	app.state.NexusTalk.DefaultPresetID = p2.ID
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	// 2. Share IMDb link -> sends preview card with [/download], [/express], [/watchlist]
 	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{
@@ -1135,6 +1136,7 @@ func TestNexusTalkPolishesPollTimeoutInteractiveCommandsAndSiloSync(t *testing.T
 	}
 
 	// 3. /status formats Quiet Hours in local HH:MM (never T...Z ISO) and /queue shows clean title/quality.
+	enableTestMockSABAndSonarr(app)
 	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{MessageID: 1, Chat: TelegramChat{ID: 2002, Type: "private"}, Text: "/status"})
 	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{MessageID: 2, Chat: TelegramChat{ID: 2002, Type: "private"}, Text: "/queue"})
 	app.handleIncomingTelegramMessage(ctx, &TelegramMessage{MessageID: 3, Chat: TelegramChat{ID: 2002, Type: "private"}, Text: "/run"})
@@ -1156,7 +1158,7 @@ func TestNexusTalkPolishesPollTimeoutInteractiveCommandsAndSiloSync(t *testing.T
 		switch {
 		case strings.Contains(txt, "Nexus Status"):
 			statusTxt = txt
-		case strings.Contains(txt, "Nexus Radarr Queue"):
+		case strings.Contains(txt, "Nexus Download Queue") || strings.Contains(txt, "Nexus Radarr Queue"):
 			queueTxt = txt
 		case strings.Contains(txt, "Run Automate List") || strings.Contains(txt, "Quiet Hours are active until"):
 			runTxt = txt

@@ -81,12 +81,12 @@ var nexusTalkMessagesEN = map[string]string{
 	"err_lookup_failed":     "⚠️ Could not resolve that link in Radarr/TMDb (%s).",
 	"err_no_pending":        "Send an IMDb, TMDb, Rotten Tomatoes, or Letterboxd link first (or try <code>/search title</code>).",
 	"prompt_search_title":   "🔍 What movie would you like to search for?",
-	"prompt_express":        "⚡ Paste a link or type a title to start an express download:",
+	"prompt_express":        "⚡ Send a movie link or title for instant Express download:",
 	"prompt_cancelled":      "✖️ Cancelled.",
 	"run_choose_list":       "⚡ <b>Run Automate List</b>\nTap a list below to start an immediate pass:",
 	"run_choose_list_quiet": "🌙 <b>Quiet Hours are active until %s</b> — scheduled runs are paused, or tap a list below to run manually now:",
 	"run_no_lists":          "⚠️ No active Automate lists are currently enabled.",
-	"help_text":             "🤖 <b>Nexus Talk Commands</b>\n• Paste any <b>IMDb</b>, <b>TMDb</b>, <b>Rotten Tomatoes</b>, or <b>Letterboxd</b> link to preview, download, or watchlist\n• <code>/search &lt;title&gt;</code> — Search movies by title\n• <code>/express &lt;link or title&gt;</code> — Instant download with default preset\n• <code>/status</code> — Nexus, Radarr &amp; active order overview\n• <code>/lists</code> — Synced MDBList collections\n• <code>/jobs</code> — Active jobs &amp; next schedule\n• <code>/recent</code> — Recent deliveries\n• <code>/queue</code> — Active Nexus Radarr queue\n• <code>/run</code> — Trigger an Automate list pass interactively\n• <code>/presets</code> — Configured download presets\n• Swipe-reply <code>keep</code> or <code>delete</code> on any delivered poster card",
+	"help_text":             "🤖 <b>Nexus Talk Commands</b>\n• Paste any <b>IMDb</b>, <b>TMDb</b>, <b>Rotten Tomatoes</b>, or <b>Letterboxd</b> link (or append <code>express</code>) to preview or instant-download\n• <code>/search &lt;title&gt;</code> — Search movies (up to 10 results) or <code>/search list &lt;title&gt;</code>\n• <code>/express &lt;link or title&gt;</code> — Instant download with default preset\n• <code>/status</code> — Nexus, Radarr &amp; active order overview\n• <code>/lists</code> — Synced MDBList collections\n• <code>/jobs</code> — Active jobs &amp; next schedule\n• <code>/recent</code> — Recent deliveries\n• <code>/queue</code> — Live Nexus downloads &amp; ⚡ Force priority\n• <code>/run</code> — Trigger an Automate list pass interactively\n• <code>/presets</code> — Configured download presets\n• Swipe-reply <code>keep</code> or <code>delete</code> on any delivered poster card",
 }
 
 func escapeTelegramHTML(s string) string {

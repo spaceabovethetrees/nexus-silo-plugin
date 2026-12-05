@@ -160,8 +160,11 @@ type App struct {
 	arrProbeRunMu         sync.Mutex
 	radarrProbe           *ArrServerProbeResult
 	sonarrProbe           *ArrServerProbeResult
+	sabnzbdProbe          *SABnzbdProbeResult
 	radarrProbeAttempted  bool
 	sonarrProbeAttempted  bool
+	sabnzbdProbeAttempted bool
+	failSafeMu            sync.Mutex
 	pluginVersionOverride string
 	posterBackfillRunning bool
 	discoverIndex         *DiscoverIndex
@@ -191,6 +194,7 @@ type App struct {
 	backupStartOnce       sync.Once
 	backupWakeCh          chan struct{}
 	backupStopCh          chan struct{}
+	nowFn                 func() time.Time
 }
 
 func (a *App) ensureLifecycleInit() {

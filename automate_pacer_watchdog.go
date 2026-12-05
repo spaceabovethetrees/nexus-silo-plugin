@@ -195,8 +195,8 @@ func computeAdaptivePacerGapInTZ(nowUTC time.Time, cfg AutomateGlobalConfig, rem
 	if gap < 5*time.Minute {
 		gap = 5 * time.Minute
 	}
-	if gap > 120*time.Minute {
-		gap = 120 * time.Minute
+	if gap > 360*time.Minute {
+		gap = 360 * time.Minute
 	}
 	return gap
 }
@@ -224,11 +224,11 @@ func (a *App) computeListEngagementScoreLocked(rule *ListSyncRule, now time.Time
 	}
 
 	todayUTC := now.UTC().Truncate(24 * time.Hour)
-	var watched24h, watched7d, watched30d, watchedAll int
+	var watched24h, watched7d, watched30d, watchedAll, delivRecent int
 	watchedAll += a.state.AutomateStats.ArchiveListAllTime[listID].WatchedCount
 	for dayKey, byList := range a.state.AutomateStats.DailyByList {
 		cnt, ok := byList[listID]
-		if !ok || cnt.WatchedCount <= 0 {
+		if !ok {
 			continue
 		}
 		t, err := time.Parse("2006-01-02", dayKey)
@@ -236,6 +236,12 @@ func (a *App) computeListEngagementScoreLocked(rule *ListSyncRule, now time.Time
 			continue
 		}
 		daysDiff := int(todayUTC.Sub(t.UTC()).Hours() / 24)
+		if daysDiff >= 0 && daysDiff < 14 {
+			delivRecent += cnt.DeliveredCount
+		}
+		if cnt.WatchedCount <= 0 {
+			continue
+		}
 		watchedAll += cnt.WatchedCount
 		if daysDiff >= 0 && daysDiff < 30 {
 			watched30d += cnt.WatchedCount
@@ -250,6 +256,10 @@ func (a *App) computeListEngagementScoreLocked(rule *ListSyncRule, now time.Time
 	score = watched24h*100 + watched7d*25 + watched30d*5 + watchedAll + pendingCleanupCount*40
 	if rule.AutomateDeleteWatched {
 		score += 10
+	}
+	// Lists with >=3 delivered titles and zero watched titles over 30d drift lower in daily priority.
+	if watched30d == 0 && delivRecent >= 3 {
+		score -= 30
 	}
 	return score, pendingCleanupCount
 }
@@ -374,6 +384,19 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 		a.mu.Unlock()
 		return
 	}
+	a.mu.Unlock()
+
+	// Gate pacer execution on all 3 required Automate providers (SABnzbd, Radarr, Sonarr).
+	if fs := a.EvaluateAndApplyFailSafe(ctx, "pacer_tick"); fs.Active {
+		return
+	}
+
+	a.mu.Lock()
+	cfg = normalizeAutomateGlobalConfig(a.state.AutomateConfig)
+	radarrCfg = a.state.Radarr
+	tzName = a.effectiveTimezoneLocked()
+	loc = resolveDateTimeLocation(tzName)
+	pacer = &a.state.AutomatePacer
 
 	if pacer.CurrentListID > 0 {
 		settleUntil, hasSettle := parseFlexTime(pacer.SettleDeadlineAt)
@@ -538,6 +561,11 @@ func (a *App) runPacerTick(ctx context.Context, now time.Time) {
 	}
 
 	sort.Slice(ready, func(i, j int) bool {
+		ui := ready[i].rule.AutomateUserPriorityRank
+		uj := ready[j].rule.AutomateUserPriorityRank
+		if ui != uj {
+			return ui > uj
+		}
 		if ready[i].carryOver != ready[j].carryOver {
 			return ready[i].carryOver
 		}
@@ -1021,7 +1049,7 @@ func (a *App) RunAutomateWatchdog(ctx context.Context, trigger string) (Watchdog
 		finMs := time.Now().UTC().UnixMilli()
 		status := "success"
 		tone := "ok"
-		hasAction := report.OrphansDeleted > 0 || report.LocksCleared > 0 || report.ReconciledCount > 0 || report.AdoptedCount > 0 || report.ReleasedCount > 0 || report.ReassignedCount > 0
+		hasAction := report.OrphansDeleted > 0 || report.LocksCleared > 0 || report.AdoptedCount > 0 || report.ReleasedCount > 0 || report.ReassignedCount > 0
 		if hasAction {
 			trace.Promote()
 			a.eventStore.EnqueueRunFinish(LedgerRun{
@@ -1446,6 +1474,7 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 		title       string
 		dailyLimit  int
 		priority    int
+		userRank    int
 		carryOver   bool
 		engagement  int
 		perTitleSec float64
@@ -1471,6 +1500,7 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 			title:       title,
 			dailyLimit:  dl,
 			priority:    normalizeAutomatePriority(r.AutomatePriority),
+			userRank:    r.AutomateUserPriorityRank,
 			carryOver:   a.state.PendingCarryOver[r.ListID],
 			engagement:  eng,
 			perTitleSec: a.blendedSecondsPerTitleLocked(r.ListID),
@@ -1479,18 +1509,87 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 		})
 	}
 
+	cutoff24h := now.UTC().Add(-24 * time.Hour)
+	var completed24h []AutomateJobCompletedItem
+	seenRunIDs := make(map[string]bool)
+	for _, rn := range a.state.RecentAutomateRuns {
+		if isMaintenanceRunTrigger(rn.Trigger) || rn.RunID == "" || seenRunIDs[rn.RunID] {
+			continue
+		}
+		if ts, okTS := parseFlexTime(rn.Timestamp); !okTS || ts.Before(cutoff24h) {
+			continue
+		}
+		seenRunIDs[rn.RunID] = true
+		ln := "Nexus Automate"
+		lid := 0
+		if len(rn.ListResults) == 1 {
+			lid = rn.ListResults[0].ListID
+			if strings.TrimSpace(rn.ListResults[0].ListName) != "" {
+				ln = rn.ListResults[0].ListName
+			}
+		} else if len(rn.ListResults) > 1 {
+			ln = fmt.Sprintf("%d lists", len(rn.ListResults))
+		}
+		st := "success"
+		if rn.Error != "" {
+			st = "failed"
+		} else if rn.TotalOrdered == 0 {
+			st = "skipped"
+		}
+		var durMs int64
+		if sTS, okS := parseFlexTime(rn.StartedAt); okS {
+			if eTS, okE := parseFlexTime(rn.EndedAt); okE && !eTS.Before(sTS) {
+				durMs = eTS.Sub(sTS).Milliseconds()
+			}
+		}
+		sum := strings.TrimSpace(rn.Notice)
+		if sum == "" && rn.TotalOrdered > 0 {
+			sum = fmt.Sprintf("Ordered %d movie(s)", rn.TotalOrdered)
+		} else if sum == "" && rn.Error != "" {
+			sum = rn.Error
+		}
+		completed24h = append(completed24h, AutomateJobCompletedItem{
+			RunID:        rn.RunID,
+			ListID:       lid,
+			ListName:     ln,
+			Trigger:      rn.Trigger,
+			Status:       st,
+			OrderedCount: rn.TotalOrdered,
+			Summary:      sum,
+			StartedAt:    rn.StartedAt,
+			FinishedAt:   rn.EndedAt,
+			DurationMs:   durMs,
+		})
+	}
+
+	var quarantined []AutomateQuarantineEntry
+	for _, qe := range a.state.AutomateQuarantine {
+		if exp, ok := parseFlexTime(qe.CooldownUntil); ok && !exp.After(now.UTC()) {
+			continue
+		}
+		quarantined = append(quarantined, qe)
+	}
+	sort.Slice(quarantined, func(i, j int) bool {
+		return quarantined[i].LastAttemptAt > quarantined[j].LastAttemptAt
+	})
+
 	forecast := AutomateJobForecast{
 		GeneratedAt:       now.UTC().Format(time.RFC3339),
 		TotalDemandPerDay: totalDemand,
 		GlobalDailyLimit:  globalLimit,
 		FairShareActive:   totalDemand > globalLimit && len(simLists) > 1,
 		Jobs:              []AutomateJobForecastItem{},
+		Completed24h:      completed24h,
+		Quarantined:       quarantined,
 	}
 	if len(simLists) == 0 {
 		return forecast
 	}
 
 	sort.Slice(simLists, func(i, j int) bool {
+		if simLists[i].userRank != simLists[j].userRank {
+			return simLists[i].userRank > simLists[j].userRank
+		}
 		if simLists[i].carryOver != simLists[j].carryOver {
 			return simLists[i].carryOver
 		}
@@ -1592,6 +1691,10 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 		if globalRem < estDl {
 			estDl = globalRem
 		}
+		// Spread large lists in spaced blocks (3..10 titles per pass) across active window.
+		if estDl > 10 && readyCount > 1 {
+			estDl = 10
+		}
 		if readyCount > 1 && demandReady > globalRem && globalRem > 0 {
 			fair := (globalRem*sl.priority + readyWeight - 1) / readyWeight
 			room := globalRem - (readyCount - 1)
@@ -1608,6 +1711,20 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 				estDl = fair
 			}
 		}
+
+		prioReason := "base_priority"
+		prioLabel := fmt.Sprintf("Base priority #%d", sl.priority)
+		if sl.userRank > 0 {
+			prioReason = "user_priority"
+			prioLabel = "User priority"
+		} else if sl.engagement > 10 {
+			prioReason = "watched_boost"
+			prioLabel = "Watched boost"
+		} else if sl.userRank < 0 {
+			prioReason = "user_priority"
+			prioLabel = "Lowered"
+		}
+		prioScore := float64(sl.userRank)*500.0 + float64(sl.priority)*200.0 + float64(sl.engagement)
 
 		estDurSec := float64(estDl) * sl.perTitleSec
 		reason := ""
@@ -1649,6 +1766,11 @@ func (a *App) buildAutomate48hForecastLocked(now time.Time) AutomateJobForecast 
 			PendingDeletions:     sl.pendingDel,
 			EstimatedDurationSec: estDurSec,
 			Reason:               reason,
+			DailyLimit:           sl.dailyLimit,
+			UserPriorityRank:     sl.userRank,
+			PriorityScore:        prioScore,
+			PriorityReason:       prioReason,
+			PriorityLabel:        prioLabel,
 		}
 		forecast.Jobs = append(forecast.Jobs, item)
 

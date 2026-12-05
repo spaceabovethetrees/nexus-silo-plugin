@@ -33,7 +33,36 @@ function switchAutomateSubTab(subTab) {
 }
 
 function renderAutomatePanel() {
+  renderFailSafeBanners();
   switchAutomateSubTab(activeAutomateSubTab);
+}
+
+function renderFailSafeBanners() {
+  const fs = (state && state.fail_safe) || {};
+  const active = Boolean(fs.active);
+  const missing = Array.isArray(fs.missing_providers) ? fs.missing_providers : [];
+  const unhealthy = Array.isArray(fs.unhealthy_providers) ? fs.unhealthy_providers : [];
+  const combined = [...missing, ...unhealthy];
+  const bodyMsg = fs.reason || (combined.length > 0
+    ? `${combined.join(", ")} must be enabled and healthy under Settings -> Providers.`
+    : t("failSafeDefaultBody"));
+
+  for (const [bannerId, titleId, textId, btnId] of [
+    ["automateFailSafeBanner", "automateFailSafeTitle", "automateFailSafeBody", "btnAutomateOpenProviders"],
+    ["ntFailSafeBanner", "ntFailSafeTitle", "ntFailSafeBody", "btnNtOpenProviders"]
+  ]) {
+    const el = document.getElementById(bannerId);
+    if (!el) continue;
+    el.classList.toggle("hidden", !active);
+    setTextById(titleId, t("failSafeBannerTitle"));
+    setTextById(textId, bodyMsg);
+    setTextById(btnId, t("failSafeOpenProvidersBtn"));
+  }
+}
+
+function openProvidersFromFailSafe() {
+  switchMasterTab("providers");
+  switchProviderSubTab("status");
 }
 
 function getEffectiveArrProbe(kind) {
@@ -713,6 +742,255 @@ function populateArrConfigUI() {
   }
 
   populateOverviewUI();
+  populateThreeTierPrioritySwitch();
+  renderFailSafeBanners();
+}
+
+let sabnzbdSaveTimer = null;
+let sabnzbdClearKeyFlag = false;
+let sabnzbdLiveProbe = null;
+let lastSentSabnzbdApiKey = "";
+
+function populateThreeTierPrioritySwitch() {
+  const on = state?.sabnzbd?.three_tier_priority !== false;
+  const sw = document.getElementById("swThreeTierPriority");
+  if (sw) {
+    sw.classList.toggle("on", on);
+    sw.setAttribute("aria-checked", String(on));
+  }
+}
+
+async function toggleThreeTierPriority() {
+  const sw = document.getElementById("swThreeTierPriority");
+  if (!sw) return;
+  const prev = sw.classList.contains("on");
+  const next = !prev;
+  sw.classList.toggle("on", next);
+  sw.setAttribute("aria-checked", String(next));
+  try {
+    const res = await apiFetch("api/automate/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sabnzbd: { three_tier_priority: next } })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (data?.sabnzbd) state.sabnzbd = data.sabnzbd;
+    populateThreeTierPrioritySwitch();
+    showSavedPill("masterSavedPill");
+  } catch (e) {
+    sw.classList.toggle("on", prev);
+    sw.setAttribute("aria-checked", String(prev));
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
+function populateSabnzbdConfigUI() {
+  const sab = (state && state.sabnzbd) || {};
+  sabnzbdClearKeyFlag = false;
+  const sw = document.getElementById("swSabnzbdEnabled");
+  if (sw) {
+    const on = Boolean(sab.enabled);
+    sw.classList.toggle("on", on);
+    sw.setAttribute("aria-checked", String(on));
+  }
+  const urlEl = document.getElementById("sabnzbdUrlInput");
+  const sslChk = document.getElementById("sabnzbdInsecureSslChk");
+  const keyIn = document.getElementById("sabnzbdApiKeyInput");
+  const clrBtn = document.getElementById("btnSabnzbdClearKey");
+  if (urlEl) urlEl.value = sab.url || "";
+  if (sslChk) sslChk.checked = Boolean(sab.allow_insecure_ssl);
+  if (keyIn) {
+    keyIn.value = "";
+    keyIn.placeholder = sab.has_api_key ? t("arrApiKeySavedPlaceholder") : t("arrApiKeyPlaceholder");
+  }
+  if (clrBtn) clrBtn.classList.toggle("hidden", !sab.has_api_key);
+  const probe = sabnzbdLiveProbe || state?.sabnzbd_status || sab.probe || null;
+  updateSabnzbdStatusDisplay(probe, probe && !probe.connected ? (probe.error || "") : "");
+}
+
+function updateSabnzbdStatusDisplay(probe, errorText = "") {
+  const badge = document.getElementById("sabnzbdConnBadge");
+  const detail = document.getElementById("sabnzbdTestDetail");
+  const sab = (state && state.sabnzbd) || {};
+  if (badge) {
+    badge.classList.remove("conn-ok", "conn-err");
+    if (errorText) {
+      badge.textContent = t("arrConnFailed");
+      badge.classList.add("conn-err");
+    } else if (probe && probe.connected) {
+      badge.textContent = `SABnzbd ${probe.version || ""} (${Number(probe.queue_count || 0)} queued)`.trim();
+      badge.classList.add("conn-ok");
+    } else if (sab.has_api_key && sab.url) {
+      badge.textContent = t("arrConnSaved");
+    } else {
+      badge.textContent = t("statusNotConfigured");
+    }
+  }
+  if (detail) {
+    detail.classList.remove("ok", "err");
+    if (errorText) {
+      detail.textContent = errorText;
+      detail.classList.add("err");
+    } else if (probe && probe.connected) {
+      detail.textContent = `v${probe.version || "?"} · ${Number(probe.queue_count || 0)} queued`;
+      detail.classList.add("ok");
+    } else {
+      detail.textContent = "";
+    }
+  }
+}
+
+async function toggleSabnzbdEnabled() {
+  const sw = document.getElementById("swSabnzbdEnabled");
+  if (!sw) return;
+  const prev = sw.classList.contains("on");
+  const next = !prev;
+  sw.classList.toggle("on", next);
+  sw.setAttribute("aria-checked", String(next));
+  await saveSabnzbdConfig();
+}
+
+function clearSabnzbdApiKey() {
+  sabnzbdClearKeyFlag = true;
+  lastSentSabnzbdApiKey = "";
+  const keyIn = document.getElementById("sabnzbdApiKeyInput");
+  if (keyIn) {
+    keyIn.value = "";
+    keyIn.placeholder = t("arrApiKeyPlaceholder");
+  }
+  document.getElementById("btnSabnzbdClearKey")?.classList.add("hidden");
+  saveSabnzbdConfig();
+}
+
+function onSabnzbdControlChange() {
+  if (sabnzbdSaveTimer) {
+    clearTimeout(sabnzbdSaveTimer);
+    sabnzbdSaveTimer = null;
+  }
+  saveSabnzbdConfig();
+}
+
+function onSabnzbdTextInput() {
+  if (sabnzbdSaveTimer) clearTimeout(sabnzbdSaveTimer);
+  sabnzbdSaveTimer = setTimeout(() => {
+    sabnzbdSaveTimer = null;
+    const urlVal = (document.getElementById("sabnzbdUrlInput")?.value || "").trim();
+    if (!isValidArrURLDraft(urlVal)) return;
+    saveSabnzbdConfig();
+  }, 700);
+}
+
+function onSabnzbdApiKeyInput() {
+  const keyVal = (document.getElementById("sabnzbdApiKeyInput")?.value || "").trim();
+  if (!keyVal) return;
+  if (sabnzbdSaveTimer) clearTimeout(sabnzbdSaveTimer);
+  sabnzbdSaveTimer = setTimeout(() => {
+    sabnzbdSaveTimer = null;
+    if (keyVal === lastSentSabnzbdApiKey) return;
+    saveSabnzbdConfig();
+  }, 700);
+}
+
+function flushSabnzbdConfigSave() {
+  if (sabnzbdSaveTimer) {
+    clearTimeout(sabnzbdSaveTimer);
+    sabnzbdSaveTimer = null;
+  }
+  const sab = (state && state.sabnzbd) || {};
+  const urlVal = (document.getElementById("sabnzbdUrlInput")?.value || "").trim();
+  const keyVal = (document.getElementById("sabnzbdApiKeyInput")?.value || "").trim();
+  const urlChanged = isValidArrURLDraft(urlVal) && urlVal !== String(sab.url || "").trim();
+  const keyChanged = Boolean(keyVal) && keyVal !== lastSentSabnzbdApiKey;
+  if (urlChanged || keyChanged) {
+    saveSabnzbdConfig();
+  }
+}
+
+async function saveSabnzbdConfig() {
+  try {
+    const urlEl = document.getElementById("sabnzbdUrlInput");
+    const sslEl = document.getElementById("sabnzbdInsecureSslChk");
+    const keyEl = document.getElementById("sabnzbdApiKeyInput");
+    const swEl = document.getElementById("swSabnzbdEnabled");
+    const urlStr = (urlEl?.value || "").trim();
+    if (!isValidArrURLDraft(urlStr)) return;
+    const patch = {
+      enabled: Boolean(swEl?.classList.contains("on")),
+      url: urlStr,
+      allow_insecure_ssl: Boolean(sslEl?.checked),
+      clear_api_key: Boolean(sabnzbdClearKeyFlag)
+    };
+    const typedKey = (keyEl?.value || "").trim();
+    if (typedKey) {
+      patch.api_key = typedKey;
+      patch.clear_api_key = false;
+      lastSentSabnzbdApiKey = typedKey;
+    }
+    const res = await apiFetch("api/automate/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sabnzbd: patch })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (data?.sabnzbd) {
+      state.sabnzbd = data.sabnzbd;
+      sabnzbdLiveProbe = data.sabnzbd_status || data.sabnzbd.probe || null;
+    }
+    if (data?.fail_safe) state.fail_safe = data.fail_safe;
+    sabnzbdClearKeyFlag = false;
+    document.getElementById("btnSabnzbdClearKey")?.classList.toggle("hidden", !Boolean(state?.sabnzbd?.has_api_key));
+    updateSabnzbdStatusDisplay(sabnzbdLiveProbe, sabnzbdLiveProbe && !sabnzbdLiveProbe.connected ? (sabnzbdLiveProbe.error || "") : "");
+    renderFailSafeBanners();
+    showSavedPill("masterSavedPill");
+  } catch (e) {
+    updateSabnzbdStatusDisplay(null, e.message || t("requestFailed"));
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
+async function testSabnzbdConnection() {
+  const btn = document.getElementById("btnSabnzbdTest");
+  const detail = document.getElementById("sabnzbdTestDetail");
+  const urlEl = document.getElementById("sabnzbdUrlInput");
+  const sslEl = document.getElementById("sabnzbdInsecureSslChk");
+  const keyEl = document.getElementById("sabnzbdApiKeyInput");
+  if (btn) btn.disabled = true;
+  if (detail) {
+    detail.classList.remove("ok", "err");
+    detail.innerHTML = `${spinnerHTML()} ${escapeHtml(t("arrTesting"))}`;
+  }
+  try {
+    const payload = {
+      url: (urlEl?.value || "").trim(),
+      allow_insecure_ssl: Boolean(sslEl?.checked),
+      api_key: (keyEl?.value || "").trim(),
+      clear_api_key: Boolean(sabnzbdClearKeyFlag)
+    };
+    const res = await apiFetch("api/automate/sabnzbd/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const rawText = await res.text();
+    let data = null;
+    try { data = JSON.parse(rawText); } catch (_) {}
+    if (data?.normalized_url && urlEl) urlEl.value = data.normalized_url;
+    if (!res.ok || !data || !data.ok) {
+      const errMsg = data?.probe?.error || rawText || t("requestFailed");
+      sabnzbdLiveProbe = data?.probe || null;
+      updateSabnzbdStatusDisplay(null, errMsg);
+      return;
+    }
+    sabnzbdLiveProbe = data.probe;
+    state.sabnzbd_status = data.probe;
+    updateSabnzbdStatusDisplay(data.probe, "");
+  } catch (e) {
+    updateSabnzbdStatusDisplay(null, e.message || t("requestFailed"));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function autoResolveArrConfigProbes() {
@@ -1019,64 +1297,7 @@ function buildAutomateRootOptionsHTML(mediatype, selectedPath) {
 }
 
 function renderAutomateLastRunSummary() {
-  const box = document.getElementById("automateLastRunSummary");
-  if (!box) return;
-  const rawRun = state && state.last_automate_run;
-  const run = rawRun && rawRun.timestamp ? rawRun : null;
-  if (!run) {
-    box.innerHTML = `
-      <div class="automate-summary-head">
-        <span class="automate-summary-title">${escapeHtml(t("automateLastRunTitle"))}</span>
-      </div>
-      <div class="automate-summary-meta">${escapeHtml(t("automateLastRunNone"))}</div>
-    `;
-    return;
-  }
-
-  const modeText = t("automateModeLive");
-  const modeCls = "automate-mode-live";
-  const totalsText = t("automateSummaryTotals", { ordered: Number(run.total_ordered || 0), skipped: Number(run.total_skipped || 0) });
-
-  const listRows = Array.isArray(run.list_results) ? run.list_results.map(lr => {
-    const titlesHtml = Array.isArray(lr.ordered_titles) && lr.ordered_titles.length > 0
-      ? escapeHtml(lr.ordered_titles.join(", "))
-      : `<span class="automate-summary-skipped">${escapeHtml(t("automateSummaryNoTitles"))}</span>`;
-    const skipStr = t("automateSummarySkippedDetail", {
-      silo: Number(lr.skipped_in_silo || 0),
-      arr: Number(lr.skipped_in_arr || 0),
-      quota: Number(lr.skipped_quota || 0),
-      sonarr: Number(lr.skipped_sonarr || 0)
-    });
-    const errHtml = lr.error ? `<div class="automate-summary-err">${escapeHtml(lr.error)}</div>` : "";
-    return `
-      <div class="automate-summary-row">
-        <div class="automate-summary-row-top">
-          <strong>#${Number(lr.automate_id || 0)} · ${escapeHtml(lr.list_name || "")}</strong>
-          <span class="automate-summary-skipped">${escapeHtml(t("automateQuotaStatus", { used: Number(lr.quota_used_24h || 0), limit: Number(lr.daily_limit || 3) }))}</span>
-        </div>
-        <div class="automate-summary-titles">${titlesHtml}</div>
-        <div class="automate-summary-skipped">${escapeHtml(skipStr)}</div>
-        ${errHtml}
-      </div>
-    `;
-  }).join("") : "";
-
-  const errBanner = run.error ? `<div class="automate-summary-err">${escapeHtml(run.error)}</div>` : "";
-  const noticeBanner = (!run.error && run.notice) ? `<div class="automate-summary-notice">${escapeHtml(run.notice)}</div>` : "";
-
-  box.innerHTML = `
-    <div class="automate-summary-head">
-      <div class="automate-summary-title-row">
-        <span class="automate-summary-title">${escapeHtml(t("automateLastRunTitle"))}</span>
-        <span class="badge ${modeCls}">${escapeHtml(modeText)}</span>
-        <span class="automate-summary-meta">${escapeHtml(formatDateTime(run.timestamp))}</span>
-      </div>
-      <span class="automate-summary-meta">${escapeHtml(totalsText)}</span>
-    </div>
-    ${errBanner}
-    ${noticeBanner}
-    ${listRows ? `<div class="automate-summary-list">${listRows}</div>` : ""}
-  `;
+  // Removed from Automate -> Jobs in v1.7.0-beta.2; shown on Frontpage STATUS, History, and Statistics.
 }
 
 async function runAutomateNow() {
@@ -1282,9 +1503,17 @@ function formatOrderChipLabel(ord) {
   const yr = ord.year ? ` (${ord.year})` : "";
   const titleStr = `${ord.title || ""}${yr}`;
   let stBadge = st;
-  if (st === "downloading") {
-    const pct = Math.round(Number(ord.progress_pct || 0));
-    stBadge = ord.time_left ? `${pct}% (${ord.time_left})` : `${pct}%`;
+  if (st === "downloading" || st === "importing" || st === "indexing") {
+    if (ord.sabnzbd_stage) {
+      stBadge = ord.sabnzbd_stage;
+    } else if (st === "downloading") {
+      const pct = Math.round(Number(ord.progress_pct || 0));
+      stBadge = ord.time_left ? `${pct}% (${ord.time_left})` : `${pct}%`;
+    } else if (st === "importing") {
+      stBadge = t("automateChipImporting");
+    } else {
+      stBadge = t("automateChipIndexing");
+    }
   } else if (st === "complete_unmatched") {
     stBadge = t("automateChipUnmatched");
   } else if (st === "complete") {
@@ -1293,10 +1522,6 @@ function formatOrderChipLabel(ord) {
     stBadge = t("automateChipPendingDel");
   } else if (st === "searching" || st === "ordered") {
     stBadge = t("automateChipSearching");
-  } else if (st === "importing") {
-    stBadge = t("automateChipImporting");
-  } else if (st === "indexing") {
-    stBadge = t("automateChipIndexing");
   } else if (st === "unavailable") {
     stBadge = t("automateChipUnavailable");
   } else if (st === "failed") {
@@ -1453,7 +1678,24 @@ function stopAutomateLiveTimers() {
   syncUnifiedAutomatePolling();
 }
 
+let draggedJobListId = 0;
+
+function formatJobLocalScheduleLabel(isoStr) {
+  if (!isoStr) return "—";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  const now = new Date();
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const tom = new Date(now);
+  tom.setDate(tom.getDate() + 1);
+  const hhmm = d.toLocaleTimeString(currentLang || undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (sameDay(d, now)) return `${t("jobTodayPrefix")} ${hhmm}`;
+  if (sameDay(d, tom)) return `${t("jobTomorrowPrefix")} ${hhmm}`;
+  return `${d.toLocaleDateString(currentLang || undefined, { weekday: "short" })} ${hhmm}`;
+}
+
 function renderAutomateJobsTab() {
+  renderFailSafeBanners();
   const rules = state.rules || {};
   const activeRules = Object.values(rules)
     .filter(r => r && r.automate_enabled)
@@ -1471,46 +1713,42 @@ function renderAutomateJobsTab() {
   const forecast = state?.automate_job_forecast || {};
   const jobs = Array.isArray(forecast.jobs) ? forecast.jobs : [];
   const nextJob = forecast.next_job || jobs[0] || null;
-  const heroTitleEl = document.getElementById("automateNextJobTitle");
-  const heroSubEl = document.getElementById("automateNextJobSub");
   const nextRunEl = document.getElementById("automateNextRunInfo");
   const pacer = state?.automate_pacer || {};
-
-  if (heroTitleEl) {
-    heroTitleEl.textContent = nextJob
-      ? `${t("automateNextJobLbl")} ${nextJob.list_id ? `#${nextJob.automate_id || nextJob.list_id} · ` : ""}${nextJob.list_name || "Automate"}`
-      : t("automateNextJobTitle");
-  }
-  if (heroSubEl) {
-    if (nextJob) {
-      const reasonTxt = nextJob.reason ? ` · ${nextJob.reason}` : "";
-      const estDL = Number(nextJob.estimated_downloads ?? nextJob.planned_orders ?? 0);
-      const qtyTxt = estDL > 0
-        ? t("automateJobPlannedQty", { count: estDL })
-        : t("automateJobPlannedCheck");
-      heroSubEl.textContent = `${qtyTxt}${reasonTxt}`;
-    } else {
-      heroSubEl.textContent = t("automateJobsQueueEmpty");
-    }
-  }
+  const schedAt = nextJob?.scheduled_at || pacer.next_list_eligible_at;
   if (nextRunEl) {
-    const schedAt = nextJob?.scheduled_at || pacer.next_list_eligible_at;
-    if (schedAt) {
-      nextRunEl.textContent = `${t("automateNextRunLbl")} ${formatDateTime(schedAt)}`;
-    } else {
-      nextRunEl.textContent = t("automateNextRunPending");
-    }
+    nextRunEl.textContent = schedAt
+      ? `${t("automateNextRunLbl")} ${formatJobLocalScheduleLabel(schedAt)}`
+      : t("automateNextRunPending");
   }
 
+  const quietActive = Boolean(state?.automate_quiet_hours_active);
+  const failSafeActive = Boolean(state?.fail_safe?.active);
   const runBtn = document.getElementById("btnRunAutomateNow");
   if (runBtn) {
     const hasConfigured = activeRules.some(r => r && r.automate_configured);
-    runBtn.disabled = automateRunInFlight || !hasConfigured;
+    runBtn.disabled = automateRunInFlight || !hasConfigured || quietActive || failSafeActive;
     runBtn.innerHTML = automateRunInFlight
       ? `${spinnerHTML()} ${escapeHtml(t("automateRunning"))}`
-      : escapeHtml(t("automateRunNowBtn"));
+      : escapeHtml(t("automateRunAllBtn"));
   }
 
+  // Section 1: Running Now banner (only visible while actively executing)
+  const runningBanner = document.getElementById("automateJobsRunningBanner");
+  if (runningBanner) {
+    const jobRunning = Boolean(state?.job?.running && state?.job?.kind === "automate");
+    const curListId = Number(pacer.current_list_id || 0);
+    if (jobRunning || curListId > 0) {
+      const detailTxt = (state?.job?.detail || (curListId > 0 ? `Running list #${curListId}…` : t("automateRunning")));
+      runningBanner.classList.remove("hidden");
+      runningBanner.innerHTML = `<span>${spinnerHTML()} <strong>${escapeHtml(t("automateRunningNowLabel"))}</strong> ${escapeHtml(detailTxt)}</span>`;
+    } else {
+      runningBanner.classList.add("hidden");
+      runningBanner.innerHTML = "";
+    }
+  }
+
+  // Section 2: 48-Hour Schedule Queue (Drag & Drop)
   const queueEl = document.getElementById("automateJobsForecastList");
   if (queueEl) {
     if (jobs.length === 0) {
@@ -1519,28 +1757,29 @@ function renderAutomateJobsTab() {
       queueEl.innerHTML = jobs.map((job, idx) => {
         const lid = Number(job.list_id || 0);
         const aid = Number(job.automate_id || lid || idx + 1);
-        const isQuiet = Boolean(job.deferred_by_quiet_hours) || String(job.reason || "").toLowerCase().includes("quiet");
         const qty = Number(job.estimated_downloads ?? job.planned_orders ?? 0);
-        const durSec = Number(job.estimated_duration_sec ?? job.estimated_duration_seconds ?? 0);
-        const durFmt = durSec > 0 ? formatCompactDurationSec(durSec) : "~1m";
-        const metaParts = [
-          qty > 0 ? t("automateJobPlannedQty", { count: qty }) : t("automateJobPlannedCheck"),
-          job.priority ? `${t("automatePriorityLbl")}: ${job.priority}` : "",
-          `${t("automateJobEstDurLbl")}: ${durFmt}`
-        ].filter(Boolean);
+        const prioReason = String(job.priority_reason || "base_priority");
+        const prioLabel = job.priority_label || (job.priority ? `Base priority #${job.priority}` : "");
+        const prioCls = prioReason === "user_priority" ? "is-user" : (prioReason === "watched_boost" ? "is-watched" : "");
         return `
-          <div class="automate-job-card ${isQuiet ? "quiet-deferred" : ""}">
+          <div class="automate-job-row" draggable="true" data-list-id="${lid}"
+               ondragstart="onJobRowDragStart(event, ${lid})"
+               ondragover="onJobRowDragOver(event)"
+               ondragleave="onJobRowDragLeave(event)"
+               ondrop="onJobRowDrop(event, ${lid})"
+               ondragend="onJobRowDragEnd(event)">
+            <span class="automate-job-drag-handle" title="${escapeHtml(t("automateDragToReorderHint"))}" aria-hidden="true">⋮⋮</span>
             <div class="automate-job-main">
               <div class="automate-job-title-row">
                 <span class="automate-id-pill">#${aid}</span>
-                <span>${escapeHtml(job.list_name || (lid ? `List #${lid}` : "Automate"))}</span>
-                ${job.carry_over ? `<span class="badge automate-carry-badge">${escapeHtml(t("automateCarryOverBadge"))}</span>` : ""}
-                ${isQuiet ? `<span class="badge automate-quiet-badge">${escapeHtml(t("automateJobQuietDeferred"))}</span>` : ""}
+                <strong>${escapeHtml(job.list_name || (lid ? `List #${lid}` : "Automate"))}</strong>
+                <span class="badge">${escapeHtml(formatJobLocalScheduleLabel(job.scheduled_at))}</span>
+                <span class="badge">${escapeHtml(t("jobBlockUpTo", { count: Math.max(1, qty) }))}</span>
+                ${prioLabel ? `<span class="badge job-priority-pill ${prioCls}">${escapeHtml(prioLabel)}</span>` : ""}
               </div>
-              <div class="automate-job-meta">${escapeHtml(metaParts.join(" · "))}${job.reason ? ` · ${escapeHtml(job.reason)}` : ""}</div>
             </div>
-            <div class="automate-job-timing">
-              <strong>${escapeHtml(formatDateTime(job.scheduled_at))}</strong>
+            <div class="automate-job-row-right">
+              <button type="button" class="sm" ${quietActive || failSafeActive || automateRunInFlight ? "disabled" : ""} onclick="runSingleAutomateJobNow(${lid})">${escapeHtml(t("automateRunNowBtn"))}</button>
             </div>
           </div>
         `;
@@ -1548,7 +1787,142 @@ function renderAutomateJobsTab() {
     }
   }
 
-  renderAutomateLastRunSummary();
+  // Section 3a: Completed Jobs (Last 24 Hours)
+  const completedEl = document.getElementById("automateJobsCompletedList");
+  const completedItems = Array.isArray(forecast.completed_24h) ? forecast.completed_24h : [];
+  if (completedEl) {
+    if (completedItems.length === 0) {
+      completedEl.innerHTML = `<div class="muted-empty-inline">${escapeHtml(t("automateJobsCompletedEmpty"))}</div>`;
+    } else {
+      completedEl.innerHTML = completedItems.map(item => `
+        <div class="automate-completed-row">
+          <span><strong>${escapeHtml(item.list_name || "Automate")}</strong> · ${escapeHtml(item.summary || `${item.ordered_count || 0} ordered`)}</span>
+          <span class="badge">${escapeHtml(formatDateTime(item.finished_at || item.started_at))}</span>
+        </div>
+      `).join("");
+    }
+  }
+
+  // Section 3b: Collapsible Quarantine & Cooldowns
+  const qItems = Array.isArray(forecast.quarantined) ? forecast.quarantined : [];
+  const qBadge = document.getElementById("automateJobsQuarantineBadge");
+  if (qBadge) qBadge.textContent = String(qItems.length);
+  const qListEl = document.getElementById("automateJobsQuarantineList");
+  if (qListEl) {
+    if (qItems.length === 0) {
+      qListEl.innerHTML = `<div class="muted-empty-inline">${escapeHtml(t("automateQuarantineEmpty"))}</div>`;
+    } else {
+      qListEl.innerHTML = qItems.map(q => `
+        <div class="automate-quarantine-row">
+          <span><strong>${escapeHtml(q.title || `TMDB #${q.tmdb_id}`)}</strong>${q.year ? ` (${q.year})` : ""} · ${escapeHtml(q.reason || "cooldown")} · ${escapeHtml(formatDateTime(q.cooldown_until))}</span>
+          <button type="button" class="sm" onclick="releaseQuarantineEntry(${Number(q.tmdb_id || 0)}, '${escapeHtml(q.media_type || "movie")}', false)">${escapeHtml(t("automateReleaseBtn"))}</button>
+        </div>
+      `).join("") + (qItems.length > 1 ? `<div><button type="button" class="sm" onclick="releaseQuarantineEntry(0, '', true)">${escapeHtml(t("automateReleaseAllBtn"))}</button></div>` : "");
+    }
+  }
+}
+
+function onJobRowDragStart(ev, listId) {
+  draggedJobListId = Number(listId || 0);
+  ev.currentTarget?.classList.add("dragging");
+  if (ev.dataTransfer) {
+    ev.dataTransfer.effectAllowed = "move";
+    ev.dataTransfer.setData("text/plain", String(draggedJobListId));
+  }
+}
+
+function onJobRowDragOver(ev) {
+  ev.preventDefault();
+  if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+  ev.currentTarget?.classList.add("drag-over");
+}
+
+function onJobRowDragLeave(ev) {
+  ev.currentTarget?.classList.remove("drag-over");
+}
+
+function onJobRowDragEnd(ev) {
+  ev.currentTarget?.classList.remove("dragging");
+  document.querySelectorAll(".automate-job-row.drag-over").forEach(n => n.classList.remove("drag-over"));
+  draggedJobListId = 0;
+}
+
+async function onJobRowDrop(ev, targetListId) {
+  ev.preventDefault();
+  ev.currentTarget?.classList.remove("drag-over");
+  const srcId = draggedJobListId || Number(ev.dataTransfer?.getData("text/plain") || 0);
+  const dstId = Number(targetListId || 0);
+  draggedJobListId = 0;
+  if (!srcId || !dstId || srcId === dstId) return;
+
+  const jobs = Array.isArray(state?.automate_job_forecast?.jobs) ? state.automate_job_forecast.jobs : [];
+  const seen = new Set();
+  const uniqueIds = [];
+  for (const j of jobs) {
+    const id = Number(j.list_id || 0);
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      uniqueIds.push(id);
+    }
+  }
+  const fromIdx = uniqueIds.indexOf(srcId);
+  const toIdx = uniqueIds.indexOf(dstId);
+  if (fromIdx < 0 || toIdx < 0) return;
+  uniqueIds.splice(fromIdx, 1);
+  uniqueIds.splice(toIdx, 0, srcId);
+
+  try {
+    const res = await apiFetch("api/automate/jobs/reorder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ordered_list_ids: uniqueIds })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (data?.automate_job_forecast) state.automate_job_forecast = data.automate_job_forecast;
+    if (data?.next_run_at && state?.automate_pacer) state.automate_pacer.next_list_eligible_at = data.next_run_at;
+    renderAutomateJobsTab();
+    showSavedPill("masterSavedPill");
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
+async function runSingleAutomateJobNow(listId) {
+  if (!listId) return;
+  try {
+    setActionStatus(`${t("automateRunning")} (#${listId})`, "", true);
+    const res = await apiFetch("api/automate/jobs/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ list_id: Number(listId) })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (data?.automate_job_forecast) state.automate_job_forecast = data.automate_job_forecast;
+    await loadState(false, { skipJobPollKick: true });
+    renderAutomateJobsTab();
+    setActionStatus(`✓ ${t("automateRunSuccess", { count: Number(data?.result?.ordered_count || 0) })}`, "ok", false);
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
+}
+
+async function releaseQuarantineEntry(tmdbId, mediaType, all) {
+  try {
+    const res = await apiFetch("api/automate/quarantine/clear", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tmdb_id: Number(tmdbId || 0), media_type: mediaType || "movie", all: Boolean(all) })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (data?.automate_job_forecast) state.automate_job_forecast = data.automate_job_forecast;
+    renderAutomateJobsTab();
+    showSavedPill("masterSavedPill");
+  } catch (e) {
+    setActionStatus(e.message || t("requestFailed"), "err", false);
+  }
 }
 
 function renderAutomateListsTab() {
@@ -1908,6 +2282,8 @@ function getHistoryBadgeSpec(kind) {
     deleted: ["hist-badge-cleanup", t("automateHistKindDeleted")],
     watchdog: ["hist-badge-cleanup", t("automateHistKindWatchdog")],
     watchdog_summary: ["hist-badge-cleanup", t("automateHistKindWatchdog")],
+    backup: ["hist-badge-job", t("generalSubTabBackup")],
+    failsafe: ["hist-badge-error", "Fail-Safe"],
     command: ["hist-badge-job", t("ntHistFilterCommands")],
     rejected: ["hist-badge-error", t("histKindRejected")],
     quiet_hours: ["hist-badge-system", t("automateHistKindQuietHours")],

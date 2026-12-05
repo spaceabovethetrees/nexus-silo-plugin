@@ -3053,23 +3053,24 @@ func TestPerKeyConfigClearingAndCredentialValidationRegistry(t *testing.T) {
 	if err := json.Unmarshal(valRec.Body.Bytes(), &valPayload); err != nil {
 		t.Fatalf("decode validate payload failed: %v", err)
 	}
-	if !valPayload.OK || !valPayload.RequiredValid || !valPayload.TMDBValid || len(valPayload.Credentials) != 6 || valPayload.CredentialsCheckedAt == "" {
+	if !valPayload.OK || !valPayload.RequiredValid || !valPayload.TMDBValid || len(valPayload.Credentials) != 7 || valPayload.CredentialsCheckedAt == "" {
 		t.Fatalf("unexpected validate payload: %+v", valPayload)
 	}
 	if valPayload.Credentials[0].ID != "mdblist" || valPayload.Credentials[0].Tier != "required" || valPayload.Credentials[0].Status != "valid" ||
 		valPayload.Credentials[1].ID != "silo" || valPayload.Credentials[1].Tier != "required" || valPayload.Credentials[1].Status != "valid" ||
-		valPayload.Credentials[2].ID != "tmdb" || valPayload.Credentials[2].Tier != "optional" || valPayload.Credentials[2].Status != "valid" {
+		valPayload.Credentials[2].ID != "sabnzbd" || valPayload.Credentials[2].Tier != "required" || valPayload.Credentials[2].Status != "not_configured" ||
+		valPayload.Credentials[3].ID != "tmdb" || valPayload.Credentials[3].Tier != "optional" || valPayload.Credentials[3].Status != "valid" {
 		t.Fatalf("unexpected ordered credential registry statuses: %+v", valPayload.Credentials)
 	}
 
 	// 2. Invalid TMDB key disables TMDB-only endpoints & purges TMDB caches, while backdrop refresh falls back smoothly to MDBList and required credentials stay valid.
 	validTMDB.Store(false)
 	creds, _ := app.ValidateAllCredentials(context.Background())
-	if creds[2].Status != "invalid" || creds[2].Valid || !creds[2].Configured {
-		t.Fatalf("expected tmdb status=invalid, got %+v", creds[2])
+	if creds[3].Status != "invalid" || creds[3].Valid || !creds[3].Configured {
+		t.Fatalf("expected tmdb status=invalid, got %+v", creds[3])
 	}
-	if strings.Contains(creds[2].ErrorDetail, "tmdb-secret-789") {
-		t.Fatalf("error_detail leaked secret key: %q", creds[2].ErrorDetail)
+	if strings.Contains(creds[3].ErrorDetail, "tmdb-secret-789") {
+		t.Fatalf("error_detail leaked secret key: %q", creds[3].ErrorDetail)
 	}
 	if app.isTMDBValid() {
 		t.Fatal("expected isTMDBValid() false when tmdb validation failed")
@@ -3174,7 +3175,7 @@ func TestPerKeyConfigClearingAndCredentialValidationRegistry(t *testing.T) {
 	if err := json.Unmarshal(stRec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("decode /api/state failed: %v", err)
 	}
-	if len(st.Credentials) != 6 || st.CredentialsCheckedAt == "" || st.Credentials[1].Status != "not_configured" {
+	if len(st.Credentials) != 7 || st.CredentialsCheckedAt == "" || st.Credentials[1].Status != "not_configured" {
 		t.Fatalf("unexpected /api/state credentials: checkedAt=%q creds=%+v", st.CredentialsCheckedAt, st.Credentials)
 	}
 }

@@ -382,7 +382,7 @@ function renderRequiredCredentialsGate() {
 
   if (listEl) {
     const creds = Array.isArray(state && state.credentials) ? state.credentials : [];
-    const reqs = creds.filter(c => c && c.tier === "required");
+    const reqs = creds.filter(c => c && (c.id === "mdblist" || c.id === "silo"));
     const rows = reqs.length > 0 ? reqs : [
       { id: "mdblist", name: "MDBList API Key", tier: "required", status: getCredentialStatus("mdblist") },
       { id: "silo", name: "Silo Server API Key", tier: "required", status: getCredentialStatus("silo") }
@@ -1156,6 +1156,7 @@ function renderFrontStatusSection() {
       talkCls = "is-running";
       const lead = pickPriorityBannerOrder(talkActiveOrders) || talkActiveOrders[0];
       const qualTxt = String(lead.quality_name || lead.quality_tier || "").trim();
+      const stageTxt = String(lead.sabnzbd_stage || lead.status_detail || lead.title || "Downloading").trim();
       const pct = ["downloading", "importing", "indexing"].includes(String(lead.status || "").toLowerCase())
         ? Math.max(0, Math.min(100, Number(lead.progress_pct || 0)))
         : null;
@@ -1167,7 +1168,7 @@ function renderFrontStatusSection() {
       talkBodyHTML = `
         <div class="front-nt-progress-wrap">
           <div class="front-nt-line">
-            <span class="front-sync-line is-running">${spinnerHTML()} <span>${escapeHtml((lead.status_detail || lead.title || "Downloading") + etaTxt)}</span></span>
+            <span class="front-sync-line is-running">${spinnerHTML()} <span>${escapeHtml(stageTxt + (lead.title && stageTxt !== lead.title ? ` — ${lead.title}` : "") + etaTxt)}</span></span>
             ${qualTxt ? `<span class="badge">${escapeHtml(qualTxt)}</span>` : ""}
           </div>
           ${progressBar}
@@ -1232,7 +1233,7 @@ function renderFrontStatusSection() {
     if (jobRunningAutomate || activeOrders.length > 0) {
       if (activeOrders.length > 0) {
         const bannerOrd = pickPriorityBannerOrder(activeOrders);
-        const statusMsg = bannerOrd ? (bannerOrd.status_detail || t("automateLiveStatusSearching")) : t("automateRunning");
+        const statusMsg = bannerOrd ? (bannerOrd.sabnzbd_stage ? `${bannerOrd.sabnzbd_stage} — ${bannerOrd.title || ""}` : (bannerOrd.status_detail || t("automateLiveStatusSearching"))) : t("automateRunning");
         const timeSuffix = (bannerOrd && bannerOrd.status === "downloading" && bannerOrd.time_left) ? ` · ${bannerOrd.time_left}` : "";
         const pct = (bannerOrd && ["downloading", "importing", "indexing"].includes(bannerOrd.status))
           ? Math.max(0, Math.min(100, Number(bannerOrd.progress_pct || 0)))

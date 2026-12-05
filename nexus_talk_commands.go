@@ -104,9 +104,21 @@ func (a *App) handleTelegramJobsCommand(ctx context.Context, chatID int64) {
 	if forecast.NextJob != nil {
 		when := forecast.NextJob.ScheduledAt
 		if ts, ok := parseFlexTime(forecast.NextJob.ScheduledAt); ok {
-			when = ts.In(tzLoc).Format("15:04")
+			localTS := ts.In(tzLoc)
+			nowLocal := now.In(tzLoc)
+			todayDay := nowLocal.Format("2006-01-02")
+			tomorrowDay := nowLocal.AddDate(0, 0, 1).Format("2006-01-02")
+			tsDay := localTS.Format("2006-01-02")
+			switch tsDay {
+			case todayDay:
+				when = "Today " + localTS.Format("15:04")
+			case tomorrowDay:
+				when = "Tomorrow " + localTS.Format("15:04")
+			default:
+				when = localTS.Format("Mon 15:04")
+			}
 		}
-		parts = append(parts, fmt.Sprintf("\n🗓 <b>Next Scheduled Job</b>\n• #%d <b>%s</b> at %s (~%d orders)", forecast.NextJob.AutomateID, escapeTelegramHTML(forecast.NextJob.ListName), escapeTelegramHTML(when), forecast.NextJob.EstimatedDownloads))
+		parts = append(parts, fmt.Sprintf("\n🗓 <b>Next Scheduled Job</b>\n• #%d <b>%s</b> (%s, ~%d orders)", forecast.NextJob.AutomateID, escapeTelegramHTML(forecast.NextJob.ListName), escapeTelegramHTML(when), forecast.NextJob.EstimatedDownloads))
 	}
 	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, strings.Join(parts, "\n"), false, false, nil)
 }
@@ -149,6 +161,7 @@ func (a *App) handleTelegramRecentCommand(ctx context.Context, chatID int64) {
 func (a *App) handleTelegramQueueCommand(ctx context.Context, chatID int64) {
 	a.mu.RLock()
 	radarrCfg := a.state.Radarr
+	sabCfg := a.state.SABnzbd
 	now := a.nowUTCLocked()
 	tzLoc := resolveDateTimeLocation(a.effectiveTimezoneLocked())
 	nexusOrdersByMovieID := make(map[int]AutomateOrderRecord)
@@ -170,8 +183,21 @@ func (a *App) handleTelegramQueueCommand(ctx context.Context, chatID int64) {
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "⚠️ Could not read Radarr queue: "+escapeTelegramHTML(err.Error()), false, false, nil)
 		return
 	}
+
+	sabByNzo := make(map[string]SABnzbdQueueSlot)
+	if sabCfg.Enabled && NormalizeSABnzbdURL(sabCfg.URL) != "" && strings.TrimSpace(sabCfg.APIKey) != "" {
+		if sabSlots, _, sabErr := a.FetchSABnzbdQueueAndHistory(ctx, sabCfg); sabErr == nil {
+			for _, slot := range sabSlots {
+				if key := strings.ToLower(strings.TrimSpace(slot.NzoID)); key != "" {
+					sabByNzo[key] = slot
+				}
+			}
+		}
+	}
+
 	// 100% Nexus-exclusive: only show queue items belonging to Nexus-managed orders.
 	var lines []string
+	var forceRows [][]TelegramInlineButton
 	for _, qi := range qItems {
 		ord, ok := nexusOrdersByMovieID[qi.MovieID]
 		if !ok {
@@ -191,21 +217,85 @@ func (a *App) handleTelegramQueueCommand(ctx context.Context, chatID int64) {
 		if qi.Size > 0 {
 			pct = 100.0 * (qi.Size - qi.SizeLeft) / qi.Size
 		}
+
+		nzoID := strings.TrimSpace(qi.DownloadID)
+		if nzoID == "" {
+			nzoID = strings.TrimSpace(ord.DownloadID)
+		}
+		slot, hasSlot := sabByNzo[strings.ToLower(nzoID)]
+
+		posTag := ""
+		prioTag := ""
+		stageIcon := "⬇️"
+		prioName := strings.TrimSpace(ord.SABnzbdPriority)
+		if hasSlot {
+			if slot.QueuePos > 0 {
+				posTag = fmt.Sprintf("#%d ", slot.QueuePos)
+			}
+			if strings.TrimSpace(slot.Priority) != "" {
+				prioName = strings.TrimSpace(slot.Priority)
+			}
+			if pct == 0 && slot.Percentage > 0 {
+				pct = slot.Percentage
+			}
+			stLow := strings.ToLower(strings.TrimSpace(slot.Status))
+			if stLow == "queued" {
+				stageIcon = "🕒"
+			} else if stLow == "paused" {
+				stageIcon = "⏸️"
+			} else if stLow == "extracting" || stLow == "repairing" || stLow == "verifying" || stLow == "moving" {
+				stageIcon = "⚙️"
+			}
+		}
+		if prioName == "" {
+			if ord.OwnerTag == NexusTalkTagLabel || ord.NexusTalkRequest {
+				prioName = "Normal"
+			} else {
+				prioName = "Low"
+			}
+		}
+		if strings.EqualFold(prioName, "Force") {
+			prioTag = " · ⚡ <b>Force</b>"
+		} else {
+			prioTag = fmt.Sprintf(" · <i>%s</i>", escapeTelegramHTML(prioName))
+		}
+
 		tl := ""
+		etaRaw := strings.TrimSpace(qi.TimeLeft)
+		if etaRaw == "" && hasSlot {
+			etaRaw = strings.TrimSpace(slot.TimeLeft)
+		}
 		if dlStart, okDL := parseFlexTime(ord.NexusTalkDownloadStartedAt); okDL {
-			if etaClock, okETA := ComputeOrderDeliveryETALocal(now, dlStart, pct, qi.TimeLeft, tzLoc); okETA {
+			if etaClock, okETA := ComputeOrderDeliveryETALocal(now, dlStart, pct, etaRaw, tzLoc); okETA {
 				tl = " · ETA " + escapeTelegramHTML(etaClock)
 			}
-		} else if rem := strings.TrimSpace(qi.TimeLeft); rem != "" {
-			tl = " · ETA " + escapeTelegramHTML(rem)
+		} else if etaRaw != "" {
+			tl = " · ETA " + escapeTelegramHTML(etaRaw)
 		}
-		lines = append(lines, fmt.Sprintf("• ⬇️ <b>%s</b>%s — %.0f%%%s", escapeTelegramHTML(displayTitle), qBadge, pct, tl))
+
+		lines = append(lines, fmt.Sprintf("• %s %s<b>%s</b>%s%s — %.0f%%%s", stageIcon, posTag, escapeTelegramHTML(displayTitle), qBadge, prioTag, pct, tl))
+		if nzoID != "" && !strings.EqualFold(prioName, "Force") {
+			shortTitle := ord.Title
+			if len([]rune(shortTitle)) > 22 {
+				shortTitle = string([]rune(shortTitle)[:21]) + "…"
+			}
+			if shortTitle == "" {
+				shortTitle = "Download"
+			}
+			forceRows = append(forceRows, []TelegramInlineButton{
+				{Text: "⚡ Force " + shortTitle, CallbackData: "nt:force:" + nzoID},
+			})
+		}
 	}
 	if len(lines) == 0 {
-		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "📥 No active Nexus downloads in Radarr queue.", false, false, nil)
+		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "📥 No active Nexus downloads in queue.", false, false, nil)
 		return
 	}
-	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "📥 <b>Nexus Radarr Queue</b>\n"+strings.Join(lines, "\n"), false, false, nil)
+	var markup *TelegramInlineKeyboardMarkup
+	if len(forceRows) > 0 {
+		markup = &TelegramInlineKeyboardMarkup{InlineKeyboard: forceRows}
+	}
+	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "📥 <b>Nexus Download Queue</b>\n"+strings.Join(lines, "\n"), false, false, markup)
 }
 
 func (a *App) handleTelegramPresetsCommand(ctx context.Context, chatID int64) {
@@ -223,7 +313,13 @@ func (a *App) handleTelegramPresetsCommand(ctx context.Context, chatID int64) {
 		if p.ID == defID {
 			defBadge = " ⭐ <i>(/express default)</i>"
 		}
-		lines = append(lines, fmt.Sprintf("%d. <b>%s</b> — %s%s", i+1, escapeTelegramHTML(p.Name), escapeTelegramHTML(p.RadarrProfileName), defBadge))
+		pName := strings.TrimSpace(p.Name)
+		profName := strings.TrimSpace(p.RadarrProfileName)
+		if profName == "" || strings.EqualFold(pName, profName) {
+			lines = append(lines, fmt.Sprintf("%d. <b>%s</b>%s", i+1, escapeTelegramHTML(pName), defBadge))
+		} else {
+			lines = append(lines, fmt.Sprintf("%d. <b>%s</b> — %s%s", i+1, escapeTelegramHTML(pName), escapeTelegramHTML(profName), defBadge))
+		}
 	}
 	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "🎛 <b>Download Presets</b>\n"+strings.Join(lines, "\n"), false, false, nil)
 }
@@ -282,6 +378,9 @@ func (a *App) handleTelegramInteractiveRunMenu(ctx context.Context, chatID int64
 	}
 	rows = append(rows, []TelegramInlineButton{
 		{Text: "⚡ Run All Active Lists", CallbackData: "nt:run:all"},
+	})
+	rows = append(rows, []TelegramInlineButton{
+		{Text: nexusTalkText("en", "btn_cancel"), CallbackData: "nt:prompt_cancel:run"},
 	})
 
 	header := nexusTalkText("en", "run_choose_list")

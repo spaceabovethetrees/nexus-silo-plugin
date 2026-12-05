@@ -12,11 +12,55 @@ import (
 
 // --- Incoming Update Routing & Interactive 2-Way Chat ---
 
+const nexusTalkPendingRequestTTL = 15 * time.Minute
+
 var (
 	pairingCommandRe  = regexp.MustCompile(`(?i)^(?:/start(?:@[A-Za-z0-9_]+)?|/pair(?:@[A-Za-z0-9_]+)?)\s+(\d{6})\b`)
 	bareSixDigitsRe   = regexp.MustCompile(`^\s*(\d{6})\s*$`)
 	runListCommandRe  = regexp.MustCompile(`(?i)^(?:/run(?:@[A-Za-z0-9_]+)?\s+#?(\d+)|run\s+list\s+#?(\d+))$`)
+	iosShareExpressRe = regexp.MustCompile(`(?i)(?:^|\s)/?express(?:\s|$|[!.,?])`)
 )
+
+func (a *App) checkTelegramFailSafeAndNotify(ctx context.Context, chatID int64) bool {
+	fs := a.EvaluateAndApplyFailSafe(ctx, "telegram_command")
+	if !fs.Active {
+		return false
+	}
+	var needs []string
+	needs = append(needs, fs.MissingProviders...)
+	needs = append(needs, fs.UnhealthyProviders...)
+	if len(needs) == 0 {
+		needs = []string{"SABnzbd", "Radarr", "Sonarr"}
+	}
+	msg := fmt.Sprintf(
+		"⚠️ <b>Nexus Talk is currently inactive</b>\n\nRequired provider(s) need attention under <b>Settings → Providers</b>:\n• <b>%s</b>\n\n%s",
+		escapeTelegramHTML(strings.Join(needs, ", ")),
+		escapeTelegramHTML(fs.Reason),
+	)
+	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, msg, false, false, nil)
+	return true
+}
+
+func (a *App) pruneExpiredPendingRequestsLocked(now time.Time) bool {
+	if len(a.state.NexusTalk.PendingRequests) == 0 {
+		return false
+	}
+	cutoff := now.UTC().Add(-nexusTalkPendingRequestTTL)
+	kept := make([]NexusTalkPendingRequest, 0, len(a.state.NexusTalk.PendingRequests))
+	changed := false
+	for _, req := range a.state.NexusTalk.PendingRequests {
+		ts, ok := parseFlexTime(req.CreatedAt)
+		if !ok || ts.UTC().Before(cutoff) {
+			changed = true
+			continue
+		}
+		kept = append(kept, req)
+	}
+	if changed {
+		a.state.NexusTalk.PendingRequests = kept
+	}
+	return changed
+}
 
 func (a *App) processTelegramUpdate(ctx context.Context, upd TelegramUpdate) {
 	if upd.MyChatMember != nil {
@@ -89,6 +133,10 @@ func (a *App) handleTelegramCallbackQuery(ctx context.Context, cq *TelegramCallb
 		a.mu.Unlock()
 		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "prompt_cancelled"), false, false, nil)
 	case "run":
+		if a.checkTelegramFailSafeAndNotify(ctx, chatID) {
+			_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Nexus Talk is currently inactive", false)
+			return
+		}
 		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Starting Automate pass…", false)
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
 		if target == "all" {
@@ -97,21 +145,87 @@ func (a *App) handleTelegramCallbackQuery(ctx context.Context, cq *TelegramCallb
 			lid, _ := strconv.Atoi(target)
 			a.handleTelegramRunListCommand(ctx, chatID, lid)
 		}
+	case "force":
+		if a.checkTelegramFailSafeAndNotify(ctx, chatID) {
+			_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Nexus Talk is currently inactive", false)
+			return
+		}
+		nzoID := strings.TrimSpace(strings.TrimPrefix(data, "nt:force:"))
+		a.mu.RLock()
+		sabCfg := a.state.SABnzbd
+		var matchedOrd *AutomateOrderRecord
+		for i := range a.state.AutomateOrders {
+			ord := a.state.AutomateOrders[i]
+			if isAutomateOrderActiveStatus(ord.Status) && strings.EqualFold(strings.TrimSpace(ord.DownloadID), nzoID) {
+				cp := ord
+				matchedOrd = &cp
+				break
+			}
+		}
+		a.mu.RUnlock()
+		if matchedOrd == nil || nzoID == "" {
+			_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "No matching active Nexus download", true)
+			return
+		}
+		if err := a.SetSABnzbdQueuePriority(ctx, sabCfg, nzoID, "force"); err != nil {
+			_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Failed updating SABnzbd priority", true)
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, "⚠️ Could not set Force priority: "+escapeTelegramHTML(err.Error()), false, false, nil)
+			return
+		}
+		a.mu.Lock()
+		for i := range a.state.AutomateOrders {
+			if strings.EqualFold(strings.TrimSpace(a.state.AutomateOrders[i].DownloadID), nzoID) {
+				a.state.AutomateOrders[i].SABnzbdPriority = "Force"
+			}
+		}
+		a.cacheEpoch++
+		a.mu.Unlock()
+		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "⚡ Priority set to Force", false)
+		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, fmt.Sprintf("⚡ Set <b>%s</b> to <b>Force</b> priority in SABnzbd.", escapeTelegramHTML(formatMovieTitleYear(matchedOrd.Title, matchedOrd.Year))), true, false, nil)
+	case "pick":
+		if len(parts) < 4 {
+			_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+			return
+		}
+		if a.checkTelegramFailSafeAndNotify(ctx, chatID) {
+			_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Nexus Talk is currently inactive", false)
+			return
+		}
+		idxNum, _ := strconv.Atoi(parts[3])
+		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+		a.handlePickSearchCandidate(ctx, chatID, msgID, target, idxNum, cq.ID, token)
 	case "wl":
+		if a.checkTelegramFailSafeAndNotify(ctx, chatID) {
+			_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Nexus Talk is currently inactive", false)
+			return
+		}
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
 		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Adding to Watchlist…", false)
 		a.executePendingAction(ctx, chatID, target, "watchlist", "")
 	case "jdl", "exp":
+		if a.checkTelegramFailSafeAndNotify(ctx, chatID) {
+			_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Nexus Talk is currently inactive", false)
+			return
+		}
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
 		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Starting express download…", false)
 		a.executePendingAction(ctx, chatID, target, "express", "")
 	case "dl":
+		if a.checkTelegramFailSafeAndNotify(ctx, chatID) {
+			_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Nexus Talk is currently inactive", false)
+			return
+		}
 		_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
 		_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "", false)
 		a.executePendingAction(ctx, chatID, target, "download", "")
 	case "preset":
 		if len(parts) < 4 {
 			_ = a.telegramEditMessageReplyMarkup(ctx, token, chatID, msgID, nil)
+			return
+		}
+		if a.checkTelegramFailSafeAndNotify(ctx, chatID) {
+			_ = a.telegramAnswerCallbackQuery(ctx, token, cq.ID, "Nexus Talk is currently inactive", false)
 			return
 		}
 		presetID := parts[3]
@@ -245,7 +359,13 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 		}
 	}
 
-	// 6. Deterministic bot commands & natural shortcuts.
+	// 6. Fail-Safe check before executing any command or shared link.
+	urlsInMsg := extractURLsFromMessage(msg)
+	if (strings.HasPrefix(cmdHead, "/") || len(urlsInMsg) > 0 || runListCommandRe.MatchString(text)) && a.checkTelegramFailSafeAndNotify(ctx, chatID) {
+		return
+	}
+
+	// Deterministic bot commands & natural shortcuts.
 	if m := runListCommandRe.FindStringSubmatch(text); len(m) >= 2 {
 		idStr := m[1]
 		if idStr == "" && len(m) >= 3 {
@@ -336,9 +456,11 @@ func (a *App) handleIncomingTelegramMessage(ctx context.Context, msg *TelegramMe
 			a.handleSearchTitleRequest(ctx, chatID, msg.MessageID, cmdArg, act)
 			return
 		}
-		if pending := a.findPendingRequestForChat(chatID, msg.ReplyToMessage); pending != nil {
-			a.executePendingAction(ctx, chatID, pending.ID, act, "")
-			return
+		if act != "express" || msg.ReplyToMessage != nil {
+			if pending := a.findPendingRequestForChat(chatID, msg.ReplyToMessage); pending != nil {
+				a.executePendingAction(ctx, chatID, pending.ID, act, "")
+				return
+			}
 		}
 		if act == "express" {
 			a.mu.Lock()
@@ -422,8 +544,11 @@ func (a *App) matchPresetByText(raw string) *NexusTalkPreset {
 }
 
 func (a *App) findPendingRequestForChat(chatID int64, replyTo *TelegramMessage) *NexusTalkPendingRequest {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pruneExpiredPendingRequestsLocked(a.nowUTCLocked()) {
+		_ = a.saveStateLocked()
+	}
 	reqs := a.state.NexusTalk.PendingRequests
 	if replyTo != nil {
 		for i := len(reqs) - 1; i >= 0; i-- {
@@ -443,6 +568,11 @@ func (a *App) findPendingRequestForChat(chatID int64, replyTo *TelegramMessage) 
 }
 
 func (a *App) savePendingRequestLocked(req NexusTalkPendingRequest) {
+	now := a.nowUTCLocked()
+	if strings.TrimSpace(req.CreatedAt) == "" {
+		req.CreatedAt = now.Format(time.RFC3339)
+	}
+	a.pruneExpiredPendingRequestsLocked(now)
 	kept := make([]NexusTalkPendingRequest, 0, len(a.state.NexusTalk.PendingRequests)+1)
 	for _, existing := range a.state.NexusTalk.PendingRequests {
 		if existing.ID == req.ID {
@@ -474,6 +604,9 @@ func (a *App) removePendingRequestLocked(reqID string) *NexusTalkPendingRequest 
 
 // handleIncomingShareURL resolves a shared URL, enriches metadata via Radarr/TMDb, and shows the preview card (or executes immediateAction).
 func (a *App) handleIncomingShareURL(ctx context.Context, chatID, replyMsgID int64, rawURL, rawText, immediateAction string) {
+	if immediateAction == "" && iosShareExpressRe.MatchString(rawText) {
+		immediateAction = "express"
+	}
 	reg := a.ensureShareRegistry()
 	ref, matched, err := reg.ResolveURL(ctx, rawURL, rawText)
 	if !matched {
@@ -506,24 +639,234 @@ func (a *App) handleIncomingShareURL(ctx context.Context, chatID, replyMsgID int
 }
 
 func (a *App) handleSearchTitleRequest(ctx context.Context, chatID, replyMsgID int64, query, immediateAction string) {
+	rawQ := strings.TrimSpace(query)
+	explicitList := false
+	lowQ := strings.ToLower(rawQ)
+	if strings.HasPrefix(lowQ, "list ") {
+		explicitList = true
+		rawQ = strings.TrimSpace(rawQ[5:])
+	}
+	parsedTitle, parsedYear := parseTitleAndYearFromText(rawQ)
+	cleanTitle := parsedTitle
+	if cleanTitle == "" {
+		cleanTitle = rawQ
+	}
+
+	candidates := a.searchMoviesForTelegram(ctx, rawQ)
+	if len(candidates) == 0 {
+		ref := &ResolvedMediaRef{
+			ProviderID:   "search",
+			ProviderName: "Nexus Search",
+			MediaType:    "movie",
+			Title:        cleanTitle,
+			Year:         parsedYear,
+		}
+		req := a.enrichResolvedMediaRef(ctx, ref)
+		if req.TMDBID == 0 && req.IMDBID == "" && req.Title == "" {
+			_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "err_lookup_failed", escapeTelegramHTML(rawQ)), false, false, nil)
+			return
+		}
+		req.ID = newNexusTalkShortID("req")
+		req.ChatID = chatID
+		req.CreatedAt = a.nowUTC().Format(time.RFC3339)
+		if immediateAction != "" {
+			a.mu.Lock()
+			a.savePendingRequestLocked(req)
+			_ = a.saveStateLocked()
+			a.mu.Unlock()
+			a.executePendingAction(ctx, chatID, req.ID, immediateAction, "")
+			return
+		}
+		a.sendMediaPreviewCard(ctx, chatID, replyMsgID, req)
+		return
+	}
+
+	if !explicitList {
+		if immediateAction == "express" && (parsedYear > 0 || len(candidates) == 1) {
+			chosen := candidates[0]
+			if parsedYear > 0 {
+				for _, c := range candidates {
+					if c.Year == parsedYear {
+						chosen = c
+						break
+					}
+				}
+			}
+			a.dispatchChosenSearchCandidate(ctx, chatID, replyMsgID, chosen, "express")
+			return
+		}
+		if len(candidates) == 1 {
+			a.dispatchChosenSearchCandidate(ctx, chatID, replyMsgID, candidates[0], immediateAction)
+			return
+		}
+	}
+
+	if len(candidates) > 10 {
+		candidates = candidates[:10]
+	}
+	mode := "search"
+	header := fmt.Sprintf("🔍 <b>Search results for \"%s\"</b>\nTap a number to open its card:", escapeTelegramHTML(rawQ))
+	if immediateAction == "express" {
+		mode = "express"
+		header = fmt.Sprintf("⚡ <b>Express results for \"%s\"</b>\nTap a number to download immediately:", escapeTelegramHTML(rawQ))
+	}
+
+	var lines []string
+	for i, c := range candidates {
+		ratingTxt := ""
+		if c.Rating > 0 {
+			ratingTxt = fmt.Sprintf(" · ★ %.1f", c.Rating)
+		}
+		libBadge := ""
+		if c.InSilo {
+			libBadge = " ✅ In Silo"
+		} else if c.InRadarr {
+			libBadge = " ⏳ In Radarr"
+		}
+		lines = append(lines, fmt.Sprintf("%d. <b>%s</b>%s%s", i+1, escapeTelegramHTML(formatMovieTitleYear(c.Title, c.Year)), ratingTxt, libBadge))
+	}
+
+	req := NexusTalkPendingRequest{
+		ID:         newNexusTalkShortID("req"),
+		ChatID:     chatID,
+		Step:       "choose_candidate",
+		ChoiceMode: mode,
+		Candidates: candidates,
+		MediaType:  "movie",
+		Title:      rawQ,
+		CreatedAt:  a.nowUTC().Format(time.RFC3339),
+	}
+	a.mu.Lock()
+	a.savePendingRequestLocked(req)
+	_ = a.saveStateLocked()
+	a.mu.Unlock()
+
+	var rows [][]TelegramInlineButton
+	var curRow []TelegramInlineButton
+	for i := range candidates {
+		curRow = append(curRow, TelegramInlineButton{
+			Text:         strconv.Itoa(i + 1),
+			CallbackData: fmt.Sprintf("nt:pick:%s:%d", req.ID, i+1),
+		})
+		if len(curRow) == 5 {
+			rows = append(rows, curRow)
+			curRow = nil
+		}
+	}
+	if len(curRow) > 0 {
+		rows = append(rows, curRow)
+	}
+	rows = append(rows, []TelegramInlineButton{
+		{Text: nexusTalkText("en", "btn_cancel"), CallbackData: "nt:cancel:" + req.ID},
+	})
+
+	_, _ = a.sendTelegramToChatOrAll(ctx, chatID, header+"\n\n"+strings.Join(lines, "\n"), false, false, &TelegramInlineKeyboardMarkup{InlineKeyboard: rows})
+}
+
+func (a *App) searchMoviesForTelegram(ctx context.Context, rawQuery string) []NexusTalkSearchCandidate {
+	a.mu.RLock()
+	radarrCfg := a.state.Radarr
+	hasSilo := strings.TrimSpace(a.state.SiloAPIKey) != ""
+	a.mu.RUnlock()
+
+	if NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
+		return nil
+	}
+	trace := a.StartRunTrace("NEXUS_TALK", "telegram_search_list")
+	list, err := a.lookupRadarrMoviesByTerm(ctx, trace, radarrCfg, strings.TrimSpace(rawQuery))
+	trace.Finish("Fetched Radarr search candidates", err)
+	if err != nil || len(list) == 0 {
+		return nil
+	}
+	if len(list) > 10 {
+		list = list[:10]
+	}
+	radIdx, _ := a.fetchRadarrMovieIndex(ctx, nil, radarrCfg)
+	var siloLk siloMovieCatalogLookup
+	if hasSilo {
+		siloLk, _ = a.buildSiloMovieCatalogLookup(ctx, nil)
+	}
+	out := make([]NexusTalkSearchCandidate, 0, len(list))
+	seenTMDB := make(map[int]bool, len(list))
+	for _, m := range list {
+		if m.TMDBID > 0 {
+			if seenTMDB[m.TMDBID] {
+				continue
+			}
+			seenTMDB[m.TMDBID] = true
+		}
+		cand := NexusTalkSearchCandidate{
+			TMDBID:    m.TMDBID,
+			IMDBID:    strings.TrimSpace(m.IMDBID),
+			Title:     strings.TrimSpace(m.Title),
+			Year:      m.Year,
+			Runtime:   m.Runtime,
+			Rating:    extractRatingFromRadarrLookup(&m),
+			PosterURL: extractPosterFromRadarrLookup(&m),
+		}
+		if existing, ok := radIdx[m.TMDBID]; ok {
+			cand.InRadarr = true
+			if existing.HasFile {
+				cand.InSilo = true
+			}
+		}
+		if hasSilo && !cand.InSilo {
+			if _, found := findMovieInSiloLookup(siloLk, cand.TMDBID, cand.IMDBID, cand.Title, cand.Year); found {
+				cand.InSilo = true
+			}
+		}
+		out = append(out, cand)
+	}
+	return out
+}
+
+func (a *App) handlePickSearchCandidate(ctx context.Context, chatID, msgID int64, reqID string, indexOneBased int, callbackID, token string) {
+	a.mu.Lock()
+	a.pruneExpiredPendingRequestsLocked(a.nowUTCLocked())
+	removed := a.removePendingRequestLocked(reqID)
+	_ = a.saveStateLocked()
+	a.mu.Unlock()
+
+	if removed == nil || indexOneBased < 1 || indexOneBased > len(removed.Candidates) {
+		_ = a.telegramAnswerCallbackQuery(ctx, token, callbackID, "Result expired — search again", true)
+		return
+	}
+	cand := removed.Candidates[indexOneBased-1]
+	if removed.ChoiceMode == "express" {
+		_ = a.telegramAnswerCallbackQuery(ctx, token, callbackID, "Starting express download…", false)
+		a.dispatchChosenSearchCandidate(ctx, chatID, msgID, cand, "express")
+		return
+	}
+	_ = a.telegramAnswerCallbackQuery(ctx, token, callbackID, cand.Title, false)
+	a.dispatchChosenSearchCandidate(ctx, chatID, msgID, cand, "")
+}
+
+func (a *App) dispatchChosenSearchCandidate(ctx context.Context, chatID, replyMsgID int64, cand NexusTalkSearchCandidate, immediateAction string) {
 	ref := &ResolvedMediaRef{
 		ProviderID:   "search",
 		ProviderName: "Nexus Search",
 		MediaType:    "movie",
-		Title:        strings.TrimSpace(query),
-	}
-	if t, y := parseTitleAndYearFromText(query); t != "" {
-		ref.Title = t
-		ref.Year = y
+		TMDBID:       cand.TMDBID,
+		IMDBID:       cand.IMDBID,
+		Title:        cand.Title,
+		Year:         cand.Year,
 	}
 	req := a.enrichResolvedMediaRef(ctx, ref)
-	if req.TMDBID == 0 && req.IMDBID == "" && req.Title == "" {
-		_, _ = a.sendTelegramToChatOrAll(ctx, chatID, nexusTalkText("en", "err_lookup_failed", escapeTelegramHTML(query)), false, false, nil)
-		return
+	if req.PosterURL == "" && cand.PosterURL != "" {
+		req.PosterURL = cand.PosterURL
+	}
+	if req.Rating == 0 && cand.Rating > 0 {
+		req.Rating = cand.Rating
+	}
+	if cand.InSilo {
+		req.InSilo = true
+	}
+	if cand.InRadarr {
+		req.InRadarr = true
 	}
 	req.ID = newNexusTalkShortID("req")
 	req.ChatID = chatID
-	req.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	req.CreatedAt = a.nowUTC().Format(time.RFC3339)
 
 	if immediateAction != "" {
 		a.mu.Lock()

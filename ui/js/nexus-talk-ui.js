@@ -578,6 +578,9 @@ function switchNexusTalkSubTab(tab) {
 }
 
 function renderNexusTalkPanel() {
+  if (typeof renderFailSafeBanners === "function") {
+    renderFailSafeBanners();
+  }
   switchNexusTalkSubTab(activeNexusTalkSubTab);
   const tg = (state && state.telegram) || {};
   const nt = (state && state.nexus_talk) || { presets: [], max_presets: 10, default_preset_id: "", notifications: {} };

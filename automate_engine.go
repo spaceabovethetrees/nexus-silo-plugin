@@ -89,10 +89,16 @@ func NormalizeAutomateMedia(raw, fallback string) string {
 }
 
 func (a *App) nowUTCLocked() time.Time {
+	if a != nil && a.nowFn != nil {
+		return a.nowFn().UTC()
+	}
 	return time.Now().UTC()
 }
 
 func (a *App) nowUTC() time.Time {
+	if a != nil && a.nowFn != nil {
+		return a.nowFn().UTC()
+	}
 	return time.Now().UTC()
 }
 
@@ -2261,6 +2267,14 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 		endUTC := a.nowUTC()
 		s.EndedAt = endUTC.Format(time.RFC3339)
 		a.mu.Lock()
+		a.recomputeAutomateRunSummaryStatsLocked(&s)
+		if strings.TrimSpace(s.Notice) == "" && strings.TrimSpace(s.Error) == "" && len(s.ListResults) > 0 {
+			if s.TotalOrdered > 0 {
+				s.Notice = fmt.Sprintf("Ordered %d movie(s) across %d list(s)", s.TotalOrdered, len(s.ListResults))
+			} else {
+				s.Notice = summarizeZeroOrderedReason(s.ListResults)
+			}
+		}
 		a.recordAutomateRunSummaryLocked(s, addToRecent)
 		a.cacheEpoch++
 		a.mu.Unlock()
@@ -2273,6 +2287,10 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 			} else if s.FailedCount > 0 || s.ReplacementsCount > 0 || s.UnmatchedCount > 0 {
 				st = "warnings"
 				tone = "warn"
+			}
+			runSummaryText := strings.TrimSpace(s.Notice)
+			if runSummaryText == "" && strings.TrimSpace(s.Error) != "" {
+				runSummaryText = strings.TrimSpace(s.Error)
 			}
 			a.eventStore.EnqueueRunFinish(LedgerRun{
 				RunID:          s.RunID,
@@ -2288,7 +2306,7 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 				SkippedCount:   s.TotalSkipped,
 				FailedCount:    s.FailedCount,
 				DeletedCount:   s.DeletedCount,
-				Summary:        s.Notice,
+				Summary:        runSummaryText,
 				ErrorDetail:    s.Error,
 				StartedAt:      now.UTC().UnixMilli(),
 				FinishedAt:     endUTC.UTC().UnixMilli(),
@@ -2302,6 +2320,16 @@ func (a *App) RunAutomateCycle(ctx context.Context, trigger string) (AutomateRun
 		saveSummary(summary, false)
 		trace.Finish("Automate cycle completed (0 active rules)", nil)
 		return summary, nil
+	}
+
+	if failSafe := a.EvaluateAndApplyFailSafe(ctx, "automate_cycle_"+trig); failSafe.Active {
+		err := fmt.Errorf("%s", failSafe.Reason)
+		summary.Error = err.Error()
+		summary.Notice = failSafe.Reason
+		trace.Warn("Automate cycle paused by Fail-Safe Inactive Mode", failSafe.Reason)
+		saveSummary(summary, true)
+		trace.Finish("Automate cycle paused (Fail-Safe Inactive Mode)", err)
+		return summary, err
 	}
 
 	if !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
@@ -2445,6 +2473,9 @@ func (a *App) runAutomateSingleList(ctx context.Context, listID int, trigger str
 	if a.isInQuietHours(now) {
 		return AutomateListRunResult{ListID: listID, SkipReason: "quiet_hours", SkipDetail: "Quiet Hours active"}, nil
 	}
+	if failSafe := a.EvaluateAndApplyFailSafe(ctx, "automate_single_"+trigger); failSafe.Active {
+		return AutomateListRunResult{ListID: listID, SkipReason: "fail_safe", SkipDetail: failSafe.Reason}, fmt.Errorf("%s", failSafe.Reason)
+	}
 
 	a.mu.RLock()
 	rulePtr := a.state.Rules[listID]
@@ -2585,6 +2616,16 @@ func (a *App) runAutomateSingleList(ctx context.Context, listID int, trigger str
 			st = "failed"
 			tone = "err"
 		}
+		singleSummary := fmt.Sprintf("Ordered %d movie(s) for %s", res.OrderedCount, res.ListName)
+		if res.OrderedCount == 0 {
+			if strings.TrimSpace(res.SkipDetail) != "" {
+				singleSummary = fmt.Sprintf("0 orders placed for %s: %s", res.ListName, res.SkipDetail)
+			} else if strings.TrimSpace(res.Error) != "" {
+				singleSummary = res.Error
+			} else {
+				singleSummary = fmt.Sprintf("Checked %s — no new eligible candidates", res.ListName)
+			}
+		}
 		a.eventStore.EnqueueRunFinish(LedgerRun{
 			RunID:        cycleID,
 			Module:       "nexus_automate",
@@ -2598,9 +2639,11 @@ func (a *App) runAutomateSingleList(ctx context.Context, listID int, trigger str
 			TotalLists:   1,
 			OrderedCount: res.OrderedCount,
 			SkippedCount: res.SkippedInSilo + res.SkippedInArr + res.SkippedQuota + res.SkippedSonarr + res.SkippedInvalid + res.SkippedUnreleased,
+			Summary:      singleSummary,
 			ErrorDetail:  res.Error,
 			StartedAt:    now.UTC().UnixMilli(),
 			FinishedAt:   endedAt.UTC().UnixMilli(),
+			DurationMs:   endedAt.UTC().Sub(now.UTC()).Milliseconds(),
 		})
 	}
 

@@ -651,6 +651,9 @@ type radarrQueueRecord struct {
 	ID                    int                        `json:"id"`
 	MovieID               int                        `json:"movieId"`
 	Title                 string                     `json:"title"`
+	DownloadID            string                     `json:"downloadId"`
+	DownloadClient        string                     `json:"downloadClient"`
+	Protocol              string                     `json:"protocol"`
 	Size                  float64                    `json:"size"`
 	SizeLeft              float64                    `json:"sizeleft"`
 	Status                string                     `json:"status"`

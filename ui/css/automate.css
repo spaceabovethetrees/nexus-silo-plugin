@@ -967,9 +967,188 @@ html.light .automate-beta-actions-left {
 .automate-history-table th {
   position: sticky;
   top: 0;
-  background: var(--secondary);
+  background: var(--card, #1c1c20);
   font-weight: 600;
-  z-index: 1;
+  z-index: 3;
+  box-shadow: 0 1px 0 var(--border);
+}
+
+.failsafe-panel-banner {
+  margin-bottom: 10px;
+}
+
+.sab-tier-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0 2px;
+}
+
+.sab-tier-label-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sab-tier-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.sab-info-tooltip-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  outline: none;
+}
+
+.sab-info-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #38bdf8;
+  font-size: 11px;
+  font-weight: 700;
+  font-style: italic;
+  cursor: help;
+}
+
+.sab-info-tooltip {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, 75vw);
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--card, #1c1c20);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 1.45;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.sab-info-tooltip-wrap:hover .sab-info-tooltip,
+.sab-info-tooltip-wrap:focus .sab-info-tooltip,
+.sab-info-tooltip-wrap:focus-within .sab-info-tooltip {
+  display: block;
+}
+
+.automate-running-now-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.08);
+  font-size: 12.5px;
+}
+
+.automate-job-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--secondary);
+  transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease;
+}
+
+.automate-job-row.dragging {
+  opacity: 0.52;
+}
+
+.automate-job-row.drag-over {
+  border-color: var(--info);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.automate-job-drag-handle {
+  cursor: grab;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  letter-spacing: -1px;
+  user-select: none;
+  padding: 2px 4px;
+}
+
+.automate-job-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.job-priority-pill {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.job-priority-pill.is-user {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.job-priority-pill.is-watched {
+  color: var(--success);
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+.automate-jobs-completed-list,
+.automate-quarantine-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.automate-completed-row,
+.automate-quarantine-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--hint-bg);
+  font-size: 12px;
+}
+
+.automate-quarantine-details {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.automate-quarantine-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  list-style: none;
+}
+
+.automate-quarantine-body {
+  margin-top: 8px;
 }
 
 .candidate-preview-list {

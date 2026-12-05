@@ -386,6 +386,7 @@
     <div class="modal-box master-settings-box" role="dialog" aria-modal="true" aria-labelledby="masterSettingsTitle">
       <div class="modal-head settings-modal-head">
         <div class="settings-modal-title-wrap">
+          <button type="button" id="btnSettingsNavBurger" class="settings-nav-burger" aria-label="Settings menu" aria-expanded="false" aria-controls="masterSettingsNav" onclick="toggleSettingsMobileNav()">☰</button>
           <h2 id="masterSettingsTitle" class="settings-modal-title">Settings</h2>
         </div>
         <div class="modal-head-actions">
@@ -394,7 +395,8 @@
         </div>
       </div>
       <div class="master-settings-layout">
-        <aside class="master-settings-nav" aria-label="Settings modules">
+        <div id="masterSettingsNavBackdrop" class="master-settings-nav-backdrop" onclick="closeSettingsMobileNav()"></div>
+        <aside id="masterSettingsNav" class="master-settings-nav" aria-label="Settings modules">
           <button type="button" id="masterTabGeneral" class="master-nav-item active" onclick="switchMasterTab('general')">General</button>
           <button type="button" id="masterTabInterface" class="master-nav-item" onclick="switchMasterTab('interface')">Interface</button>
           <button type="button" id="masterTabProviders" class="master-nav-item" onclick="switchMasterTab('providers')">Providers</button>
@@ -877,6 +879,7 @@
                 <button type="button" id="providerSubTabTelegram" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="telegram" onclick="switchProviderSubTab('telegram')">Telegram</button>
                 <button type="button" id="providerSubTabTmdb" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="tmdb" onclick="switchProviderSubTab('tmdb')">TMDb</button>
                 <button type="button" id="providerSubTabMdblist" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="mdblist" onclick="switchProviderSubTab('mdblist')">MDBList</button>
+                <button type="button" id="providerSubTabSabnzbd" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="sabnzbd" onclick="switchProviderSubTab('sabnzbd')">SABnzbd</button>
                 <button type="button" id="providerSubTabRadarr" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="radarr" onclick="switchProviderSubTab('radarr')">Radarr</button>
                 <button type="button" id="providerSubTabSonarr" class="automate-subtab" role="tab" aria-selected="false" data-provider-tab="sonarr" onclick="switchProviderSubTab('sonarr')">Sonarr</button>
               </div>
@@ -1017,6 +1020,47 @@
                   <span id="mdblistAccountPlanBadge" class="badge">Not configured</span>
                 </div>
                 <div id="mdblistAccountQuotaNote" class="tmdb-pool-status"></div>
+              </div>
+            </div>
+
+            <div id="providerPaneSabnzbd" class="provider-subpane hidden" data-provider-pane="sabnzbd" role="tabpanel">
+              <div class="studio-section automate-server-card">
+                <div class="automate-server-head">
+                  <div>
+                    <div class="automate-server-title-row">
+                      <h4 id="sabnzbdCardTitle" class="automate-server-title">SABnzbd</h4>
+                      <span id="sabnzbdConnBadge" class="badge">Not configured</span>
+                    </div>
+                    <p id="sabnzbdCardSub" class="automate-server-sub">Required Usenet downloader for 3-tier queue priority &amp; fail-safe protection</p>
+                  </div>
+                  <label class="arr-enabled-toggle-wrap">
+                    <span id="lblSabnzbdEnabled">Enabled</span>
+                    <button type="button" id="swSabnzbdEnabled" role="switch" aria-checked="false" class="silo-switch sm" onclick="toggleSabnzbdEnabled()" aria-labelledby="lblSabnzbdEnabled"></button>
+                  </label>
+                </div>
+
+                <div class="field">
+                  <label id="lblSabnzbdUrl" for="sabnzbdUrlInput">Server URL</label>
+                  <input type="text" id="sabnzbdUrlInput" class="full-width" placeholder="http://localhost:8080" autocomplete="off" oninput="onSabnzbdTextInput()" onblur="flushSabnzbdConfigSave()" />
+                </div>
+
+                <label class="chk-row">
+                  <input type="checkbox" id="sabnzbdInsecureSslChk" onchange="onSabnzbdControlChange(true)" />
+                  <span id="lblSabnzbdInsecureSsl">Allow self-signed SSL certificates</span>
+                </label>
+
+                <div class="field">
+                  <label id="lblSabnzbdApiKey" for="sabnzbdApiKeyInput">API Key</label>
+                  <div class="arr-key-row">
+                    <input type="password" id="sabnzbdApiKeyInput" class="full-width" placeholder="Enter SABnzbd API key..." autocomplete="off" oninput="onSabnzbdApiKeyInput()" onblur="flushSabnzbdConfigSave()" />
+                    <button type="button" id="btnSabnzbdClearKey" class="sm hidden" onclick="clearSabnzbdApiKey()">Clear</button>
+                  </div>
+                </div>
+
+                <div class="automate-server-actions">
+                  <button type="button" id="btnSabnzbdTest" class="sm" onclick="testSabnzbdConnection()">Test Connection</button>
+                  <span id="sabnzbdTestDetail" class="automate-test-detail"></span>
+                </div>
               </div>
             </div>
 
@@ -1221,6 +1265,16 @@
               </div>
             </div>
 
+            <div id="automateFailSafeBanner" class="inline-notice-banner warning hidden failsafe-panel-banner" role="status" aria-live="polite">
+              <div class="inline-notice-copy">
+                <strong id="automateFailSafeTitle">Fail-Safe Inactive Mode</strong>
+                <span id="automateFailSafeBody">SABnzbd, Radarr, and Sonarr must all be enabled and healthy under Settings → Providers to run Nexus Automate.</span>
+              </div>
+              <div class="inline-notice-actions">
+                <button type="button" id="btnAutomateOpenProviders" class="sm primary" onclick="openProvidersFromFailSafe()">Open Providers</button>
+              </div>
+            </div>
+
             <div id="automateOverviewPane" class="automate-subpane">
               <div class="automate-overview-controls">
                 <div class="studio-section automate-server-card automate-config-card">
@@ -1341,33 +1395,44 @@
               <div class="automate-lists-toolbar">
                 <div class="automate-toolbar-left">
                   <span id="automateGlobalQuotaBadge" class="badge automate-global-quota-badge">Global 24h movie quota: 0 / 10</span>
+                  <span id="automateNextRunInfo" class="badge automate-pacer-badge">Next list pass: —</span>
                   <span id="automateQuietHoursBadge" class="badge automate-quiet-badge hidden">Quiet Hours active</span>
-                  <span id="automatePacerStatusBadge" class="badge automate-pacer-badge">Scheduler: Ready</span>
+                  <span id="automatePacerStatusBadge" class="badge automate-pacer-badge hidden">Scheduler: Ready</span>
                   <span id="automateWatchdogBadge" class="badge automate-watchdog-badge">Watchdog: 24/7</span>
                   <span id="automateSonarrPausedNote" class="badge automate-sonarr-note">Movies only (Sonarr paused)</span>
                 </div>
+                <button type="button" id="btnRunAutomateNow" class="sm automate-setup-yellow-btn" onclick="runAutomateNow()">Run All Now</button>
               </div>
 
-              <div id="automateNextJobHero" class="studio-section automate-next-job-hero">
-                <div class="automate-next-job-copy">
-                  <div id="automateNextJobTitle" class="automate-next-job-title">Next Automate Job</div>
-                  <div id="automateNextJobSub" class="automate-next-job-sub"></div>
-                  <div id="automateNextRunInfo" class="automate-next-run-meta"></div>
-                </div>
-                <button type="button" id="btnRunAutomateNow" class="sm automate-setup-yellow-btn automate-run-now-btn" onclick="runAutomateNow()">Run Now</button>
-              </div>
+              <div id="automateJobsRunningBanner" class="automate-running-now-banner hidden" role="status" aria-live="polite"></div>
 
               <div id="automateJobsForecastWrap" class="studio-section automate-jobs-queue-card">
                 <div class="automate-jobs-queue-head">
                   <div>
                     <h4 id="automateJobsQueueTitle" class="automate-server-title">48-Hour Schedule Queue</h4>
-                    <p id="automateJobsQueueSub" class="automate-server-sub">Dynamic projection of upcoming Automate runs across active windows and rolling 24h quota unlocks.</p>
+                    <p id="automateJobsQueueSub" class="automate-server-sub">Drag rows to reprioritize today and tomorrow across active operating hours.</p>
                   </div>
                 </div>
                 <div id="automateJobsForecastList" class="automate-jobs-queue-list"></div>
               </div>
 
-              <div id="automateLastRunSummary" class="studio-section automate-summary-card"></div>
+              <div id="automateJobsCompletedWrap" class="studio-section automate-jobs-queue-card">
+                <div class="automate-jobs-queue-head">
+                  <div>
+                    <h4 id="automateJobsCompletedTitle" class="automate-server-title">Completed Jobs (Last 24 Hours)</h4>
+                  </div>
+                </div>
+                <div id="automateJobsCompletedList" class="automate-jobs-completed-list"></div>
+                <details id="automateJobsQuarantineWrap" class="automate-quarantine-details">
+                  <summary class="automate-quarantine-summary">
+                    <span id="automateJobsQuarantineTitle">Quarantine &amp; Cooldowns</span>
+                    <span id="automateJobsQuarantineBadge" class="badge">0</span>
+                  </summary>
+                  <div class="automate-quarantine-body">
+                    <div id="automateJobsQuarantineList" class="automate-quarantine-list"></div>
+                  </div>
+                </details>
+              </div>
             </div>
 
             <div id="automateListsPane" class="automate-subpane hidden">
@@ -1467,6 +1532,27 @@
                     </div>
                   </div>
                 </div>
+
+                <div class="studio-section automate-server-card">
+                  <div class="automate-server-head">
+                    <div>
+                      <div class="automate-server-title-row">
+                        <h4 id="sabnzbdConfigCardTitle" class="automate-server-title">SABnzbd Config</h4>
+                      </div>
+                      <p id="sabnzbdConfigCardSub" class="automate-server-sub">Queue prioritization &amp; managed download client coordination</p>
+                    </div>
+                  </div>
+                  <div class="sab-tier-row">
+                    <div class="sab-tier-label-group">
+                      <span id="lblThreeTierPriority" class="sab-tier-label">3-Tier Queue Priority</span>
+                      <span class="sab-info-tooltip-wrap" tabindex="0">
+                        <span id="sabnzbdTierInfoIcon" class="sab-info-badge" role="img" aria-label="3-Tier Queue Priority info">i</span>
+                        <span id="sabnzbdTierTooltip" class="sab-info-tooltip" role="tooltip">Automatically enforces 3-tier SABnzbd download priorities across Radarr &amp; Sonarr: (1) Your monitored RSS/manual titles = High, (2) Nexus Talk requests = Normal, (3) Nexus Automate background lists = Low. 'Force' priority in SABnzbd remains completely free for urgent downloads.</span>
+                      </span>
+                    </div>
+                    <button type="button" id="swThreeTierPriority" role="switch" aria-checked="true" class="silo-switch sm on" onclick="toggleThreeTierPriority()" aria-labelledby="lblThreeTierPriority"></button>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -1499,6 +1585,16 @@
                 <button type="button" id="ntSubTabNotifications" class="automate-subtab" role="tab" aria-selected="false" data-nt-tab="notifications" onclick="switchNexusTalkSubTab('notifications')">Notifications &amp; Delivery</button>
                 <button type="button" id="ntSubTabProviders" class="automate-subtab" role="tab" aria-selected="false" data-nt-tab="providers" onclick="switchNexusTalkSubTab('providers')">Share Providers</button>
                 <button type="button" id="ntSubTabHistory" class="automate-subtab" role="tab" aria-selected="false" data-nt-tab="history" onclick="switchNexusTalkSubTab('history')">History</button>
+              </div>
+            </div>
+
+            <div id="ntFailSafeBanner" class="inline-notice-banner warning hidden failsafe-panel-banner" role="status" aria-live="polite">
+              <div class="inline-notice-copy">
+                <strong id="ntFailSafeTitle">Fail-Safe Inactive Mode</strong>
+                <span id="ntFailSafeBody">SABnzbd, Radarr, and Sonarr must all be enabled and healthy under Settings → Providers for Nexus Talk.</span>
+              </div>
+              <div class="inline-notice-actions">
+                <button type="button" id="btnNtOpenProviders" class="sm primary" onclick="openProvidersFromFailSafe()">Open Providers</button>
               </div>
             </div>
 
@@ -1697,7 +1793,7 @@
               <div class="master-panel-head whatsnew-panel-head">
                 <div class="release-notes-title-row">
                   <h3 id="whatsNewTitle">Release notes</h3>
-                  <span id="whatsNewVersionBadge" class="badge">v1.7.0-beta.1</span>
+                  <span id="whatsNewVersionBadge" class="badge">v1.7.0-beta.2</span>
                 </div>
                 <p id="whatsNewSub" class="master-panel-sub">Nexus changelog (embedded offline)</p>
               </div>
@@ -1762,7 +1858,7 @@
                 <div class="about-brand-meta">
                   <div class="about-title-line">
                     <strong id="aboutBrandTitle">Nexus — Automate for Silo</strong>
-                    <span id="aboutVersionBadge" class="badge">v1.7.0-beta.1</span>
+                    <span id="aboutVersionBadge" class="badge">v1.7.0-beta.2</span>
                   </div>
                   <p id="aboutArchNote" class="about-sub-line">Self-contained pure-Go plugin with embedded fonts, full-color emojis, and offline poster rendering.</p>
                 </div>

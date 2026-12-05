@@ -96,6 +96,7 @@ func (a *App) activeSecrets() []string {
 		strings.TrimSpace(a.state.MDBListAPIKey),
 		strings.TrimSpace(a.state.SiloAPIKey),
 		strings.TrimSpace(a.state.TMDBAPIKey),
+		strings.TrimSpace(a.state.SABnzbd.APIKey),
 		strings.TrimSpace(a.state.Radarr.APIKey),
 		strings.TrimSpace(a.state.Sonarr.APIKey),
 		strings.TrimSpace(a.state.Telegram.BotToken),

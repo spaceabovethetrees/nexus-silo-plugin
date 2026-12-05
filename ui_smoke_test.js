@@ -109,7 +109,7 @@ function buildHarness(pathname, options = {}) {
   };
 
   const mockState = {
-    plugin_version: "1.7.0-beta.1",
+    plugin_version: "1.7.0-beta.2",
     is_prerelease: true,
     has_tmdb_key: true,
     is_supporter: true,
@@ -125,8 +125,11 @@ function buildHarness(pathname, options = {}) {
     credentials: [
       { provider: "mdblist", status: "valid", valid: true },
       { provider: "silo", status: "valid", valid: true },
+      { provider: "sabnzbd", status: "valid", valid: true },
       { provider: "tmdb", status: "valid", valid: true },
     ],
+    sabnzbd: { enabled: true, url: "http://sabnzbd.local:8080", has_api_key: true, three_tier_priority: true },
+    fail_safe: { active: false, sabnzbd_ok: true, radarr_ok: true, sonarr_ok: true, missing_providers: [], paused_nzo_count: 0, message: "" },
     telegram: {
       configured: true,
       has_bot_token: true,
@@ -331,10 +334,11 @@ function buildHarness(pathname, options = {}) {
   }
   assert(silo.elements.get("generalSubTabOverview") && silo.elements.get("generalSubTabBackup") && silo.elements.get("btnBackupNow"), "Expected General Overview & Backup controls");
   assert(silo.elements.get("interfaceTmdbCard") && silo.elements.get("interfaceTmdbRequiredBadge"), "Expected Interface HD Backdrops & Ken Burns card");
-  assert(silo.elements.get("providerSubTabStatus") && silo.elements.get("providerPaneStatus") && silo.elements.get("providerSubTabRadarr") && silo.elements.get("providerSubTabSonarr"), "Expected 6-tab Providers section");
-  assert(silo.elements.get("swRadarrEnabled") && silo.elements.get("swSonarrEnabled"), "Expected Radarr & Sonarr ON/OFF switches in Providers");
+  assert(silo.elements.get("providerSubTabStatus") && silo.elements.get("providerPaneStatus") && silo.elements.get("providerSubTabSabnzbd") && silo.elements.get("providerSubTabRadarr") && silo.elements.get("providerSubTabSonarr"), "Expected 7-tab Providers section");
+  assert(silo.elements.get("swSabnzbdEnabled") && silo.elements.get("swRadarrEnabled") && silo.elements.get("swSonarrEnabled"), "Expected SABnzbd, Radarr & Sonarr ON/OFF switches in Providers");
   assert(silo.elements.get("nlSubTabOverview") && silo.elements.get("nlSubTabMdblist"), "Expected Nexus List Overview & MDBList subtabs");
-  assert(silo.elements.get("automateSubTabConfig") && silo.elements.get("radarrConfigCardTitle") && silo.elements.get("sonarrConfigCardTitle"), "Expected Automate Config Radarr/Sonarr split");
+  assert(silo.elements.get("automateSubTabConfig") && silo.elements.get("radarrConfigCardTitle") && silo.elements.get("sonarrConfigCardTitle") && silo.elements.get("sabnzbdConfigCardTitle") && silo.elements.get("swThreeTierPriority"), "Expected Automate Config Radarr/Sonarr/SABnzbd split + 3-tier switch");
+  assert(silo.elements.get("btnSettingsNavBurger") && silo.elements.get("automateJobsCompletedList") && silo.elements.get("automateFailSafeBanner") && silo.elements.get("ntFailSafeBanner"), "Expected responsive Settings burger, redesigned Jobs & Fail-Safe banners");
   assert(silo.elements.get("btnExportAudit24h") && silo.elements.get("btnExportAudit48h"), "Expected 24h & 48h audit export buttons in Statistics");
 
   // Frontpage 2-row balanced STATUS card check (Nexus List + Nexus Talk top row, Nexus Automate bottom row).
@@ -347,8 +351,16 @@ function buildHarness(pathname, options = {}) {
 
   silo.sandbox.applyStaticTranslations();
   assert.strictEqual(silo.elements.get("masterTabLogs").textContent, "Logs");
+  assert.strictEqual(silo.elements.get("lblLogTitle").textContent, "Logs (30-day retention)");
   assert.strictEqual(silo.elements.get("masterTabGithub").textContent, "Feedback");
   assert.strictEqual(silo.elements.get("masterTabNexusList").textContent, "Nexus List");
+
+  // Verify Fail-Safe banner rendering & sticky opaque history headers are intact
+  silo.evalCode('state.fail_safe = { active: true, sabnzbd_ok: true, radarr_ok: false, sonarr_ok: true, missing_providers: ["Radarr"], paused_nzo_count: 2 }; renderFailSafeBanners();');
+  assert(!silo.elements.get("automateFailSafeBanner").classList.contains("hidden"), "Expected Automate Fail-Safe banner visible when Radarr is unhealthy");
+  assert(!silo.elements.get("ntFailSafeBanner").classList.contains("hidden"), "Expected Nexus Talk Fail-Safe banner visible when Radarr is unhealthy");
+  assert(silo.elements.get("automateFailSafeBody").textContent.includes("Radarr"), "Expected missing provider name in Automate Fail-Safe banner");
+  assert(silo.elements.get("ntFailSafeBody").textContent.includes("Radarr"), "Expected missing provider name in Nexus Talk Fail-Safe banner");
 
   // Verify TMDB disabled indicator when TMDb key is absent
   silo.evalCode('state.credentials = [{ id: "mdblist", status: "valid" }, { id: "silo", status: "valid" }, { id: "tmdb", status: "not_configured" }]; state.has_tmdb_key = false; populateTMDBSettingsUI();');

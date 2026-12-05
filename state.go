@@ -345,6 +345,14 @@ func (a *App) loadState() {
 		a.state.Sonarr.GlobalDailyShowLimit = normShowLim
 		migrated = true
 	}
+	if u := NormalizeSABnzbdURL(a.state.SABnzbd.URL); u != a.state.SABnzbd.URL {
+		a.state.SABnzbd.URL = u
+		migrated = true
+	}
+	if a.state.SABnzbd.ThreeTierPriority == nil {
+		a.state.SABnzbd.ThreeTierPriority = boolPtr(true)
+		migrated = true
+	}
 	if u := NormalizeArrURL(a.state.Radarr.URL); u != a.state.Radarr.URL {
 		a.state.Radarr.URL = u
 		migrated = true
@@ -390,6 +398,8 @@ func (a *App) serializeStateLocked() ([]byte, error) {
 	slim.LastFullSync = ""
 	slim.LastSyncTrigger = ""
 	slim.LastRefreshAt = ""
+	slim.SABnzbdPausedNZOs = nil
+	slim.FailSafe = AutomateFailSafeStatus{}
 	slim.AutomateHistory = nil
 	slim.AutomateOrderHistory = nil
 	slim.AutomateOrders = nil

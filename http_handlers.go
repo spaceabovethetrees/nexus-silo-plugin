@@ -265,6 +265,8 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 		a.autoProbeConfiguredArrServers(r.Context())
 		radarrProbe := a.getArrProbeResult("radarr")
 		sonarrProbe := a.getArrProbeResult("sonarr")
+		sabnzbdProbe := a.getSABnzbdProbeResult()
+		failSafeStatus := a.EvaluateAndApplyFailSafe(r.Context(), "state_poll")
 
 		a.mu.RLock()
 		epoch := a.cacheEpoch
@@ -331,6 +333,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 
 		tgPub := a.buildTelegramPublicStateLocked()
 		forecast := a.buildAutomate48hForecastLocked(nowUTC)
+		if forecast.NextJob != nil && (pacerCopy.NextListEligibleAt == "" || pacerCopy.NextListEligibleAt != forecast.NextJob.ScheduledAt) {
+			pacerCopy.NextListEligibleAt = forecast.NextJob.ScheduledAt
+		}
 		memStatsOverview := a.buildAutomateStatsOverviewLocked(nowUTC)
 		resp := StateResponse{
 			PluginVersion:                a.effectivePluginVersion(),
@@ -361,6 +366,9 @@ func (a *App) buildHTTPMux() *http.ServeMux {
 			Libraries:                    a.cachedLibs,
 			Scheduler:                    schedInfo,
 			NextScheduledSyncAt:          schedInfo.NextRunAt,
+			SABnzbd:                      a.publicSABnzbdConfigLocked(),
+			SABnzbdStatus:                sabnzbdProbe,
+			FailSafe:                     failSafeStatus,
 			Radarr:                       toPublicArrConfigForKind("radarr", a.state.Radarr, radarrProbe),
 			Sonarr:                       toPublicArrConfigForKind("sonarr", a.state.Sonarr, sonarrProbe),
 			AutomateActiveCount:          a.countAutomateEnabledLocked(0),

@@ -60,6 +60,82 @@ func newTestAppForAutomate(t *testing.T) *App {
 	return app
 }
 
+func enableTestMockSABAndSonarr(app *App) {
+	app.mu.Lock()
+	if !app.state.SABnzbd.Enabled || strings.TrimSpace(app.state.SABnzbd.URL) == "" {
+		app.state.SABnzbd = SABnzbdServerConfig{
+			Enabled: true,
+			URL:     "http://sabnzbd.mock.local",
+			APIKey:  "sab-mock-key",
+		}
+	}
+	if !app.state.Sonarr.Enabled || strings.TrimSpace(app.state.Sonarr.URL) == "" {
+		app.state.Sonarr = ArrServerConfig{
+			Enabled: true,
+			URL:     "http://sonarr.mock.local",
+			APIKey:  "son-mock-key",
+		}
+	}
+	nowStr := app.nowUTCLocked().Format(time.RFC3339)
+	app.mu.Unlock()
+
+	app.arrProbeMu.Lock()
+	if app.sabnzbdProbe == nil {
+		app.sabnzbdProbe = &SABnzbdProbeResult{Connected: true, URL: "http://sabnzbd.mock.local", Version: "4.3.3", CheckedAt: nowStr}
+	}
+	if app.sonarrProbe == nil {
+		app.sonarrProbe = &ArrServerProbeResult{Connected: true, Version: "4.0.11", CheckedAt: nowStr}
+	}
+	if app.radarrProbe == nil && app.state.Radarr.Enabled {
+		app.radarrProbe = &ArrServerProbeResult{Connected: true, Version: "5.15.0", CheckedAt: nowStr}
+	}
+	app.arrProbeMu.Unlock()
+
+	if app.httpCli != nil && app.httpCli.Transport != nil {
+		orig := app.httpCli.Transport
+		app.httpCli = &http.Client{
+			Timeout: app.httpCli.Timeout,
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Host == "sabnzbd.mock.local" {
+					mode := r.URL.Query().Get("mode")
+					var body string
+					switch mode {
+					case "version":
+						body = `{"version":"4.3.3"}`
+					case "queue":
+						body = `{"queue":{"paused":false,"noofslots_total":0,"slots":[]}}`
+					case "history":
+						body = `{"history":{"slots":[]}}`
+					default:
+						body = `{"status":true}`
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(body)),
+						Request:    r,
+					}, nil
+				}
+				if r.URL.Host == "sonarr.mock.local" {
+					body := `{}`
+					if strings.HasSuffix(r.URL.Path, "/system/status") {
+						body = `{"version":"4.0.11","appName":"Sonarr"}`
+					} else if strings.HasSuffix(r.URL.Path, "/downloadclient") || strings.HasSuffix(r.URL.Path, "/tag") {
+						body = `[]`
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(body)),
+						Request:    r,
+					}, nil
+				}
+				return orig.RoundTrip(r)
+			}),
+		}
+	}
+}
+
 func TestInternalSchedulerPersistenceNextRunAndTakeoverLock(t *testing.T) {
 	app := newTestAppForAutomate(t)
 	app.loadState()
@@ -292,6 +368,7 @@ func TestAutomatePendingSetupSkippedAndActiveCycle(t *testing.T) {
 		AutomateConfigured: false, // Pending setup!
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	// Unconfigured list MUST NOT trigger Arr calls or execute Automate processing.
 	sumPend, err := app.RunAutomateCycle(context.Background(), "test_pending")
@@ -736,6 +813,7 @@ func TestAutomateCandidateFilteringSortingQuotaAndSonarrGate(t *testing.T) {
 		},
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	mux := app.buildHTTPMux()
 	runRec := httptest.NewRecorder()
@@ -928,6 +1006,7 @@ func TestAutomateLiveExecutionAndSchedulerIntegration(t *testing.T) {
 		AutomateDailyLimit:       1, // Cap at 1 per 24h!
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	_, _ = app.ValidateAllCredentials(context.Background())
 
@@ -1195,6 +1274,7 @@ func TestAutomateEarlyLoopBreakOnQuotaCap(t *testing.T) {
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
 	app.state.Rules[501] = &ListSyncRule{ListID: 501, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 2}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	sum, err := app.RunAutomateCycle(context.Background(), "manual")
 	if err != nil {
@@ -1279,6 +1359,7 @@ func TestAutomateGlobalMasterQuota(t *testing.T) {
 	app.state.Rules[601] = &ListSyncRule{ListID: 601, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
 	app.state.Rules[602] = &ListSyncRule{ListID: 602, AutomateID: 2, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 5}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	sum1, err := app.RunAutomateCycle(context.Background(), "manual")
 	if err != nil {
@@ -1374,6 +1455,7 @@ func TestAutomateGetModesMediaFilterAndSkipUnreleased(t *testing.T) {
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies", GlobalDailyMovieLimit: 10}
 	app.state.Rules[701] = &ListSyncRule{ListID: 701, SortOrder: SortOrderMDBListDefault, AutomateID: 1, AutomateEnabled: true, AutomateConfigured: true, AutomateDailyLimit: 1, AutomateMedia: AutomateMediaMovies}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	expected := map[string]string{
 		AutomateGetListOrder:   "Movie 7002 (2024)", // 7001 skipped as unreleased!
@@ -1559,6 +1641,7 @@ func TestAutomateOrderLifecycleMonitorAndUnavailableRemoval(t *testing.T) {
 		{ID: "ord-3", ListID: 801, AutomateID: 1, Title: "Untagged Movie", Year: 1950, TMDBID: 503, RadarrMovieID: 13, Status: AutomateOrderStatusSearching, SearchRetryCount: 2, OrderedAt: now.Add(-90 * time.Second).Format(time.RFC3339)},
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 	_, _ = app.ValidateAllCredentials(context.Background())
 
 	// Poll 1: downloading (47%), ord-2 removed from Radarr, ord-3 NEVER deleted (no nexus-automate tag!).
@@ -1733,6 +1816,7 @@ func TestAutomateUnmatchedLocalIndexingAndTimeout(t *testing.T) {
 		{ID: "ord-timeout", ListID: 850, AutomateID: 1, Title: "Ghost File", Year: 1951, TMDBID: 99911, RadarrMovieID: 102, Status: AutomateOrderStatusIndexing, IndexingSince: now.Add(-6 * time.Minute).Format(time.RFC3339), SiloScanSent: true, OrderedAt: now.Add(-8 * time.Minute).Format(time.RFC3339)},
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 	_, _ = app.ValidateAllCredentials(context.Background())
 
 	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
@@ -1850,6 +1934,7 @@ func TestAutomateZeroReleaseFillUpAndBannerPriority(t *testing.T) {
 		{ID: "ord-7001", CycleID: "c1", ListID: 860, AutomateID: 1, Title: "The Last Turning", Year: 1939, TMDBID: 7001, RadarrMovieID: 11, Status: AutomateOrderStatusSearching, SearchRetryCount: 2, SearchDoneAt: now.Add(-12 * time.Second).Format(time.RFC3339), OrderedAt: now.Add(-25 * time.Second).Format(time.RFC3339)},
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 	_, _ = app.ValidateAllCredentials(context.Background())
 
 	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
@@ -3098,6 +3183,7 @@ func TestAutomateImportBlockedRecoveryAndQuarantineFillUp(t *testing.T) {
 		{ID: "ord-555", CycleID: "c-imp", ListID: 910, AutomateID: 1, Title: "Blocked Film", Year: 1998, TMDBID: 555, RadarrMovieID: 101, ReleaseDate: "1998-06-01", Status: AutomateOrderStatusSearching, OrderedAt: now.Add(-1 * time.Minute).Format(time.RFC3339)},
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 	_, _ = app.ValidateAllCredentials(context.Background())
 
 	// Poll 1: first importBlocked detected -> blocklist removal + re-search, NOT active downloading.
@@ -3272,6 +3358,7 @@ func TestAutomateSilentOrderSearchRetriesAndSiloGraceWindow(t *testing.T) {
 	app.httpCli = cli
 	app.siloCli = cli
 	now := time.Date(2026, 12, 3, 19, 0, 0, 0, time.UTC)
+	app.nowFn = func() time.Time { return now }
 	app.mu.Lock()
 	app.state.SiloBaseURL = "https://mock.silo.local"
 	app.state.SiloAPIKey = "silo-key"
@@ -3285,6 +3372,7 @@ func TestAutomateSilentOrderSearchRetriesAndSiloGraceWindow(t *testing.T) {
 		{ID: "ord-602", ListID: 920, AutomateID: 1, Title: "Downtime Imported", Year: 2002, TMDBID: 602, RadarrMovieID: 202, Status: AutomateOrderStatusDownloading, OrderedAt: now.Add(-10 * time.Minute).Format(time.RFC3339)},
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	// Poll 1: silent movie 601 gets retry 1; unmatched movie 602 stays in indexing grace window (<15s).
 	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
@@ -3475,6 +3563,7 @@ func TestRadarrProfileBuilderCreateUpdateAndCopyFormats(t *testing.T) {
 	app.state.Profile = &MDBListProfile{UserID: 1, Username: "tester", IsSupporter: true, Plan: "Standard"}
 	app.state.Radarr = ArrServerConfig{Enabled: true, URL: "http://radarr.mock.local", APIKey: "rad-key", DefaultQualityProfileID: 4, DefaultRootFolder: "/movies"}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	mux := app.buildHTTPMux()
 
@@ -3532,6 +3621,7 @@ func TestMDBListOpenRedirectAndFreeTierSoftLock(t *testing.T) {
 		Plan:        "Free",
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	mux := app.buildHTTPMux()
 
@@ -3712,6 +3802,7 @@ func TestAdaptiveSchedulerWindowCarryOverAndCutoff(t *testing.T) {
 		_, _ = rec.WriteString(`[]`)
 		return rec.Result(), nil
 	})}
+	enableTestMockSABAndSonarr(app)
 
 	app.runPacerTick(context.Background(), nearQuiet)
 
@@ -3959,6 +4050,7 @@ func TestWatchedBaselineProtectionAndKeepExpireSweep(t *testing.T) {
 func TestAutomateFairShareQuotaCarryOverAndOldestExpiry(t *testing.T) {
 	app := newTestAppForAutomate(t)
 	baseNow := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	app.nowFn = func() time.Time { return baseNow }
 
 	app.mu.Lock()
 	app.state.DateTimeSettings = &DateTimeSettings{Timezone: "UTC"}
@@ -4012,6 +4104,7 @@ func TestAutomateFairShareQuotaCarryOverAndOldestExpiry(t *testing.T) {
 		})
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	app.runPacerTick(context.Background(), baseNow)
 
@@ -4102,6 +4195,7 @@ func TestAutomateMultiListKeepWinsAndAutoExpireCooldown(t *testing.T) {
 		},
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	if err := app.RunAutomateWatchedSweep(context.Background(), "keepwins"); err != nil {
 		t.Fatalf("RunAutomateWatchedSweep failed: %v", err)
@@ -4177,6 +4271,7 @@ func TestAutomateQueuePurgeSkipRedownloadOnRemoval(t *testing.T) {
 		},
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	if err := app.pollActiveAutomateOrders(context.Background(), now); err != nil {
 		t.Fatalf("pollActiveAutomateOrders failed: %v", err)
@@ -4297,6 +4392,7 @@ func TestAutomate48hForecastEndpointProfileBuilderAndFrontTone(t *testing.T) {
 		t.Fatalf("expected in_progress tone while active order remains, got tone=%q inProg=%d", runSum.StatusTone, runSum.InProgressCount)
 	}
 	app.mu.Unlock()
+	enableTestMockSABAndSonarr(app)
 
 	built, err := app.BuildOrUpdateNexusRadarrProfile(context.Background(), RadarrProfileBuildRequest{
 		MinQuality:    "WEBDL-1080p",

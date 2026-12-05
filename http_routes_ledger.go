@@ -129,6 +129,19 @@ func ledgerRunToAutomateSummary(lr LedgerRun) AutomateRunSummary {
 	} else if lr.StartedAt > 0 {
 		tsISO = time.UnixMilli(lr.StartedAt).UTC().Format(time.RFC3339)
 	}
+	sumTxt := strings.TrimSpace(lr.Summary)
+	if sumTxt == "" && lr.OrderedCount > 0 {
+		sumTxt = fmt.Sprintf("Ordered %d movie(s)", lr.OrderedCount)
+	}
+	var listRes []AutomateListRunResult
+	if lr.ListID > 0 || strings.TrimSpace(lr.ListName) != "" {
+		listRes = []AutomateListRunResult{{
+			ListID:       lr.ListID,
+			ListName:     strings.TrimSpace(lr.ListName),
+			OrderedCount: lr.OrderedCount,
+			SkippedQuota: lr.SkippedCount,
+		}}
+	}
 	return AutomateRunSummary{
 		RunID:          lr.RunID,
 		Timestamp:      tsISO,
@@ -142,7 +155,8 @@ func ledgerRunToAutomateSummary(lr LedgerRun) AutomateRunSummary {
 		DeliveredCount: lr.DeliveredCount,
 		FailedCount:    lr.FailedCount,
 		DeletedCount:   lr.DeletedCount,
-		Notice:         lr.Summary,
+		ListResults:    listRes,
+		Notice:         sumTxt,
 		Error:          lr.ErrorDetail,
 	}
 }
@@ -784,7 +798,7 @@ func (a *App) registerLedgerRoutes(mux *http.ServeMux) {
 				rn := runs[i]
 				ts := time.UnixMilli(rn.StartedAt).UTC().Format("2006-01-02 15:04:05")
 				b.WriteString(fmt.Sprintf("[%s] [%-14s] [%-10s] trigger=%-14s lists=%d ordered=%d del=%d dur=%dms | %s\n",
-					ts, strings.ToUpper(rn.Module), strings.ToUpper(rn.Status), rn.Trigger, rn.TotalLists, rn.OrderedCount, rn.DeletedCount, rn.DurationMs, maskSecretsWithKnown(rn.Summary, secrets)))
+					ts, formatAuditLogModuleLabel(rn.Module), strings.ToUpper(rn.Status), rn.Trigger, rn.TotalLists, rn.OrderedCount, rn.DeletedCount, rn.DurationMs, maskSecretsWithKnown(rn.Summary, secrets)))
 			}
 			b.WriteString("\n")
 		}
@@ -809,7 +823,7 @@ func (a *App) registerLedgerRoutes(mux *http.ServeMux) {
 					titlePart = " " + target + " -"
 				}
 				b.WriteString(fmt.Sprintf("[%s] [%-14s] [%-5s] [%-14s]%s%s %s\n",
-					ts, strings.ToUpper(ev.Module), strings.ToUpper(ev.Severity), strings.ToUpper(ev.Category),
+					ts, formatAuditLogModuleLabel(ev.Module), strings.ToUpper(ev.Severity), strings.ToUpper(ev.Category),
 					maskSecretsWithKnown(listPart, secrets), maskSecretsWithKnown(titlePart, secrets), maskSecretsWithKnown(ev.Summary, secrets)))
 			}
 		}
@@ -817,4 +831,12 @@ func (a *App) registerLedgerRoutes(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte(b.String()))
 	})
+}
+
+func formatAuditLogModuleLabel(mod string) string {
+	upper := strings.ToUpper(strings.TrimSpace(mod))
+	if upper == "NEXUS_SYNC" {
+		return "NEXUS_LIST"
+	}
+	return upper
 }

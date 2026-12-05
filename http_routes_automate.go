@@ -24,6 +24,14 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 		GlobalDailyMovieLimit   *int    `json:"global_daily_movie_limit"`
 		GlobalDailyShowLimit    *int    `json:"global_daily_show_limit"`
 	}
+	type sabnzbdConfigPatch struct {
+		Enabled           *bool   `json:"enabled"`
+		URL               *string `json:"url"`
+		AllowInsecureSSL  *bool   `json:"allow_insecure_ssl"`
+		APIKey            *string `json:"api_key"`
+		ClearAPIKey       bool    `json:"clear_api_key"`
+		ThreeTierPriority *bool   `json:"three_tier_priority"`
+	}
 	applyArrPatch := func(kind string, dst *ArrServerConfig, patch *arrConfigPatch) bool {
 		if patch == nil {
 			return false
@@ -100,6 +108,7 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			GracePeriodMinutes *int    `json:"grace_period_minutes"`
 		}
 		var body struct {
+			SABnzbd         *sabnzbdConfigPatch `json:"sabnzbd"`
 			Radarr          *arrConfigPatch     `json:"radarr"`
 			Sonarr          *arrConfigPatch     `json:"sonarr"`
 			AutomateConfig  *globalConfigPatch  `json:"automate_config"`
@@ -110,6 +119,48 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			return
 		}
 		a.mu.Lock()
+		sabConnChanged := false
+		threeTierChanged := false
+		if body.SABnzbd != nil {
+			if body.SABnzbd.Enabled != nil {
+				if *body.SABnzbd.Enabled != a.state.SABnzbd.Enabled {
+					sabConnChanged = true
+				}
+				a.state.SABnzbd.Enabled = *body.SABnzbd.Enabled
+			}
+			if body.SABnzbd.URL != nil {
+				norm := NormalizeSABnzbdURL(*body.SABnzbd.URL)
+				if norm != a.state.SABnzbd.URL {
+					sabConnChanged = true
+				}
+				a.state.SABnzbd.URL = norm
+			}
+			if body.SABnzbd.AllowInsecureSSL != nil {
+				if *body.SABnzbd.AllowInsecureSSL != a.state.SABnzbd.AllowInsecureSSL {
+					sabConnChanged = true
+				}
+				a.state.SABnzbd.AllowInsecureSSL = *body.SABnzbd.AllowInsecureSSL
+			}
+			if body.SABnzbd.ClearAPIKey {
+				if a.state.SABnzbd.APIKey != "" {
+					sabConnChanged = true
+				}
+				a.state.SABnzbd.APIKey = ""
+			} else if body.SABnzbd.APIKey != nil && strings.TrimSpace(*body.SABnzbd.APIKey) != "" {
+				nextKey := strings.TrimSpace(*body.SABnzbd.APIKey)
+				if nextKey != a.state.SABnzbd.APIKey {
+					sabConnChanged = true
+				}
+				a.state.SABnzbd.APIKey = nextKey
+			}
+			if body.SABnzbd.ThreeTierPriority != nil {
+				prev := a.state.SABnzbd.IsThreeTierPriorityEnabled()
+				a.state.SABnzbd.ThreeTierPriority = boolPtr(*body.SABnzbd.ThreeTierPriority)
+				if prev != *body.SABnzbd.ThreeTierPriority {
+					threeTierChanged = true
+				}
+			}
+		}
 		radConnChanged := applyArrPatch("radarr", &a.state.Radarr, body.Radarr)
 		sonConnChanged := applyArrPatch("sonarr", &a.state.Sonarr, body.Sonarr)
 		if body.AutomateConfig != nil {
@@ -221,22 +272,42 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if sabConnChanged {
+			a.setSABnzbdProbeResult(nil)
+		}
 		if radConnChanged {
 			a.resetArrProbeState("radarr")
 		}
 		if sonConnChanged {
 			a.resetArrProbeState("sonarr")
 		}
+		if threeTierChanged {
+			go func() {
+				bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				_ = a.Reconcile3TierPriority(bgCtx)
+			}()
+		}
+		if body.SABnzbd != nil && body.SABnzbd.Enabled != nil {
+			a.wakeOrderMonitor()
+		}
+		failSafe := a.EvaluateAndApplyFailSafe(r.Context(), "state_poll")
 		a.wakeAutomatePacer()
 		if body.AutomateWatched != nil || (body.AutomateConfig != nil && (body.AutomateConfig.MinKeepDays != nil || body.AutomateConfig.UnwatchedExpireDays != nil)) {
 			a.wakeWatchedMonitor()
 		}
-		if body.Radarr != nil || body.Sonarr != nil || body.AutomateConfig != nil || body.AutomateWatched != nil {
-			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (radarr_enabled=%v, sonarr_enabled=%v, pause=%v, settle=%dm, watched=%s/%dm)", radCfg.Enabled, sonCfg.Enabled, savedAutoCfg.PauseEnabled, savedAutoCfg.SettleMinutes, savedWatched.Mode, savedWatched.GracePeriodMinutes), "")
+		if body.SABnzbd != nil || body.Radarr != nil || body.Sonarr != nil || body.AutomateConfig != nil || body.AutomateWatched != nil {
+			a.writeLog("INFO", "CONFIG", fmt.Sprintf("Updated Nexus Automate config (sabnzbd_enabled=%v, 3tier=%v, radarr_enabled=%v, sonarr_enabled=%v, pause=%v, settle=%dm, watched=%s/%dm)", a.state.SABnzbd.Enabled, a.state.SABnzbd.IsThreeTierPriorityEnabled(), radCfg.Enabled, sonCfg.Enabled, savedAutoCfg.PauseEnabled, savedAutoCfg.SettleMinutes, savedWatched.Mode, savedWatched.GracePeriodMinutes), "")
 		}
 		w.Header().Set("Content-Type", "application/json")
+		a.mu.RLock()
+		sabPub := a.publicSABnzbdConfigLocked()
+		a.mu.RUnlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":                    true,
+			"sabnzbd":               sabPub,
+			"sabnzbd_status":        a.getSABnzbdProbeResult(),
+			"fail_safe":             failSafe,
 			"radarr":                toPublicArrConfigForKind("radarr", radCfg, a.getArrProbeResult("radarr")),
 			"sonarr":                toPublicArrConfigForKind("sonarr", sonCfg, a.getArrProbeResult("sonarr")),
 			"automate_config":       savedAutoCfg,
@@ -300,6 +371,49 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/automate/radarr/test", handleArrTest("radarr"))
 	mux.HandleFunc("POST /api/automate/sonarr/test", handleArrTest("sonarr"))
 
+	mux.HandleFunc("POST /api/automate/sabnzbd/test", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			URL              *string `json:"url"`
+			APIKey           *string `json:"api_key"`
+			ClearAPIKey      bool    `json:"clear_api_key"`
+			AllowInsecureSSL *bool   `json:"allow_insecure_ssl"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		a.mu.RLock()
+		cfg := a.state.SABnzbd
+		a.mu.RUnlock()
+		if body.URL != nil {
+			cfg.URL = NormalizeSABnzbdURL(*body.URL)
+		} else {
+			cfg.URL = NormalizeSABnzbdURL(cfg.URL)
+		}
+		if body.AllowInsecureSSL != nil {
+			cfg.AllowInsecureSSL = *body.AllowInsecureSSL
+		}
+		if body.ClearAPIKey {
+			cfg.APIKey = ""
+		} else if body.APIKey != nil && strings.TrimSpace(*body.APIKey) != "" {
+			cfg.APIKey = strings.TrimSpace(*body.APIKey)
+		}
+		if strings.TrimSpace(cfg.URL) == "" || strings.TrimSpace(cfg.APIKey) == "" {
+			http.Error(w, "SABnzbd URL and API key are required", http.StatusBadRequest)
+			return
+		}
+		probe, err := a.TestSABnzbdConnection(r.Context(), cfg)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":             err == nil && probe != nil && probe.Connected,
+			"normalized_url": cfg.URL,
+			"probe":          probe,
+		})
+	})
+
 	mux.HandleFunc("POST /api/automate/radarr/profile", func(w http.ResponseWriter, r *http.Request) {
 		if a.isConfirmedFreeTier() {
 			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
@@ -344,6 +458,174 @@ func (a *App) registerAutomateRoutes(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 		_ = json.NewEncoder(w).Encode(forecast)
+	})
+
+	mux.HandleFunc("POST /api/automate/jobs/reorder", func(w http.ResponseWriter, r *http.Request) {
+		if a.isConfirmedFreeTier() {
+			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
+			return
+		}
+		var body struct {
+			OrderedListIDs []int `json:"ordered_list_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body.OrderedListIDs) == 0 {
+			http.Error(w, "ordered_list_ids is required", http.StatusBadRequest)
+			return
+		}
+
+		a.mu.Lock()
+		// Deduplicate preserving drag-and-drop sequence and assign highest positive priority ranks to top items.
+		seen := make(map[int]bool, len(body.OrderedListIDs))
+		cleanOrder := make([]int, 0, len(body.OrderedListIDs))
+		for _, lid := range body.OrderedListIDs {
+			if lid == 0 || seen[lid] {
+				continue
+			}
+			if rule := a.state.Rules[lid]; rule != nil && rule.AutomateEnabled && rule.AutomateConfigured {
+				seen[lid] = true
+				cleanOrder = append(cleanOrder, lid)
+			}
+		}
+		topScore := len(cleanOrder) * 10
+		ranksMap := make(map[int]int)
+		for idx, lid := range cleanOrder {
+			rank := topScore - idx*10
+			if rule := a.state.Rules[lid]; rule != nil {
+				rule.AutomateUserPriorityRank = rank
+				ranksMap[lid] = rank
+			}
+		}
+		for lid, rule := range a.state.Rules {
+			if rule != nil && rule.AutomateEnabled && rule.AutomateConfigured && !seen[lid] {
+				rule.AutomateUserPriorityRank = 0
+			} else if rule != nil && seen[lid] {
+				ranksMap[lid] = rule.AutomateUserPriorityRank
+			}
+		}
+		now := a.nowUTCLocked()
+		forecast := a.buildAutomate48hForecastLocked(now)
+		if forecast.NextJob != nil {
+			a.state.AutomatePacer.NextListEligibleAt = forecast.NextJob.ScheduledAt
+		}
+		a.cacheEpoch++
+		rawState, serErr := a.serializeStateLocked()
+		a.mu.Unlock()
+		if serErr == nil {
+			_ = a.writeSerializedState(rawState)
+		}
+		if rawRanks, mErr := json.Marshal(ranksMap); mErr == nil {
+			a.setRuntimeKVAsync("automate_job_priority_ranks", string(rawRanks))
+		}
+		a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Reordered 48h schedule queue (%v)", cleanOrder), "")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                    true,
+			"automate_job_forecast": forecast,
+			"next_run_at":           a.state.AutomatePacer.NextListEligibleAt,
+		})
+	})
+
+	mux.HandleFunc("POST /api/automate/jobs/run", func(w http.ResponseWriter, r *http.Request) {
+		if a.isConfirmedFreeTier() {
+			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
+			return
+		}
+		var body struct {
+			ListID int `json:"list_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body.ListID == 0 {
+			http.Error(w, "list_id is required", http.StatusBadRequest)
+			return
+		}
+		now := a.nowUTC()
+		if a.isInQuietHours(now) {
+			http.Error(w, "Quiet Hours are currently active", http.StatusConflict)
+			return
+		}
+		if fs := a.EvaluateAndApplyFailSafe(r.Context(), "jobs_run_now"); fs.Active {
+			http.Error(w, fs.Reason, http.StatusPreconditionFailed)
+			return
+		}
+		a.setJobStatus(true, "automate", fmt.Sprintf("Running Automate list #%d...", body.ListID), "")
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+		defer cancel()
+		cycleID := fmt.Sprintf("manual-list-%d-%d", body.ListID, now.Unix())
+		res, err := a.runAutomateSingleList(ctx, body.ListID, "manual", cycleID, 0, 1, 0)
+		if err != nil {
+			a.setJobStatus(false, "automate", "", err.Error())
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":    false,
+				"error": err.Error(),
+			})
+			return
+		}
+		a.setJobStatus(false, "automate", "", "")
+		a.mu.RLock()
+		forecast := a.buildAutomate48hForecastLocked(a.nowUTCLocked())
+		a.mu.RUnlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                    true,
+			"result":                res,
+			"automate_job_forecast": forecast,
+		})
+	})
+
+	mux.HandleFunc("POST /api/automate/quarantine/clear", func(w http.ResponseWriter, r *http.Request) {
+		if a.isConfirmedFreeTier() {
+			http.Error(w, freeTierMutationErrMsg, http.StatusForbidden)
+			return
+		}
+		var body struct {
+			TMDBID    int    `json:"tmdb_id"`
+			MediaType string `json:"media_type"`
+			All       bool   `json:"all"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		released := 0
+		a.mu.Lock()
+		if body.All {
+			released = len(a.state.AutomateQuarantine) + len(a.state.AutomateUnavailableCooldowns)
+			a.state.AutomateQuarantine = make(map[string]AutomateQuarantineEntry)
+			a.state.AutomateUnavailableCooldowns = make(map[int]string)
+		} else if body.TMDBID > 0 {
+			mt := strings.TrimSpace(body.MediaType)
+			if mt == "" {
+				mt = "movie"
+			}
+			key := automateQuarantineKey(mt, body.TMDBID)
+			if _, ok := a.state.AutomateQuarantine[key]; ok {
+				released++
+			}
+			a.clearAutomateQuarantineLocked(mt, body.TMDBID)
+		}
+		forecast := a.buildAutomate48hForecastLocked(a.nowUTCLocked())
+		a.cacheEpoch++
+		rawState, serErr := a.serializeStateLocked()
+		a.mu.Unlock()
+		if serErr == nil {
+			_ = a.writeSerializedState(rawState)
+		}
+		a.writeLog("INFO", "AUTOMATE", fmt.Sprintf("Released %d item(s) from Quarantine & Cooldowns", released), "")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                    true,
+			"released":              released,
+			"automate_job_forecast": forecast,
+		})
 	})
 
 	mux.HandleFunc("POST /api/automate/run", func(w http.ResponseWriter, r *http.Request) {

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	sqliteSchemaVersion       = 2
+	sqliteSchemaVersion       = 3
 	eventBatchFlushInterval   = 350 * time.Millisecond
 	eventBatchMaxOps          = 64
 	eventBatchChannelCap      = 2048
@@ -87,6 +87,12 @@ type LedgerOrder struct {
 	SearchRetryCount        int
 	BlocklistRetryCount     int
 	DownloadID              string
+	DownloadClient          string
+	SABnzbdStatus           string
+	SABnzbdPriority         string
+	SABnzbdStage            string
+	StallTimerPaused        bool
+	PausedByFailSafe        bool
 	DownloadStartedNotified bool
 	ETASent                 bool
 	PresetID                string
@@ -438,6 +444,12 @@ CREATE TABLE IF NOT EXISTS orders (
     search_retry_count  INTEGER NOT NULL DEFAULT 0,
     blocklist_retry_count INTEGER NOT NULL DEFAULT 0,
     download_id         TEXT NOT NULL DEFAULT '',
+    download_client     TEXT NOT NULL DEFAULT '',
+    sab_status          TEXT NOT NULL DEFAULT '',
+    sab_priority        TEXT NOT NULL DEFAULT '',
+    sab_stage           TEXT NOT NULL DEFAULT '',
+    stall_timer_paused  INTEGER NOT NULL DEFAULT 0,
+    paused_by_failsafe  INTEGER NOT NULL DEFAULT 0,
     download_started_notified INTEGER NOT NULL DEFAULT 0,
     eta_sent            INTEGER NOT NULL DEFAULT 0,
     preset_id           TEXT NOT NULL DEFAULT '',
@@ -1038,16 +1050,24 @@ func execUpsertOrder(ctx context.Context, tx *sql.Tx, o LedgerOrder) error {
 	if o.ETASent {
 		etaSentInt = 1
 	}
+	stallPausedInt := 0
+	if o.StallTimerPaused {
+		stallPausedInt = 1
+	}
+	pausedFSInt := 0
+	if o.PausedByFailSafe {
+		pausedFSInt = 1
+	}
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO orders (
 			order_id, run_id, owner_tag, module, provider, list_provider, media_type,
 			list_id, automate_id, tmdb_id, tvdb_id, imdb_id, season_number, episode_number,
 			title, year, arr_id, silo_item_id, status, keep_state, status_detail, failure_reason,
 			quality_name, quality_tier, size_bytes, progress_pct, time_left, delivery_minutes,
-			attempt, search_retry_count, blocklist_retry_count, download_id, download_started_notified, eta_sent,
+			attempt, search_retry_count, blocklist_retry_count, download_id, download_client, sab_status, sab_priority, sab_stage, stall_timer_paused, paused_by_failsafe, download_started_notified, eta_sent,
 			preset_id, preset_name, tg_chat_id, tg_message_id,
 			ordered_at, download_started_at, delivered_at, watched_at, grace_until, deleted_at, updated_at
-		) VALUES (?, (SELECT run_id FROM runs WHERE run_id = ? LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, (SELECT run_id FROM runs WHERE run_id = ? LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(order_id) DO UPDATE SET
 			run_id = COALESCE(excluded.run_id, orders.run_id),
 			owner_tag = excluded.owner_tag,
@@ -1068,6 +1088,12 @@ func execUpsertOrder(ctx context.Context, tx *sql.Tx, o LedgerOrder) error {
 			search_retry_count = excluded.search_retry_count,
 			blocklist_retry_count = CASE WHEN excluded.blocklist_retry_count > orders.blocklist_retry_count THEN excluded.blocklist_retry_count ELSE orders.blocklist_retry_count END,
 			download_id = CASE WHEN excluded.download_id <> '' THEN excluded.download_id ELSE orders.download_id END,
+			download_client = CASE WHEN excluded.download_client <> '' THEN excluded.download_client ELSE orders.download_client END,
+			sab_status = excluded.sab_status,
+			sab_priority = CASE WHEN excluded.sab_priority <> '' THEN excluded.sab_priority ELSE orders.sab_priority END,
+			sab_stage = excluded.sab_stage,
+			stall_timer_paused = excluded.stall_timer_paused,
+			paused_by_failsafe = excluded.paused_by_failsafe,
 			download_started_notified = CASE WHEN excluded.download_started_notified > 0 OR orders.download_started_notified > 0 THEN 1 ELSE 0 END,
 			eta_sent = CASE WHEN excluded.eta_sent > 0 OR orders.eta_sent > 0 THEN 1 ELSE 0 END,
 			tg_message_id = CASE WHEN excluded.tg_message_id > 0 THEN excluded.tg_message_id ELSE orders.tg_message_id END,
@@ -1081,7 +1107,7 @@ func execUpsertOrder(ctx context.Context, tx *sql.Tx, o LedgerOrder) error {
 		o.ListID, o.AutomateID, o.TMDBID, o.TVDBID, o.IMDBID, o.SeasonNumber, o.EpisodeNumber,
 		o.Title, o.Year, o.ArrID, o.SiloItemID, o.Status, o.KeepState, o.StatusDetail, o.FailureReason,
 		o.QualityName, o.QualityTier, o.SizeBytes, o.ProgressPct, o.TimeLeft, o.DeliveryMinutes,
-		o.Attempt, o.SearchRetryCount, o.BlocklistRetryCount, o.DownloadID, dlNotifInt, etaSentInt,
+		o.Attempt, o.SearchRetryCount, o.BlocklistRetryCount, o.DownloadID, o.DownloadClient, o.SABnzbdStatus, o.SABnzbdPriority, o.SABnzbdStage, stallPausedInt, pausedFSInt, dlNotifInt, etaSentInt,
 		o.PresetID, o.PresetName, o.TGChatID, o.TGMessageID,
 		o.OrderedAt, o.DownloadStartedAt, o.DeliveredAt, o.WatchedAt, o.GraceUntil, o.DeletedAt, o.UpdatedAt)
 	return err
@@ -1271,13 +1297,13 @@ func scanLedgerOrders(rows *sql.Rows) ([]LedgerOrder, error) {
 	for rows.Next() {
 		var o LedgerOrder
 		var runID sql.NullString
-		var dlNotifInt, etaSentInt int
+		var dlNotifInt, etaSentInt, stallPausedInt, pausedFSInt int
 		err := rows.Scan(
 			&o.OrderID, &runID, &o.OwnerTag, &o.Module, &o.Provider, &o.ListProvider, &o.MediaType,
 			&o.ListID, &o.AutomateID, &o.TMDBID, &o.TVDBID, &o.IMDBID, &o.SeasonNumber, &o.EpisodeNumber,
 			&o.Title, &o.Year, &o.ArrID, &o.SiloItemID, &o.Status, &o.KeepState, &o.StatusDetail, &o.FailureReason,
 			&o.QualityName, &o.QualityTier, &o.SizeBytes, &o.ProgressPct, &o.TimeLeft, &o.DeliveryMinutes,
-			&o.Attempt, &o.SearchRetryCount, &o.BlocklistRetryCount, &o.DownloadID, &dlNotifInt, &etaSentInt,
+			&o.Attempt, &o.SearchRetryCount, &o.BlocklistRetryCount, &o.DownloadID, &o.DownloadClient, &o.SABnzbdStatus, &o.SABnzbdPriority, &o.SABnzbdStage, &stallPausedInt, &pausedFSInt, &dlNotifInt, &etaSentInt,
 			&o.PresetID, &o.PresetName, &o.TGChatID, &o.TGMessageID,
 			&o.OrderedAt, &o.DownloadStartedAt, &o.DeliveredAt, &o.WatchedAt, &o.GraceUntil, &o.DeletedAt, &o.UpdatedAt,
 		)
@@ -1285,6 +1311,8 @@ func scanLedgerOrders(rows *sql.Rows) ([]LedgerOrder, error) {
 			return nil, err
 		}
 		o.RunID = runID.String
+		o.StallTimerPaused = stallPausedInt > 0
+		o.PausedByFailSafe = pausedFSInt > 0
 		o.DownloadStartedNotified = dlNotifInt > 0
 		o.ETASent = etaSentInt > 0
 		out = append(out, o)
@@ -1297,7 +1325,7 @@ const selectOrdersColumns = `
 	list_id, automate_id, tmdb_id, tvdb_id, imdb_id, season_number, episode_number,
 	title, year, arr_id, silo_item_id, status, keep_state, status_detail, failure_reason,
 	quality_name, quality_tier, size_bytes, progress_pct, time_left, delivery_minutes,
-	attempt, search_retry_count, blocklist_retry_count, download_id, download_started_notified, eta_sent,
+	attempt, search_retry_count, blocklist_retry_count, download_id, download_client, sab_status, sab_priority, sab_stage, stall_timer_paused, paused_by_failsafe, download_started_notified, eta_sent,
 	preset_id, preset_name, tg_chat_id, tg_message_id,
 	ordered_at, download_started_at, delivered_at, watched_at, grace_until, deleted_at, updated_at
 `
@@ -2024,6 +2052,12 @@ func migrateAndPrepareSQLiteSchema(ctx context.Context, dbPath string, wdb *sql.
 			def   string
 		}{
 			{"orders", "download_id", "TEXT NOT NULL DEFAULT ''"},
+			{"orders", "download_client", "TEXT NOT NULL DEFAULT ''"},
+			{"orders", "sab_status", "TEXT NOT NULL DEFAULT ''"},
+			{"orders", "sab_priority", "TEXT NOT NULL DEFAULT ''"},
+			{"orders", "sab_stage", "TEXT NOT NULL DEFAULT ''"},
+			{"orders", "stall_timer_paused", "INTEGER NOT NULL DEFAULT 0"},
+			{"orders", "paused_by_failsafe", "INTEGER NOT NULL DEFAULT 0"},
 			{"orders", "blocklist_retry_count", "INTEGER NOT NULL DEFAULT 0"},
 			{"orders", "download_started_notified", "INTEGER NOT NULL DEFAULT 0"},
 			{"orders", "eta_sent", "INTEGER NOT NULL DEFAULT 0"},
@@ -2359,6 +2393,13 @@ func orderToLedgerOrder(ord AutomateOrderRecord, runID string) LedgerOrder {
 		Attempt:                 ord.Attempt,
 		SearchRetryCount:        ord.SearchRetryCount,
 		BlocklistRetryCount:     ord.BlocklistRetryCount,
+		DownloadID:              ord.DownloadID,
+		DownloadClient:          ord.DownloadClient,
+		SABnzbdStatus:           ord.SABnzbdStatus,
+		SABnzbdPriority:         ord.SABnzbdPriority,
+		SABnzbdStage:            ord.SABnzbdStage,
+		StallTimerPaused:        ord.StallTimerPaused,
+		PausedByFailSafe:        ord.PausedByFailSafe,
 		DownloadStartedNotified: ord.NexusTalkDownloadNotified,
 		ETASent:                 ord.NexusTalkETASent,
 		PresetID:                ord.NexusTalkPresetID,
@@ -2401,6 +2442,13 @@ func ledgerOrderToAutomateRecord(lo LedgerOrder) AutomateOrderRecord {
 		Attempt:                   lo.Attempt,
 		SearchRetryCount:          lo.SearchRetryCount,
 		BlocklistRetryCount:       lo.BlocklistRetryCount,
+		DownloadID:                lo.DownloadID,
+		DownloadClient:            lo.DownloadClient,
+		SABnzbdStatus:             lo.SABnzbdStatus,
+		SABnzbdPriority:           lo.SABnzbdPriority,
+		SABnzbdStage:              lo.SABnzbdStage,
+		StallTimerPaused:          lo.StallTimerPaused,
+		PausedByFailSafe:          lo.PausedByFailSafe,
 		QualityName:               lo.QualityName,
 		QualityTier:               lo.QualityTier,
 		NexusTalkRequest:          isNT,
@@ -2496,6 +2544,8 @@ func (a *App) rehydrateRuntimeKVFromLedger(ctx context.Context) {
 	lastRef := getStr("last_refresh_at")
 	updIDStr := getStr("telegram_last_update_id")
 	wdRaw := getStr("last_watchdog_report")
+	prioRanksRaw := getStr("automate_job_priority_ranks")
+	pausedNZOsRaw := getStr("sabnzbd_paused_nzos")
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -2521,6 +2571,22 @@ func (a *App) rehydrateRuntimeKVFromLedger(ctx context.Context) {
 		var rep WatchdogReport
 		if err := json.Unmarshal([]byte(wdRaw), &rep); err == nil {
 			a.state.LastWatchdogReport = &rep
+		}
+	}
+	if prioRanksRaw != "" {
+		var ranks map[int]int
+		if err := json.Unmarshal([]byte(prioRanksRaw), &ranks); err == nil {
+			for listID, rank := range ranks {
+				if r := a.state.Rules[listID]; r != nil && r.AutomateUserPriorityRank == 0 {
+					r.AutomateUserPriorityRank = rank
+				}
+			}
+		}
+	}
+	if pausedNZOsRaw != "" && len(a.state.SABnzbdPausedNZOs) == 0 {
+		var nzos []string
+		if err := json.Unmarshal([]byte(pausedNZOsRaw), &nzos); err == nil && len(nzos) > 0 {
+			a.state.SABnzbdPausedNZOs = nzos
 		}
 	}
 }

@@ -274,15 +274,15 @@ func (a *App) telegramSetupBotIdentity(ctx context.Context, token string, mdblis
 	}, nil)
 
 	cmds := []TelegramBotCommand{
-		{Command: "status", Description: "System health, active orders & quotas"},
-		{Command: "lists", Description: "Active synced MDBList collections"},
-		{Command: "jobs", Description: "Running orders & upcoming schedule"},
-		{Command: "recent", Description: "Recent Nexus Talk & Automate deliveries"},
-		{Command: "queue", Description: "Live Radarr queue for Nexus requests"},
 		{Command: "search", Description: "Search for a movie to download or watchlist"},
-		{Command: "run", Description: "Run an active Automate list pass"},
 		{Command: "express", Description: "Instant download using default preset"},
-		{Command: "presets", Description: "Show configured download presets"},
+		{Command: "status", Description: "Nexus, Radarr & active order overview"},
+		{Command: "lists", Description: "Synced MDBList collections"},
+		{Command: "jobs", Description: "Active jobs & next schedule"},
+		{Command: "recent", Description: "Recent deliveries"},
+		{Command: "queue", Description: "Live Nexus downloads & Force priority"},
+		{Command: "run", Description: "Trigger an Automate list pass interactively"},
+		{Command: "presets", Description: "Configured download presets"},
 		{Command: "help", Description: "Show commands & supported share sites"},
 	}
 	_, _ = a.telegramCall(ctx, token, "setMyCommands", http.MethodPost, map[string]any{

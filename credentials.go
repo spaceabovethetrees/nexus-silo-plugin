@@ -48,6 +48,18 @@ var credentialRegistry = []credentialProviderDef{
 		Validate: validateSiloCredential,
 	},
 	{
+		ID:   "sabnzbd",
+		Name: "SABnzbd",
+		Tier: CredentialTierRequired,
+		GetKey: func(a *App) string {
+			if !a.state.SABnzbd.Enabled || NormalizeSABnzbdURL(a.state.SABnzbd.URL) == "" {
+				return ""
+			}
+			return strings.TrimSpace(a.state.SABnzbd.APIKey)
+		},
+		Validate: validateSABnzbdCredential,
+	},
+	{
 		ID:       "tmdb",
 		Name:     "The Movie Database (TMDb)",
 		Tier:     CredentialTierOptional,
@@ -381,12 +393,8 @@ func (a *App) isTMDBValid() bool {
 func (a *App) areRequiredCredentialsValid() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	for _, def := range credentialRegistry {
-		if def.Tier == CredentialTierRequired && !a.isProviderValidLocked(def.ID) {
-			return false
-		}
-	}
-	return true
+	// Nexus List and Nexus Poster remain operational whenever MDBList + Silo are valid.
+	return a.isProviderValidLocked("mdblist") && a.isProviderValidLocked("silo")
 }
 
 // purgeTMDBCaches clears all in-memory and disk-persisted TMDB backdrop, genre, textless, and title-poster caches.
@@ -560,6 +568,7 @@ func (a *App) ValidateAllCredentials(ctx context.Context) ([]CredentialStatus, s
 		parts = append(parts, fmt.Sprintf("%s=%s", st.ID, st.Status))
 	}
 	trace.Finish("Validated plugin credentials ("+strings.Join(parts, ", ")+")", nil)
+	a.EvaluateAndApplyFailSafe(ctx, "credential_validation")
 	return cloneCredentialStatuses(results), checkedAt
 }
 

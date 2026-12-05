@@ -117,6 +117,9 @@ func (a *App) normalizeNexusTalkStateLocked() bool {
 		r.AutomateID = 0
 		changed = true
 	}
+	if a.pruneExpiredPendingRequestsLocked(a.nowUTCLocked()) {
+		changed = true
+	}
 	return changed
 }
 

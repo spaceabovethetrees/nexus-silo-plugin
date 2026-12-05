@@ -214,6 +214,55 @@ type ArrServerPublicConfig struct {
 	Probe                   *ArrServerProbeResult      `json:"probe,omitempty"`
 }
 
+// SABnzbdServerConfig stores SABnzbd connection and locked 3-tier priority settings.
+type SABnzbdServerConfig struct {
+	Enabled           bool   `json:"enabled"`
+	URL               string `json:"url"`
+	AllowInsecureSSL  bool   `json:"allow_insecure_ssl,omitempty"`
+	APIKey            string `json:"api_key,omitempty"`
+	ThreeTierPriority *bool  `json:"three_tier_priority,omitempty"`
+}
+
+// IsThreeTierPriorityEnabled returns whether the locked High -> Normal -> Low priority tiering is enabled (ON by default).
+func (c SABnzbdServerConfig) IsThreeTierPriorityEnabled() bool {
+	return c.ThreeTierPriority == nil || *c.ThreeTierPriority
+}
+
+// SABnzbdProbeResult stores live version and queue diagnostics from SABnzbd.
+type SABnzbdProbeResult struct {
+	Connected    bool   `json:"connected"`
+	URL          string `json:"url,omitempty"`
+	Version      string `json:"version,omitempty"`
+	QueuePaused  bool   `json:"queue_paused,omitempty"`
+	QueueCount   int    `json:"queue_count,omitempty"`
+	PausedCount  int    `json:"paused_count,omitempty"`
+	Speed        string `json:"speed,omitempty"`
+	SizeLeft     string `json:"size_left,omitempty"`
+	CheckedAt    string `json:"checked_at,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+// SABnzbdPublicConfig exposes SABnzbd config to the UI without leaking the API key.
+type SABnzbdPublicConfig struct {
+	Enabled           bool                `json:"enabled"`
+	URL               string              `json:"url"`
+	AllowInsecureSSL  bool                `json:"allow_insecure_ssl"`
+	HasAPIKey         bool                `json:"has_api_key"`
+	ThreeTierPriority bool                `json:"three_tier_priority"`
+	Probe             *SABnzbdProbeResult `json:"probe,omitempty"`
+}
+
+// AutomateFailSafeStatus describes the 3-provider activation gate and cross-service pause state.
+type AutomateFailSafeStatus struct {
+	Active             bool     `json:"active"`
+	AutomateReady      bool     `json:"automate_ready"`
+	Reason             string   `json:"reason,omitempty"`
+	MissingProviders   []string `json:"missing_providers,omitempty"`
+	UnhealthyProviders []string `json:"unhealthy_providers,omitempty"`
+	PausedNexusJobs    int      `json:"paused_nexus_jobs,omitempty"`
+	LastChangedAt      string   `json:"last_changed_at,omitempty"`
+}
+
 // AutomateOrderEntry tracks a live movie/series order placed by Nexus Automate for rolling 24h quota enforcement.
 type AutomateOrderEntry struct {
 	TMDBID    int    `json:"tmdb_id"`
@@ -297,6 +346,15 @@ type AutomateOrderRecord struct {
 	NexusTalkFallbackNotified  bool    `json:"nexus_talk_fallback_notified,omitempty"`
 	NexusTalkMessageID         int64   `json:"nexus_talk_message_id,omitempty"`
 	ProtectedKeep              bool    `json:"protected_keep,omitempty"`
+	DownloadID                 string  `json:"download_id,omitempty"`
+	DownloadClient             string  `json:"download_client,omitempty"`
+	SABnzbdStatus              string  `json:"sabnzbd_status,omitempty"`
+	SABnzbdQueuePos            int     `json:"sabnzbd_queue_pos,omitempty"`
+	SABnzbdPriority            string  `json:"sabnzbd_priority,omitempty"`
+	SABnzbdETA                 string  `json:"sabnzbd_eta,omitempty"`
+	SABnzbdStage               string  `json:"sabnzbd_stage,omitempty"`
+	StallTimerPaused           bool    `json:"stall_timer_paused,omitempty"`
+	PausedByFailSafe           bool    `json:"paused_by_failsafe,omitempty"`
 	OrderedAt                  string  `json:"ordered_at"`
 	UpdatedAt                  string  `json:"updated_at"`
 	CompletedAt                string  `json:"completed_at,omitempty"`
@@ -392,16 +450,37 @@ type AutomateJobForecastItem struct {
 	PendingDeletions     int     `json:"pending_deletions,omitempty"`
 	EstimatedDurationSec float64 `json:"estimated_duration_sec,omitempty"`
 	Reason               string  `json:"reason,omitempty"`
+	DailyLimit           int     `json:"daily_limit,omitempty"`
+	UserPriorityRank     int     `json:"user_priority_rank,omitempty"`
+	PriorityScore        float64 `json:"priority_score,omitempty"`
+	PriorityReason       string  `json:"priority_reason,omitempty"`
+	PriorityLabel        string  `json:"priority_label,omitempty"`
+}
+
+// AutomateJobCompletedItem summarizes a completed or recently failed Automate list job in the last 24h.
+type AutomateJobCompletedItem struct {
+	RunID        string `json:"run_id"`
+	ListID       int    `json:"list_id"`
+	ListName     string `json:"list_name"`
+	Trigger      string `json:"trigger"`
+	Status       string `json:"status"`
+	OrderedCount int    `json:"ordered_count"`
+	Summary      string `json:"summary,omitempty"`
+	StartedAt    string `json:"started_at"`
+	FinishedAt   string `json:"finished_at,omitempty"`
+	DurationMs   int64  `json:"duration_ms,omitempty"`
 }
 
 // AutomateJobForecast aggregates the next immediate job and 48h dynamic upcoming job queue.
 type AutomateJobForecast struct {
-	GeneratedAt       string                    `json:"generated_at"`
-	TotalDemandPerDay int                       `json:"total_demand_per_day"`
-	GlobalDailyLimit  int                       `json:"global_daily_limit"`
-	FairShareActive   bool                      `json:"fair_share_active"`
-	NextJob           *AutomateJobForecastItem  `json:"next_job,omitempty"`
-	Jobs              []AutomateJobForecastItem `json:"jobs"`
+	GeneratedAt       string                     `json:"generated_at"`
+	TotalDemandPerDay int                        `json:"total_demand_per_day"`
+	GlobalDailyLimit  int                        `json:"global_daily_limit"`
+	FairShareActive   bool                       `json:"fair_share_active"`
+	NextJob           *AutomateJobForecastItem   `json:"next_job,omitempty"`
+	Jobs              []AutomateJobForecastItem  `json:"jobs"`
+	Completed24h      []AutomateJobCompletedItem `json:"completed_24h,omitempty"`
+	Quarantined       []AutomateQuarantineEntry  `json:"quarantined,omitempty"`
 }
 
 // SiloProfileRef describes a discovered Silo user profile for watched-status cleanup.
@@ -911,6 +990,7 @@ type ListSyncRule struct {
 	AutomateYearMin          int           `json:"automate_year_min,omitempty"`
 	AutomateYearMax          int           `json:"automate_year_max,omitempty"`
 	AutomatePriority         int           `json:"automate_priority,omitempty"`
+	AutomateUserPriorityRank int           `json:"automate_user_priority_rank,omitempty"`
 	AutomateLastRunAt        string        `json:"automate_last_run_at,omitempty"`
 	LastSyncAt               string        `json:"last_sync_at"`
 	LastMatchedCount         int           `json:"last_matched_count"`
@@ -930,6 +1010,9 @@ type PluginState struct {
 	ScheduleIntervalMinutes      *int                         `json:"schedule_interval_minutes,omitempty"`
 	NextScheduledSyncAt          string                       `json:"next_scheduled_sync_at,omitempty"`
 	NextAutomateID               int                          `json:"next_automate_id"`
+	SABnzbd                      SABnzbdServerConfig          `json:"sabnzbd"`
+	SABnzbdPausedNZOs            []string                     `json:"sabnzbd_paused_nzos,omitempty"`
+	FailSafe                     AutomateFailSafeStatus       `json:"fail_safe,omitempty"`
 	Radarr                       ArrServerConfig              `json:"radarr"`
 	Sonarr                       ArrServerConfig              `json:"sonarr"`
 	AutomateConfig               AutomateGlobalConfig         `json:"automate_config"`
@@ -1064,14 +1147,29 @@ type NexusTalkItem struct {
 	SiloContentID      string `json:"silo_content_id,omitempty"`
 }
 
+// NexusTalkSearchCandidate holds an item from a /search or /express 1-10 disambiguation list.
+type NexusTalkSearchCandidate struct {
+	TMDBID    int     `json:"tmdb_id,omitempty"`
+	IMDBID    string  `json:"imdb_id,omitempty"`
+	Title     string  `json:"title"`
+	Year      int     `json:"year,omitempty"`
+	Rating    float64 `json:"rating,omitempty"`
+	Runtime   int     `json:"runtime,omitempty"`
+	PosterURL string  `json:"poster_url,omitempty"`
+	InSilo    bool    `json:"in_silo,omitempty"`
+	InRadarr  bool    `json:"in_radarr,omitempty"`
+}
+
 // NexusTalkPendingRequest tracks a link/search card awaiting user action (/download, /express, /watchlist, or preset pick).
 type NexusTalkPendingRequest struct {
-	ID                string           `json:"id"`
-	ChatID            int64            `json:"chat_id"`
-	CardMessageID     int64            `json:"card_message_id,omitempty"`
-	PromptMessageID   int64            `json:"prompt_message_id,omitempty"`
-	Step              string           `json:"step"` // "choose_action" or "choose_preset"
-	ProviderID        string           `json:"provider_id,omitempty"`
+	ID                string                     `json:"id"`
+	ChatID            int64                      `json:"chat_id"`
+	CardMessageID     int64                      `json:"card_message_id,omitempty"`
+	PromptMessageID   int64                      `json:"prompt_message_id,omitempty"`
+	Step              string                     `json:"step"` // "choose_action", "choose_preset", or "choose_candidate"
+	ChoiceMode        string                     `json:"choice_mode,omitempty"` // "search" or "express"
+	Candidates        []NexusTalkSearchCandidate `json:"candidates,omitempty"`
+	ProviderID        string                     `json:"provider_id,omitempty"`
 	ProviderName      string           `json:"provider_name,omitempty"`
 	CanonicalURL      string           `json:"canonical_url,omitempty"`
 	MediaType         string           `json:"media_type"` // "movie" or "tv"
@@ -1219,6 +1317,9 @@ type StateResponse struct {
 	Libraries                    []SiloLibrary                   `json:"libraries"`
 	Scheduler                    SchedulerInfo                   `json:"scheduler"`
 	NextScheduledSyncAt          string                          `json:"next_scheduled_sync_at,omitempty"`
+	SABnzbd                      SABnzbdPublicConfig             `json:"sabnzbd"`
+	SABnzbdStatus                *SABnzbdProbeResult             `json:"sabnzbd_status,omitempty"`
+	FailSafe                     AutomateFailSafeStatus          `json:"fail_safe"`
 	Radarr                       ArrServerPublicConfig           `json:"radarr"`
 	Sonarr                       ArrServerPublicConfig           `json:"sonarr"`
 	AutomateActiveCount          int                             `json:"automate_active_count"`

@@ -100,11 +100,23 @@ func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID str
 	if a.isInQuietHours(now) {
 		return
 	}
+	if fs := a.EvaluateAndApplyFailSafe(ctx, "fillup"); fs.Active {
+		a.writeLog("WARN", "AUTOMATE", fmt.Sprintf("Fill-up skipped for list #%d — %s", listID, fs.Reason), "")
+		return
+	}
 	a.mu.Lock()
 	rule := a.state.Rules[listID]
 	if rule == nil || !rule.AutomateEnabled || !rule.AutomateConfigured {
 		a.mu.Unlock()
 		return
+	}
+	listTitle := fmt.Sprintf("List #%d", listID)
+	metaMap := make(map[int]MDBListMeta, len(a.state.CachedLists))
+	for _, cl := range a.state.CachedLists {
+		metaMap[cl.ID] = cl
+	}
+	if resolvedName, _, _ := resolveAutomateRuleTitle(rule, metaMap); strings.TrimSpace(resolvedName) != "" {
+		listTitle = resolvedName
 	}
 	dailyLimit := normalizeListDailyLimit(rule.AutomateDailyLimit)
 	usedCount := a.CountEffectiveOrdersLocked(listID, now)
@@ -139,8 +151,9 @@ func (a *App) triggerAutomateFillUp(ctx context.Context, listID int, cycleID str
 			Category:    "fillup",
 			Severity:    "info",
 			ListID:      listID,
+			ListName:    listTitle,
 			TMDBID:      failedTMDBID,
-			Summary:     fmt.Sprintf("Triggered replacement fill-up for list #%d (slot count=%d)", listID, needed),
+			Summary:     fmt.Sprintf("Triggered replacement fill-up for %s (slot count=%d)", listTitle, needed),
 			TimestampMs: now.UTC().UnixMilli(),
 		})
 	}
@@ -461,9 +474,15 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	a.mu.RLock()
 	hasActive := a.hasActiveAutomateOrdersLocked()
 	radarrCfg := a.state.Radarr
+	sabCfg := a.state.SABnzbd
+	threeTierOn := sabCfg.IsThreeTierPriorityEnabled()
 	hasSiloKey := strings.TrimSpace(a.state.SiloAPIKey) != ""
 	a.mu.RUnlock()
-	if !hasActive || !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
+	if !hasActive {
+		return nil
+	}
+	failSafe := a.EvaluateAndApplyFailSafe(ctx, "order_monitor")
+	if !radarrCfg.Enabled || NormalizeArrURL(radarrCfg.URL) == "" || strings.TrimSpace(radarrCfg.APIKey) == "" {
 		return nil
 	}
 	if rem, cd := a.serviceCooldownRemaining("radarr"); cd {
@@ -505,6 +524,25 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 	cmds, cmdErr := a.fetchRadarrCommands(ctx, trace, radarrCfg)
 	if cmdErr != nil {
 		trace.Warn("Order monitor failed fetching Radarr commands", cmdErr.Error())
+	}
+
+	sabQueueByNzo := make(map[string]SABnzbdQueueSlot)
+	sabHistByNzo := make(map[string]SABnzbdHistorySlot)
+	if sabCfg.Enabled && NormalizeSABnzbdURL(sabCfg.URL) != "" && strings.TrimSpace(sabCfg.APIKey) != "" {
+		if sQueue, sHist, sabErr := a.FetchSABnzbdQueueAndHistory(ctx, sabCfg); sabErr == nil {
+			for _, slot := range sQueue {
+				if key := strings.ToLower(strings.TrimSpace(slot.NzoID)); key != "" {
+					sabQueueByNzo[key] = slot
+				}
+			}
+			for _, hslot := range sHist {
+				if key := strings.ToLower(strings.TrimSpace(hslot.NzoID)); key != "" {
+					sabHistByNzo[key] = hslot
+				}
+			}
+		} else {
+			trace.Warn("Order monitor failed fetching SABnzbd queue/history", sabErr.Error())
+		}
 	}
 
 	a.mu.RLock()
@@ -999,6 +1037,50 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				stLower := strings.ToLower(strings.TrimSpace(qi.Status))
 				tdState := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadState))
 				tdStatus := strings.ToLower(strings.TrimSpace(qi.TrackedDownloadStatus))
+				if dlID := strings.TrimSpace(qi.DownloadID); dlID != "" && ord.DownloadID != dlID {
+					ord.DownloadID = dlID
+					changed = true
+				}
+				if dlCli := strings.TrimSpace(qi.DownloadClient); dlCli != "" && ord.DownloadClient != dlCli {
+					ord.DownloadClient = dlCli
+					changed = true
+				}
+
+				nzoKey := strings.ToLower(strings.TrimSpace(ord.DownloadID))
+				sabSlot, hasSabSlot := sabQueueByNzo[nzoKey]
+				sabHistSlot, hasSabHist := sabHistByNzo[nzoKey]
+
+				if hasSabHist {
+					if histFailed, failMsg := isSABnzbdHistoryExplicitFailure(sabHistSlot); histFailed {
+						if ord.BlocklistRetryCount < maxBlocklistRetries && !failSafe.Active {
+							if rmErr := a.removeRadarrQueueItemBlocklist(ctx, trace, radarrCfg, qi.ID); rmErr == nil {
+								ord.BlocklistRetryCount++
+								ord.Attempt++
+								ord.Status = AutomateOrderStatusSearching
+								ord.ProgressPct = 0
+								ord.TimeLeft = ""
+								ord.SABnzbdStatus = "Failed"
+								ord.SABnzbdStage = "Failed — Re-searching"
+								ord.StallTimerPaused = false
+								ord.FailureReason = ""
+								ord.ImportingSince = ""
+								ord.SearchDoneAt = ""
+								ord.StatusDetail = fmt.Sprintf("SABnzbd failure for %s (%s) — blocklisted & searching replacement (%d/%d)", label, failMsg, ord.BlocklistRetryCount, maxBlocklistRetries)
+								ord.UpdatedAt = nowStr
+								changed = true
+								historyEvents = append(historyEvents, automateHistoryPending{"import_blocked_retry", ord.ListID, ord.Title, ord.Year, ord.TMDBID, ord.StatusDetail})
+								if !isRadarrMovieCommandActive(cmds, radMov.ID) {
+									if sErr := a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, radMov.ID); sErr == nil {
+										ord.LastSearchRetryAt = nowStr
+									}
+								}
+								continue
+							}
+						}
+						markRemovedFromRadarr(ord, radMov, false, fmt.Sprintf("SABnzbd failed: %s", failMsg))
+						continue
+					}
+				}
 
 				if blocked, blockReason := isRadarrQueueImportBlocked(qi); blocked {
 					relTitle := strings.TrimSpace(qi.Title)
@@ -1058,7 +1140,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 								arg  string
 							}{*ord, "fallback", "alternative release"})
 						}
-						if !isRadarrMovieCommandActive(cmds, radMov.ID) {
+						if !isRadarrMovieCommandActive(cmds, radMov.ID) && !failSafe.Active {
 							if sErr := a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, radMov.ID); sErr != nil {
 								trace.Warn(fmt.Sprintf("Failed follow-up MoviesSearch after blocklist for %s", label), sErr.Error())
 							} else {
@@ -1095,23 +1177,45 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 
 				if tdState == "importing" || tdState == "importpending" || tdState == "imported" ||
 					(stLower == "completed" && qi.SizeLeft <= 0 && tdStatus != "warning") {
+					stageLabel := "Importing"
+					stallPausedNow := false
+					if hasSabSlot {
+						sp, cs, _ := classifySABnzbdSlotState(sabSlot.Status, ord.PausedByFailSafe)
+						if sp && (cs == "Verifying" || cs == "Repairing" || cs == "Extracting" || cs == "Moving") {
+							stallPausedNow = true
+							stageLabel = cs
+						}
+						ord.SABnzbdStatus = cs
+						ord.SABnzbdPriority = sabSlot.Priority
+						ord.SABnzbdQueuePos = sabSlot.QueuePos
+					}
 					newDetail := fmt.Sprintf("Importing %s...", label)
-					if ord.Status != AutomateOrderStatusImporting || ord.StatusDetail != newDetail {
+					if stallPausedNow {
+						newDetail = fmt.Sprintf("%s %s...", stageLabel, label)
+					}
+					if ord.Status != AutomateOrderStatusImporting || ord.StatusDetail != newDetail || ord.SABnzbdStage != stageLabel || ord.StallTimerPaused != stallPausedNow {
 						ord.Status = AutomateOrderStatusImporting
 						ord.ProgressPct = 100
 						ord.TimeLeft = ""
+						ord.SABnzbdStage = stageLabel
+						ord.StallTimerPaused = stallPausedNow
+						if stallPausedNow {
+							ord.LastQueueProgressAt = nowStr
+						}
 						ord.StatusDetail = newDetail
 						ord.FailureReason = ""
 						ord.UpdatedAt = nowStr
 						changed = true
 					}
-					if strings.TrimSpace(ord.ImportingSince) == "" {
-						ord.ImportingSince = nowStr
-						changed = true
-					}
-					impSince, okImp := parseFlexTime(ord.ImportingSince)
-					if okImp && now.UTC().Sub(impSince) >= importTimeout {
-						markRemovedFromRadarr(ord, radMov, false, "import timed out after 20m")
+					if !stallPausedNow {
+						if strings.TrimSpace(ord.ImportingSince) == "" {
+							ord.ImportingSince = nowStr
+							changed = true
+						}
+						impSince, okImp := parseFlexTime(ord.ImportingSince)
+						if okImp && now.UTC().Sub(impSince) >= importTimeout {
+							markRemovedFromRadarr(ord, radMov, false, "import timed out after 20m")
+						}
 					}
 					continue
 				}
@@ -1141,6 +1245,61 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 				}
 				sizeBytes := int64(qi.Size)
 				sizeLeftBytes := qi.SizeLeft
+				timeLeft := strings.TrimSpace(qi.TimeLeft)
+
+				prevStallPaused := ord.StallTimerPaused
+				stallPausedNow := false
+				sabStage := fmt.Sprintf("Downloading %.0f%%", pct)
+				sabCanonical := "Downloading"
+				sabQueuePos := 0
+				sabPriority := ord.SABnzbdPriority
+
+				if hasSabSlot {
+					// Enforce 3-tier priority on tracked Nexus SABnzbd queue slots (Force untouched).
+					if threeTierOn && !strings.EqualFold(sabSlot.Priority, "Force") {
+						expectedPrio := "Low"
+						if ord.OwnerTag == NexusTalkTagLabel || ord.NexusTalkRequest {
+							expectedPrio = "Normal"
+						}
+						if !strings.EqualFold(sabSlot.Priority, expectedPrio) {
+							if pErr := a.SetSABnzbdQueuePriority(ctx, sabCfg, sabSlot.NzoID, expectedPrio); pErr == nil {
+								sabSlot.Priority = expectedPrio
+							}
+						}
+					}
+					sp, cs, _ := classifySABnzbdSlotState(sabSlot.Status, ord.PausedByFailSafe)
+					stallPausedNow = sp
+					sabCanonical = cs
+					sabQueuePos = sabSlot.QueuePos
+					if sabSlot.Priority != "" {
+						sabPriority = sabSlot.Priority
+					}
+					if strings.TrimSpace(sabSlot.TimeLeft) != "" && timeLeft == "" {
+						timeLeft = strings.TrimSpace(sabSlot.TimeLeft)
+					}
+					if pct == 0 && sabSlot.Percentage > 0 {
+						pct = sabSlot.Percentage
+					}
+					switch cs {
+					case "Queued":
+						sabStage = fmt.Sprintf("Queued #%d", sabSlot.QueuePos)
+					case "Paused", "Paused (Fail-Safe)", "Verifying", "Repairing", "Extracting", "Moving":
+						sabStage = cs
+					default:
+						sabStage = fmt.Sprintf("Downloading %.0f%%", pct)
+					}
+				}
+
+				if ord.SABnzbdStatus != sabCanonical || ord.SABnzbdQueuePos != sabQueuePos || ord.SABnzbdPriority != sabPriority || ord.SABnzbdETA != sabSlot.TimeLeft || ord.SABnzbdStage != sabStage || ord.StallTimerPaused != stallPausedNow {
+					ord.SABnzbdStatus = sabCanonical
+					ord.SABnzbdQueuePos = sabQueuePos
+					ord.SABnzbdPriority = sabPriority
+					ord.SABnzbdETA = sabSlot.TimeLeft
+					ord.SABnzbdStage = sabStage
+					ord.StallTimerPaused = stallPausedNow
+					changed = true
+				}
+
 				if ord.FailureReason == "queue_error_grace" || ord.FailureReason == "regrab_grace" {
 					ord.Attempt++
 					ord.FailureReason = ""
@@ -1148,12 +1307,20 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					ord.LastQueueBytesLeft = sizeLeftBytes
 					changed = true
 				}
-				if ord.LastQueueProgressAt == "" || ord.SizeBytes != sizeBytes || sizeLeftBytes < ord.LastQueueBytesLeft {
+
+				if stallPausedNow {
+					// Stall clock is paused while Queued/Paused/Verifying/Repairing/Extracting/Moving.
+					ord.LastQueueProgressAt = nowStr
+					if sizeLeftBytes > 0 {
+						ord.LastQueueBytesLeft = sizeLeftBytes
+					}
+				} else if (prevStallPaused && !stallPausedNow) || ord.LastQueueProgressAt == "" || ord.SizeBytes != sizeBytes || sizeLeftBytes < ord.LastQueueBytesLeft {
+					// Reset timer on transition back into Downloading or on forward byte progress.
 					ord.SizeBytes = sizeBytes
 					ord.LastQueueBytesLeft = sizeLeftBytes
 					ord.LastQueueProgressAt = nowStr
 					changed = true
-				} else {
+				} else if !failSafe.Active {
 					lastProg, okProg := parseFlexTime(ord.LastQueueProgressAt)
 					if okProg && pct < 100 && now.UTC().Sub(lastProg) >= stallTimeout {
 						markRemovedFromRadarr(ord, radMov, false, "download stalled for 45m")
@@ -1161,7 +1328,6 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					}
 				}
 
-				timeLeft := strings.TrimSpace(qi.TimeLeft)
 				qName := ""
 				if qi.Quality != nil {
 					qName = strings.TrimSpace(qi.Quality.Quality.Name)
@@ -1176,6 +1342,9 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 					changed = true
 				}
 				newDetail := fmt.Sprintf("Currently downloading %s (%.0f%%)", label, pct)
+				if sabStage != "" && !strings.HasPrefix(sabStage, "Downloading") {
+					newDetail = fmt.Sprintf("%s: %s", sabStage, label)
+				}
 				prevStatus := ord.Status
 				prevPct := int(ord.ProgressPct)
 				if ord.Status != AutomateOrderStatusDownloading || ord.StatusDetail != newDetail || prevPct != int(pct) || ord.TimeLeft != timeLeft {
@@ -1302,7 +1471,7 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			settledAfterDone := hasSearchDone && !searchDoneTS.Before(lastSearchRef) && now.UTC().Sub(searchDoneTS) >= postSearchSettleWait
 			noGrabExpired := (!hasGrabbed && searchElapsed >= searchHardTimeout) || (!hasGrabbed && settledAfterDone)
 
-			if noGrabExpired {
+			if noGrabExpired && !failSafe.Active {
 				if ord.SearchRetryCount < maxSearchRetries {
 					if sErr := a.triggerRadarrMoviesSearch(ctx, trace, radarrCfg, radMov.ID); sErr != nil {
 						trace.Warn(fmt.Sprintf("Failed follow-up MoviesSearch (%d/%d) for %s", ord.SearchRetryCount+1, maxSearchRetries, label), sErr.Error())
@@ -1433,6 +1602,13 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 		}
 		a.mu.Lock()
 		a.state.AutomateOrders = ordersSnapshot
+		// Sync terminal Automate order outcomes back to state.NexusTalk.Items
+		for _, ord := range ordersSnapshot {
+			if isAutomateOrderActiveStatus(ord.Status) || (!ord.NexusTalkRequest && ord.OwnerTag != NexusTalkTagLabel && ord.ListID != NexusTalkListID) {
+				continue
+			}
+			syncTerminalOrderToNexusTalkItemsLocked(&a.state.NexusTalk, ord, nowStr)
+		}
 		for _, delOrd := range deliveredOrders {
 			a.recordOrderDeliveryTimingLocked(delOrd, ordersSnapshot, now)
 		}
@@ -1534,8 +1710,10 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 			}
 		}(completedIDs)
 	}
-	for _, req := range fillUpRequests {
-		go a.triggerAutomateFillUp(context.Background(), req.ListID, req.CycleID, req.FailedTMDBID)
+	if !failSafe.Active {
+		for _, req := range fillUpRequests {
+			go a.triggerAutomateFillUp(context.Background(), req.ListID, req.CycleID, req.FailedTMDBID)
+		}
 	}
 	for _, n := range tgNotifyQueue {
 		item := n
@@ -1544,4 +1722,42 @@ func (a *App) pollActiveAutomateOrders(ctx context.Context, now time.Time) error
 
 	trace.Finish("Order monitor poll complete", nil)
 	return nil
+}
+
+func syncTerminalOrderToNexusTalkItemsLocked(nt *NexusTalkConfig, ord AutomateOrderRecord, nowStr string) {
+	if nt == nil || len(nt.Items) == 0 || ord.TMDBID <= 0 {
+		return
+	}
+	targetStatus := ord.Status
+	if targetStatus == AutomateOrderStatusCompleteUnmatched {
+		targetStatus = AutomateOrderStatusComplete
+	}
+	switch targetStatus {
+	case AutomateOrderStatusComplete, AutomateOrderStatusFailed, AutomateOrderStatusUnavailable:
+	default:
+		return
+	}
+	for i := range nt.Items {
+		if nt.Items[i].TMDBID != ord.TMDBID {
+			continue
+		}
+		if nt.Items[i].Status == targetStatus &&
+			(ord.SiloContentID == "" || nt.Items[i].SiloContentID != "") &&
+			(ord.DeliveredAt == "" || nt.Items[i].DeliveredAt != "") {
+			continue
+		}
+		nt.Items[i].Status = targetStatus
+		if strings.TrimSpace(ord.SiloContentID) != "" {
+			nt.Items[i].SiloContentID = strings.TrimSpace(ord.SiloContentID)
+		}
+		if targetStatus == AutomateOrderStatusComplete {
+			deliv := strings.TrimSpace(ord.DeliveredAt)
+			if deliv == "" {
+				deliv = nowStr
+			}
+			if strings.TrimSpace(nt.Items[i].DeliveredAt) == "" {
+				nt.Items[i].DeliveredAt = deliv
+			}
+		}
+	}
 }

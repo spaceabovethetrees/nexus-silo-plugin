@@ -172,7 +172,7 @@ async function loadWhatsNewSection() {
 }
 
 
-const CORE_LOG_MODULES = ["SYNC", "AUTOMATE", "TELEGRAM", "NEXUS_TALK", "BACKUP", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG"];
+const CORE_LOG_MODULES = ["SYNC", "AUTOMATE", "SABNZBD", "TELEGRAM", "NEXUS_TALK", "BACKUP", "EVENT", "CREDENTIALS", "SONARR", "RADARR", "TMDB", "POSTER", "CONFIG"];
 
 function populateLogModuleFilter() {
   const msel = document.getElementById("logModuleFilter");
@@ -554,8 +554,17 @@ function applyMasterSettingsTranslations() {
   setTextById("providerSubTabTelegram", t("providerTabTelegram"));
   setTextById("providerSubTabTmdb", t("providerTabTmdb"));
   setTextById("providerSubTabMdblist", t("providerTabMdblist"));
+  setTextById("providerSubTabSabnzbd", "SABnzbd");
   setTextById("providerSubTabRadarr", "Radarr");
   setTextById("providerSubTabSonarr", "Sonarr");
+  setTextById("sabnzbdCardTitle", "SABnzbd");
+  setTextById("sabnzbdCardSub", t("arrSabnzbdSub"));
+  setTextById("lblSabnzbdEnabled", t("arrEnabledLbl"));
+  setTextById("lblSabnzbdUrl", t("arrUrlLbl"));
+  setTextById("lblSabnzbdInsecureSsl", t("arrInsecureSslLbl"));
+  setTextById("lblSabnzbdApiKey", t("arrApiKeyLbl"));
+  setTextById("btnSabnzbdClearKey", t("arrClearKeyBtn"));
+  setTextById("btnSabnzbdTest", t("arrTestConnBtn"));
   setTextById("tgPanelTitle", t("tgPanelTitle"));
   setTextById("tgPanelSub", t("tgPanelSub"));
   setTextById("tgGuideTitle", t("tgGuideTitle"));
@@ -660,6 +669,12 @@ function applyMasterSettingsTranslations() {
   setTextById("sonarrConfigCardTitle", t("sonarrConfigCardTitle"));
   setTextById("sonarrConfigCardSub", t("sonarrConfigCardSub"));
   setTextById("sonarrConfigBetaBadge", t("sonarrConfigBetaBadge"));
+  setTextById("sabnzbdConfigCardTitle", t("sabnzbdConfigCardTitle"));
+  setTextById("sabnzbdConfigCardSub", t("sabnzbdConfigCardSub"));
+  setTextById("lblThreeTierPriority", t("sabnzbdThreeTierLbl"));
+  setTextById("sabnzbdTierTooltip", t("sabnzbdThreeTierTooltip"));
+  setTextById("automateJobsCompletedTitle", t("automateJobsCompletedTitle"));
+  setTextById("automateJobsQuarantineTitle", t("automateJobsQuarantineTitle"));
   setTextById("overviewCapacityTitle", t("overviewCapacityTitle"));
   setTextById("overviewCapacitySub", t("overviewCapacitySub"));
   setTextById("btnCapPresetLight", t("overviewPresetLight"));
@@ -822,6 +837,8 @@ function switchProviderSubTab(tab) {
       populateTMDBSettingsUI();
     } else if (next === "mdblist") {
       populateMDBListSettingsUI();
+    } else if (next === "sabnzbd") {
+      if (typeof populateSabnzbdConfigUI === "function") populateSabnzbdConfigUI();
     } else if (next === "radarr" || next === "sonarr") {
       if (typeof populateArrConfigUI === "function") populateArrConfigUI();
       if (typeof autoResolveArrConfigProbes === "function") autoResolveArrConfigProbes();
@@ -978,15 +995,36 @@ function switchNexusListSubTab(tab) {
 
 const VALID_MASTER_TABS = ["general", "interface", "providers", "nexuslist", "automate", "nexustalk", "poster", "statistics", "logs", "github", "whatsnew", "about"];
 
+function toggleSettingsMobileNav() {
+  const nav = document.getElementById("masterSettingsNav");
+  const backdrop = document.getElementById("masterSettingsNavBackdrop");
+  const btn = document.getElementById("btnSettingsNavBurger");
+  if (!nav) return;
+  const open = !nav.classList.contains("open");
+  nav.classList.toggle("open", open);
+  backdrop?.classList.toggle("open", open);
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+}
+
+function closeSettingsMobileNav() {
+  const nav = document.getElementById("masterSettingsNav");
+  const backdrop = document.getElementById("masterSettingsNavBackdrop");
+  const btn = document.getElementById("btnSettingsNavBurger");
+  nav?.classList.remove("open");
+  backdrop?.classList.remove("open");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
 function normalizeMasterTab(tab) {
   if (tab === "datetime" || tab === "uilanguage") return "interface";
-  if (tab === "tmdb" || tab === "status" || tab === "radarr" || tab === "sonarr") return "providers";
+  if (tab === "tmdb" || tab === "status" || tab === "sabnzbd" || tab === "radarr" || tab === "sonarr") return "providers";
   if (tab === "scheduler" || tab === "nexussync") return "nexuslist";
   return VALID_MASTER_TABS.includes(tab) ? tab : null;
 }
 
 function switchMasterTab(tab) {
-  if (tab === "status" || tab === "tmdb" || tab === "radarr" || tab === "sonarr") {
+  closeSettingsMobileNav();
+  if (tab === "status" || tab === "tmdb" || tab === "sabnzbd" || tab === "radarr" || tab === "sonarr") {
     activeProviderSubTab = tab;
   }
 
@@ -1195,6 +1233,7 @@ function renderStatusPanel() {
     : [
         { id: "mdblist", name: "MDBList API Key", tier: "required", configured: Boolean(state.has_mdblist_key), valid: isMDBListValid(), status: getCredentialStatus("mdblist") },
         { id: "silo", name: "Silo Server API Key", tier: "required", configured: Boolean(state.has_silo_key), valid: getCredentialStatus("silo") === "valid", status: getCredentialStatus("silo") },
+        { id: "sabnzbd", name: "SABnzbd", tier: "required", configured: Boolean(state?.sabnzbd?.enabled && state?.sabnzbd?.url && state?.sabnzbd?.has_api_key), valid: getCredentialStatus("sabnzbd") === "valid", status: getCredentialStatus("sabnzbd") },
         { id: "tmdb", name: "The Movie Database (TMDb)", tier: "optional", configured: Boolean(state.has_tmdb_key), valid: isTMDBValid(), status: getCredentialStatus("tmdb") },
         { id: "telegram", name: "Telegram Bot", tier: "optional", configured: Boolean(state?.telegram?.has_bot_token), valid: getCredentialStatus("telegram") === "valid", status: getCredentialStatus("telegram") },
         { id: "radarr", name: "Radarr", tier: "optional", configured: Boolean(state?.radarr?.url && state?.radarr?.has_api_key), valid: getCredentialStatus("radarr") === "valid", status: getCredentialStatus("radarr") },
@@ -1234,7 +1273,7 @@ function renderStatusPanel() {
 }
 
 function populateAboutPanel() {
-  const rawVer = String(state.plugin_version || "1.7.0-beta.1").trim();
+  const rawVer = String(state.plugin_version || "1.7.0-beta.2").trim();
   const verTxt = rawVer.startsWith("v") ? rawVer : `v${rawVer}`;
   const badge = document.getElementById("aboutVersionBadge");
   if (badge) badge.textContent = verTxt;

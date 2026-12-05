@@ -13,7 +13,7 @@ let currentLang = "en";
 const cardPosterVersion = new Map();
 const listSaveQueues = new Map();
 let globalPosterEpoch = 1;
-let state = { plugin_version: "1.7.0-beta.1", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "17:00", pause_end_local: "01:00", start_hour: 17, duration_hours: 8, settle_minutes: 25, min_free_disk_gb: 100, min_keep_days: 0, unwatched_expire_days: 0 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24, grace_period_minutes: 1440 }, date_time_settings: { timezone: "auto", first_day_of_week: "monday", time_format: "24h", short_date_format: "DD/MM/YYYY", long_date_format: "dddd, D MMMM, YYYY", show_relative_dates: true }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, automate_stats: { show_front_card: false, last_active_at: "", windows: {}, lists: [] }, nexus_talk_status: { connected: false, two_way_verified: false, active_orders: 0, total_ordered: 0, total_delivered: 0 }, is_prerelease: true, sonarr_paused: true, last_automate_run: null, recent_automate_runs: [], job: {}, auto_sync_on_event: true, open_mdblist_in_browser: true, debug_logging: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID, nexus_talk_list_id: NEXUS_TALK_LIST_ID, telegram: { configured: false, has_bot_token: false, authorized_chats: [], two_way_verified: false }, nexus_talk: { presets: [], max_presets: 10, default_preset_id: "", notifications: { notify_new_download: true, notify_failed: true, notify_deletion_warning: true, notify_daily_summary: false, respect_quiet_hours: true, silent_status_updates: true, silent_all_messages: false }, item_count: 0 }, share_providers: [] };
+let state = { plugin_version: "1.7.0-beta.2", lists: [], rules: {}, libraries: [], rate_limit: {}, scheduler: { enabled: true, interval_minutes: 60, next_run_at: "", automate_takeover: false }, next_scheduled_sync_at: "", sabnzbd: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, three_tier_priority: true }, fail_safe: { active: false, sabnzbd_ok: false, radarr_ok: false, sonarr_ok: false, missing_providers: [], paused_nzo_count: 0, message: "" }, radarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_movie_limit: 10 }, sonarr: { enabled: false, url: "", allow_insecure_ssl: false, has_api_key: false, default_quality_profile_id: 0, default_root_folder: "", global_daily_show_limit: 10 }, automate_active_count: 0, automate_max_lists: 15, next_automate_id: 1, automate_quota_used: {}, automate_global_movie_quota_used: 0, automate_global_movie_quota_limit: 10, automate_global_show_quota_used: 0, automate_global_show_quota_limit: 10, automate_orders: [], automate_has_active_orders: false, automate_list_runtime: {}, automate_config: { pause_enabled: false, pause_start_local: "17:00", pause_end_local: "01:00", start_hour: 17, duration_hours: 8, settle_minutes: 25, min_free_disk_gb: 100, min_keep_days: 0, unwatched_expire_days: 0 }, automate_pacer: { current_list_id: 0 }, automate_watched: { mode: "admin_only", selected_profile_id: "", grace_period_hours: 24, grace_period_minutes: 1440 }, date_time_settings: { timezone: "auto", first_day_of_week: "monday", time_format: "24h", short_date_format: "DD/MM/YYYY", long_date_format: "dddd, D MMMM, YYYY", show_relative_dates: true }, automate_history: [], automate_silo_profiles: [], automate_quiet_hours_active: false, automate_quiet_hours_until: "", last_watchdog_report: null, automate_stats: { show_front_card: false, last_active_at: "", windows: {}, lists: [] }, nexus_talk_status: { connected: false, two_way_verified: false, active_orders: 0, total_ordered: 0, total_delivered: 0 }, is_prerelease: true, sonarr_paused: true, last_automate_run: null, recent_automate_runs: [], job: {}, auto_sync_on_event: true, open_mdblist_in_browser: true, debug_logging: false, cache_epoch: 0, has_tmdb_key: false, credentials: [], credentials_checked_at: "", tmdb_settings: { slide_interval_sec: 15, fade_duration_sec: 5, ken_burns_mode: "zoom_out" }, poster_settings: null, silo_public_url: "", profile: null, stats: null, achievements: null, hero_backdrops: [], watchlist_id: WATCHLIST_LIST_ID, nexus_talk_list_id: NEXUS_TALK_LIST_ID, telegram: { configured: false, has_bot_token: false, authorized_chats: [], two_way_verified: false }, nexus_talk: { presets: [], max_presets: 10, default_preset_id: "", notifications: { notify_new_download: true, notify_failed: true, notify_deletion_warning: true, notify_daily_summary: false, respect_quiet_hours: true, silent_status_updates: true, silent_all_messages: false }, item_count: 0 }, share_providers: [] };
 let unifiedAutomatePollTimer = null;
 let automatePollInFlight = null;
 let actionStatusHideTimer = null;
@@ -738,6 +738,7 @@ function getCredentialStatus(id) {
   if (ent && ent.status) return ent.status;
   if (id === "mdblist") return state && state.has_mdblist_key ? "valid" : "not_configured";
   if (id === "silo") return state && state.has_silo_key ? "valid" : "not_configured";
+  if (id === "sabnzbd") return (state?.sabnzbd?.enabled && state?.sabnzbd?.url && state?.sabnzbd?.has_api_key) ? "valid" : "not_configured";
   if (id === "tmdb") return state && state.has_tmdb_key ? "valid" : "not_configured";
   if (id === "telegram") return state?.telegram?.has_bot_token ? "valid" : "not_configured";
   if (id === "radarr") return (state?.radarr?.url && state?.radarr?.has_api_key) ? "valid" : "not_configured";
@@ -755,9 +756,9 @@ function isTMDBValid() {
 
 function areRequiredCredentialsValid() {
   const creds = Array.isArray(state && state.credentials) ? state.credentials : [];
-  const reqs = creds.filter(c => c && c.tier === "required");
-  if (reqs.length > 0) {
-    return reqs.every(c => c.status === "valid");
+  const coreReqs = creds.filter(c => c && (c.id === "mdblist" || c.id === "silo"));
+  if (coreReqs.length === 2) {
+    return coreReqs.every(c => c.status === "valid");
   }
   return Boolean(state && state.has_mdblist_key && state.has_silo_key);
 }
@@ -766,6 +767,7 @@ function getCredentialDisplayName(cred) {
   if (!cred) return "";
   if (cred.id === "mdblist") return t("credNameMdblist");
   if (cred.id === "silo") return t("credNameSilo");
+  if (cred.id === "sabnzbd") return "SABnzbd";
   if (cred.id === "tmdb") return t("credNameTmdb");
   if (cred.id === "telegram") return "Telegram Bot";
   if (cred.id === "radarr") return "Radarr";
@@ -777,6 +779,7 @@ function getCredentialShortName(cred) {
   if (!cred) return "";
   if (cred.id === "mdblist") return "MDBList";
   if (cred.id === "silo") return "Silo";
+  if (cred.id === "sabnzbd") return "SABnzbd";
   if (cred.id === "tmdb") return "TMDb";
   if (cred.id === "telegram") return "Telegram";
   if (cred.id === "radarr") return "Radarr";
